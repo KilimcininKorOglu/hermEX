@@ -27,6 +27,7 @@ var AllSections = []string{
 	"irm",
 	"item_versioning",
 	"user_mcp",
+	"jit_access",
 	"rbac_roles",
 	"webhooks",
 	"egress_pools",
@@ -85,6 +86,9 @@ type Store interface {
 	GetUserMCPSettings() (directory.UserMCPSettings, bool, error)
 	SetUserMCPSettings(s directory.UserMCPSettings) error
 
+	GetJITAccessSettings() (directory.JITAccessSettings, bool, error)
+	SetJITAccessSettings(s directory.JITAccessSettings) error
+
 	ListRoles() ([]directory.RoleInfo, error)
 	GetRole(id int64) (directory.RoleDetail, bool, error)
 	CreateRole(name, description string, perms []directory.Permission, userIDs []int64) (int64, error)
@@ -119,6 +123,7 @@ type Manifest struct {
 	IRM            *IRMSpec            `yaml:"irm,omitempty" json:"irm,omitempty"`
 	ItemVersioning *ItemVersionSpec    `yaml:"item_versioning,omitempty" json:"item_versioning,omitempty"`
 	UserMCP        *UserMCPSpec        `yaml:"user_mcp,omitempty" json:"user_mcp,omitempty"`
+	JITAccess      *JITAccessSpec      `yaml:"jit_access,omitempty" json:"jit_access,omitempty"`
 	RBACRoles      []RBACRoleSpec      `yaml:"rbac_roles,omitempty" json:"rbac_roles,omitempty"`
 	Webhooks       []WebhookSpec       `yaml:"webhooks,omitempty" json:"webhooks,omitempty"`
 	EgressPools    []EgressPoolSpec    `yaml:"egress_pools,omitempty" json:"egress_pools,omitempty"`
@@ -260,6 +265,17 @@ type UserMCPSpec struct {
 	RateLimitPerMin    int  `yaml:"rate_limit_per_min" json:"rate_limit_per_min"`
 	MaxTokenTTLDays    int  `yaml:"max_token_ttl_days" json:"max_token_ttl_days"`
 	MaxBodyBytes       int  `yaml:"max_body_bytes" json:"max_body_bytes"`
+}
+
+// JITAccessSpec captures global policy settings for Just-In-Time privileged access.
+type JITAccessSpec struct {
+	Enabled            bool     `yaml:"enabled" json:"enabled"`
+	DefaultDurationMin int      `yaml:"default_duration_min" json:"default_duration_min"`
+	MaxDurationMin     int      `yaml:"max_duration_min" json:"max_duration_min"`
+	MinReasonLen       int      `yaml:"min_reason_len" json:"min_reason_len"`
+	RequireApproval    bool     `yaml:"require_approval" json:"require_approval"`
+	NotifyEnabled      bool     `yaml:"notify_enabled" json:"notify_enabled"`
+	AllowedPermissions []string `yaml:"allowed_permissions,omitempty" json:"allowed_permissions,omitempty"`
 }
 
 // IRMSettingsSpec captures global IRM enforcement and dynamic watermark settings.

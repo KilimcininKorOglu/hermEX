@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"hermex/internal/directory"
 	"hermex/internal/logging"
@@ -261,6 +262,28 @@ func (s *Server) recordAudit(r *http.Request, ev directory.AuditEvent) {
 	s.persistAuditEvent(r, ev)
 }
 
+func (s *Server) attachActiveJITAuditTags(ev *directory.AuditEvent) {
+	if ev.ActorUserID <= 0 {
+		return
+	}
+	st, ok := s.jitStore()
+	if !ok {
+		return
+	}
+	ids, err := st.ActiveJITGrantIDsForUser(ev.ActorUserID, time.Now().Unix())
+	if err != nil || len(ids) == 0 {
+		return
+	}
+	obj := map[string]any{}
+	if uErr := json.Unmarshal([]byte(ev.DetailsJSON), &obj); uErr != nil {
+		obj = map[string]any{}
+	}
+	obj["jit_grant_ids"] = ids
+	if raw, mErr := json.Marshal(obj); mErr == nil {
+		ev.DetailsJSON = string(raw)
+	}
+}
+
 func (s *Server) persistAuditEvent(r *http.Request, ev directory.AuditEvent) {
 	if s.dir == nil {
 		return
@@ -270,6 +293,7 @@ func (s *Server) persistAuditEvent(r *http.Request, ev directory.AuditEvent) {
 	if ev.DetailsJSON == "" {
 		ev.DetailsJSON = "{}"
 	}
+	s.attachActiveJITAuditTags(&ev)
 	recID, err := s.dir.RecordAuditEvent(ev)
 	if err != nil || recID < 0 {
 		s.logger.Emit(logging.Event{

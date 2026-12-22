@@ -621,6 +621,8 @@ type Directory interface {
 	SetItemVersionSettings(s directory.ItemVersionSettings) error
 	GetUserMCPSettings() (directory.UserMCPSettings, bool, error)
 	SetUserMCPSettings(s directory.UserMCPSettings) error
+	GetJITAccessSettings() (directory.JITAccessSettings, bool, error)
+	SetJITAccessSettings(s directory.JITAccessSettings) error
 	ListUserMCPTokens(userID int64, all bool) ([]directory.UserMCPTokenInfo, error)
 	DeleteUserMCPToken(id, ownerUserID int64, allowAny bool) (bool, error)
 	ListIRMTemplates() ([]directory.IRMTemplate, error)
@@ -1883,6 +1885,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerPhishingSimRoutes(mux)
 	s.registerWORMRoutes(mux)
 	s.registerExpiringGrantRoutes(mux)
+	s.registerJITAccessRoutes(mux)
 	s.registerDMARCSPFRoutes(mux)
 	s.registerZAPRoutes(mux)
 	s.registerAntiBECRoutes(mux)
@@ -2000,7 +2003,7 @@ func (s *Server) authAdmin(login, password string) (uid int64, roles []directory
 	if err != nil {
 		return 0, nil, false, err
 	}
-	if !slices.ContainsFunc(perms, isPanelPermission) {
+	if !slices.ContainsFunc(perms, isPanelPermission) && !s.hasJITEligibility(id) {
 		return 0, nil, false, nil
 	}
 	r, err := s.dir.AdminRoles(id)

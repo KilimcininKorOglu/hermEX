@@ -140,6 +140,9 @@ func Validate(m Manifest, allowEnvSecrets bool) error {
 	if err := validateUserMCP(m.UserMCP); err != nil {
 		return err
 	}
+	if err := validateJITAccess(m.JITAccess); err != nil {
+		return err
+	}
 	if err := validateWebhooks(m.Webhooks, allowEnvSecrets); err != nil {
 		return err
 	}
@@ -353,6 +356,48 @@ func canonicalizeGovernance(m *Manifest) {
 		cp := canonicalizeUserMCP(*m.UserMCP)
 		m.UserMCP = &cp
 	}
+	if m.JITAccess != nil {
+		cp := canonicalizeJITAccess(*m.JITAccess)
+		m.JITAccess = &cp
+	}
+}
+
+func validateJITAccess(spec *JITAccessSpec) error {
+	if spec == nil {
+		return nil
+	}
+	if _, err := directory.NormalizeAndValidateJITSettings(directory.JITAccessSettings{
+		Enabled:            spec.Enabled,
+		DefaultDurationMin: spec.DefaultDurationMin,
+		MaxDurationMin:     spec.MaxDurationMin,
+		MinReasonLen:       spec.MinReasonLen,
+		RequireApproval:    spec.RequireApproval,
+		NotifyEnabled:      spec.NotifyEnabled,
+		AllowedPermissions: spec.AllowedPermissions,
+	}); err != nil {
+		return fmt.Errorf("gitops: jit_access settings out of bounds: %w", err)
+	}
+	return nil
+}
+
+func canonicalizeJITAccess(spec JITAccessSpec) JITAccessSpec {
+	norm, err := directory.NormalizeAndValidateJITSettings(directory.JITAccessSettings{
+		Enabled:            spec.Enabled,
+		DefaultDurationMin: spec.DefaultDurationMin,
+		MaxDurationMin:     spec.MaxDurationMin,
+		MinReasonLen:       spec.MinReasonLen,
+		RequireApproval:    spec.RequireApproval,
+		NotifyEnabled:      spec.NotifyEnabled,
+		AllowedPermissions: spec.AllowedPermissions,
+	})
+	if err != nil {
+		return spec
+	}
+	spec.DefaultDurationMin = norm.DefaultDurationMin
+	spec.MaxDurationMin = norm.MaxDurationMin
+	spec.MinReasonLen = norm.MinReasonLen
+	spec.AllowedPermissions = norm.AllowedPermissions
+	return spec
 }
 
 func canonicalizeDomains(in []DomainSpec) []DomainSpec {

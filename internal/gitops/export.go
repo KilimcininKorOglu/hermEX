@@ -162,6 +162,10 @@ func exportAntispamAndIRM(store Store, sel map[string]bool, m *Manifest) error {
 		}
 		m.IRM = irmSpec
 	}
+	return exportPolicyExtras(store, sel, m)
+}
+
+func exportPolicyExtras(store Store, sel map[string]bool, m *Manifest) error {
 	if sel["item_versioning"] {
 		iv, err := exportItemVersioning(store)
 		if err != nil {
@@ -176,7 +180,30 @@ func exportAntispamAndIRM(store Store, sel map[string]bool, m *Manifest) error {
 		}
 		m.UserMCP = um
 	}
+	if sel["jit_access"] {
+		ja, err := exportJITAccess(store)
+		if err != nil {
+			return err
+		}
+		m.JITAccess = ja
+	}
 	return nil
+}
+
+func exportJITAccess(store Store) (*JITAccessSpec, error) {
+	st, found, err := store.GetJITAccessSettings()
+	if err != nil || !found {
+		return nil, err
+	}
+	return &JITAccessSpec{
+		Enabled:            st.Enabled,
+		DefaultDurationMin: st.DefaultDurationMin,
+		MaxDurationMin:     st.MaxDurationMin,
+		MinReasonLen:       st.MinReasonLen,
+		RequireApproval:    st.RequireApproval,
+		NotifyEnabled:      st.NotifyEnabled,
+		AllowedPermissions: append([]string(nil), st.AllowedPermissions...),
+	}, nil
 }
 
 func exportUserMCP(store Store) (*UserMCPSpec, error) {
@@ -501,6 +528,7 @@ func presentSections(m Manifest) []string {
 		{"irm", m.IRM != nil},
 		{"item_versioning", m.ItemVersioning != nil},
 		{"user_mcp", m.UserMCP != nil},
+		{"jit_access", m.JITAccess != nil},
 		{"rbac_roles", m.RBACRoles != nil},
 		{"webhooks", m.Webhooks != nil},
 		{"egress_pools", m.EgressPools != nil},

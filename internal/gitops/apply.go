@@ -167,7 +167,24 @@ func applyGovernanceSettings(store Store, des Manifest) error {
 			return err
 		}
 	}
+	if des.JITAccess != nil {
+		if err := applyJITAccess(store, *des.JITAccess); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+func applyJITAccess(store Store, spec JITAccessSpec) error {
+	return store.SetJITAccessSettings(directory.JITAccessSettings{
+		Enabled:            spec.Enabled,
+		DefaultDurationMin: spec.DefaultDurationMin,
+		MaxDurationMin:     spec.MaxDurationMin,
+		MinReasonLen:       spec.MinReasonLen,
+		RequireApproval:    spec.RequireApproval,
+		NotifyEnabled:      spec.NotifyEnabled,
+		AllowedPermissions: spec.AllowedPermissions,
+	})
 }
 
 func applyUserMCP(store Store, spec UserMCPSpec) error {

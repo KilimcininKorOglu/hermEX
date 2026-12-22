@@ -1,0 +1,164 @@
+{{define "jit_access.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head">
+<div>
+<h1>{{t "jit.title"}}</h1>
+<p class="page-desc">{{t "jit.desc"}}</p>
+</div>
+</header>
+{{template "jit-panel" .}}
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "jit-panel"}}<div id="jit-panel" class="stack">
+{{template "notice" .Notice}}
+
+{{if .IsSysAdmin}}
+<section class="card">
+{{template "card-head" (dict "Icon" "settings" "Title" "jit.policyTitle" "Desc" "jit.policyDesc")}}
+{{with index .ReadFailed "jitSettings"}}<p class="error">{{t .}}</p>{{else}}
+<form class="form-grid" hx-post="/admin/ui/jit/settings" hx-target="#jit-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<div class="checks full">
+<label class="check"><input type="checkbox" name="jit_enabled" value="1"{{if .Settings.Enabled}} checked{{end}}> {{t "jit.enabled"}}</label>
+<label class="check"><input type="checkbox" name="require_approval" value="1"{{if .Settings.RequireApproval}} checked{{end}}> {{t "jit.requireApproval"}}</label>
+<label class="check"><input type="checkbox" name="notify_enabled" value="1"{{if .Settings.NotifyEnabled}} checked{{end}}> {{t "jit.notifyEnabled"}}</label>
+</div>
+<label>{{t "jit.defaultDuration"}} <input type="number" name="default_duration_min" value="{{.Settings.DefaultDurationMin}}" min="5" max="1440"></label>
+<label>{{t "jit.maxDuration"}} <input type="number" name="max_duration_min" value="{{.Settings.MaxDurationMin}}" min="5" max="1440"></label>
+<label>{{t "jit.minReasonLen"}} <input type="number" name="min_reason_len" value="{{.Settings.MinReasonLen}}" min="1" max="200"></label>
+<div class="checks full">
+<p class="hint full">{{t "jit.allowedPermissions"}}</p>
+{{range .PermCatalog}}
+<label class="check"><input type="checkbox" name="allowed_permissions" value="{{.}}"{{if index $.AllowedMap .}} checked{{end}}> {{.}}</label>
+{{end}}
+</div>
+<div class="full"><button type="submit">{{t "jit.savePolicy"}}</button></div>
+</form>
+<hr class="sep">
+<form class="inline" hx-post="/admin/ui/jit/sweep" hx-target="#jit-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<button type="submit" class="secondary">{{t "jit.runSweep"}}</button>
+</form>
+{{end}}
+</section>
+{{end}}
+
+<section class="card">
+{{template "card-head" (dict "Icon" "shield-check" "Title" "jit.myTitle" "Desc" "jit.myDesc")}}
+{{if not .MyEligibilities}}<p class="hint">{{t "jit.noEligibilities"}}</p>{{else}}
+<div class="table-wrap"><table class="grid">
+<thead><tr><th>{{t "jit.colPermission"}}</th><th>{{t "jit.colMaxDur"}}</th><th>{{t "jit.colApproval"}}</th><th>{{t "jit.colActions"}}</th></tr></thead>
+<tbody>
+{{range .MyEligibilities}}
+<tr>
+<td><code>{{.Permission}}{{if .Params}} ({{.Params}}){{end}}</code></td>
+<td>{{.MaxDurationMin}} min</td>
+<td>{{if .RequireApproval}}{{t "jit.approvalRequired"}}{{else}}{{t "jit.selfActivate"}}{{end}}</td>
+<td>
+<form class="inline" hx-post="/admin/ui/jit/requests" hx-target="#jit-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="permission" value="{{.Permission}}">
+<input type="hidden" name="params" value="{{.Params}}">
+<input type="number" name="duration_min" value="{{if gt .MaxDurationMin 60}}60{{else}}{{.MaxDurationMin}}{{end}}" min="5" max="{{.MaxDurationMin}}" required>
+<input type="text" name="reason" placeholder="{{t "jit.reasonPlaceholder"}}" required>
+<button type="submit">{{if .RequireApproval}}{{t "jit.request"}}{{else}}{{t "jit.activate"}}{{end}}</button>
+</form>
+</td>
+</tr>
+{{end}}
+</tbody></table></div>
+{{end}}
+{{if .MyGrants}}
+<hr class="sep">
+<div class="table-wrap"><table class="grid">
+<thead><tr><th>ID</th><th>{{t "jit.colPermission"}}</th><th>{{t "jit.colStatus"}}</th><th>{{t "jit.colReason"}}</th><th>{{t "jit.colActions"}}</th></tr></thead>
+<tbody>
+{{range .MyGrants}}
+<tr>
+<td>{{.ID}}</td>
+<td><code>{{.Permission}}{{if .Params}} ({{.Params}}){{end}}</code></td>
+<td>{{.Status}}</td>
+<td>{{.Reason}}</td>
+<td>{{if or (eq .Status "active") (eq .Status "pending")}}<form class="inline" hx-post="/admin/ui/jit/grants/{{.ID}}/revoke" hx-target="#jit-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'><button type="submit" class="secondary">{{t "jit.revoke"}}</button></form>{{end}}</td>
+</tr>
+{{end}}
+</tbody></table></div>
+{{end}}
+</section>
+
+{{if .IsSysAdmin}}
+<section class="card">
+{{template "card-head" (dict "Icon" "users" "Title" "jit.eligTitle" "Desc" "jit.eligDesc")}}
+<form class="form-grid" hx-post="/admin/ui/jit/eligibilities" hx-target="#jit-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "jit.colUser"}} <input type="email" name="username" required placeholder="alice@example.com"></label>
+<label>{{t "jit.colPermission"}} <select name="permission">{{range .PermCatalog}}<option value="{{.}}">{{.}}</option>{{end}}</select></label>
+<label>{{t "jit.colScope"}} <input type="text" name="params" placeholder="*"></label>
+<label>{{t "jit.colMaxDur"}} <input type="number" name="max_duration_min" value="240" min="5" max="1440"></label>
+<label>{{t "jit.note"}} <input type="text" name="note"></label>
+<div class="checks"><label class="check"><input type="checkbox" name="require_approval" value="1"> {{t "jit.requireApproval"}}</label></div>
+<div class="full"><button type="submit">{{t "jit.addElig"}}</button></div>
+</form>
+{{if .AllEligibilities}}
+<hr class="sep">
+<div class="table-wrap"><table class="grid">
+<thead><tr><th>{{t "jit.colUser"}}</th><th>{{t "jit.colPermission"}}</th><th>{{t "jit.colMaxDur"}}</th><th>{{t "jit.colApproval"}}</th><th>{{t "jit.colActions"}}</th></tr></thead>
+<tbody>
+{{range .AllEligibilities}}
+<tr>
+<td>{{.Username}}</td>
+<td><code>{{.Permission}}{{if .Params}} ({{.Params}}){{end}}</code></td>
+<td>{{.MaxDurationMin}} min</td>
+<td>{{if .RequireApproval}}{{t "jit.approvalRequired"}}{{else}}{{t "jit.selfActivate"}}{{end}}</td>
+<td><form class="inline" hx-post="/admin/ui/jit/eligibilities/{{.ID}}/delete" hx-target="#jit-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'><button type="submit" class="secondary">{{t "jit.delete"}}</button></form></td>
+</tr>
+{{end}}
+</tbody></table></div>
+{{end}}
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "plus" "Title" "jit.directTitle" "Desc" "jit.directDesc")}}
+<form class="form-grid" hx-post="/admin/ui/jit/grants" hx-target="#jit-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "jit.colUser"}} <input type="email" name="username" required placeholder="bob@example.com"></label>
+<label>{{t "jit.colPermission"}} <select name="permission">{{range .PermCatalog}}<option value="{{.}}">{{.}}</option>{{end}}</select></label>
+<label>{{t "jit.colScope"}} <input type="text" name="params" placeholder="*"></label>
+<label>{{t "jit.duration"}} <input type="number" name="duration_min" value="60" min="5" max="1440"></label>
+<label class="full">{{t "jit.colReason"}} <input type="text" name="reason" required placeholder="{{t "jit.reasonPlaceholder"}}"></label>
+<div class="full"><button type="submit">{{t "jit.grantDirect"}}</button></div>
+</form>
+</section>
+{{end}}
+
+{{if .IsSysRead}}
+<section class="card">
+{{template "card-head" (dict "Icon" "clock" "Title" "jit.grantsTitle" "Desc" "jit.grantsDesc")}}
+{{if not .AllGrants}}<p class="hint">{{t "jit.noGrants"}}</p>{{else}}
+<div class="table-wrap"><table class="grid">
+<thead><tr><th>ID</th><th>{{t "jit.colUser"}}</th><th>{{t "jit.colPermission"}}</th><th>{{t "jit.colStatus"}}</th><th>{{t "jit.colReason"}}</th><th>{{t "jit.colActions"}}</th></tr></thead>
+<tbody>
+{{range .AllGrants}}
+<tr>
+<td>{{.ID}}</td>
+<td>{{.Username}}</td>
+<td><code>{{.Permission}}{{if .Params}} ({{.Params}}){{end}}</code></td>
+<td>{{.Status}}</td>
+<td>{{.Reason}}</td>
+<td>
+{{if $.IsSysAdmin}}
+{{if eq .Status "pending"}}
+<form class="inline" hx-post="/admin/ui/jit/grants/{{.ID}}/approve" hx-target="#jit-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'><button type="submit">{{t "jit.approve"}}</button></form>
+<form class="inline" hx-post="/admin/ui/jit/grants/{{.ID}}/deny" hx-target="#jit-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'><button type="submit" class="secondary">{{t "jit.deny"}}</button></form>
+{{end}}
+{{if or (eq .Status "active") (eq .Status "pending")}}
+<form class="inline" hx-post="/admin/ui/jit/grants/{{.ID}}/revoke" hx-target="#jit-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'><button type="submit" class="secondary">{{t "jit.revoke"}}</button></form>
+{{end}}
+{{end}}
+</td>
+</tr>
+{{end}}
+</tbody></table></div>
+{{end}}
+</section>
+{{end}}
+</div>{{end}}

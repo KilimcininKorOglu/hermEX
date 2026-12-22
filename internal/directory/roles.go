@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Permission names for named admin roles. Each is a capability the admin API
@@ -325,6 +326,13 @@ func (d *SQLDirectory) EffectivePermissions(userID int64) ([]Permission, error) 
 		if p, ok := legacyPermission(r); ok {
 			add(p)
 		}
+	}
+	jitPerms, err := d.activeJITPermissions(userID, time.Now().Unix())
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range jitPerms {
+		add(p)
 	}
 	return out, nil
 }

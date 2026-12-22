@@ -84,6 +84,8 @@ const (
 	LockWORMArchive = "hermex_worm_archive"
 	// LockExpiringGrants guards pre-expiry reminders and expired grant revocations.
 	LockExpiringGrants = "hermex_expiring_grants"
+	// LockJITGrants guards automatic expiration of privileged JIT grants.
+	LockJITGrants = "hermex_jit_grants_sweep"
 	// LockSPFFlattener guards periodic upstream SPF IP drift checks across admin instances.
 	LockSPFFlattener = "hermex_spf_flattener"
 	// LockInboundRouteDispatch guards the inbound route webhook outbox sweeper across admin instances.

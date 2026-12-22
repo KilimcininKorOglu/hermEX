@@ -1405,10 +1405,11 @@ func (e *contractEnv) runSystemLimitsTLSAndReportContracts() {
 	e.callOK("set_mtasts", map[string]any{"enabled": true, "mode": "testing", "max_age": 86400})
 
 	sysRaw := e.callOK("show_system_settings", nil)
-	assertJSONHasKeys(e.t, "show_system_settings", sysRaw, "antispam", "relay", "mtasts", "tls_settings", "dkim_rotation_defaults", "create_defaults", "sieve_settings", "jmap_settings", "irm_settings", "item_version_settings", "user_mcp_settings", "migration_settings", "calendar_sharing", "unsubscribe_settings", "privacy_proxy_settings", "document_preview_settings", "recurring_mail_settings", "structured_card_settings", "meeting_poll_settings", "masked_email_settings")
+	assertJSONHasKeys(e.t, "show_system_settings", sysRaw, "antispam", "relay", "mtasts", "tls_settings", "dkim_rotation_defaults", "create_defaults", "sieve_settings", "jmap_settings", "irm_settings", "item_version_settings", "user_mcp_settings", "jit_access_settings", "migration_settings", "calendar_sharing", "unsubscribe_settings", "privacy_proxy_settings", "document_preview_settings", "recurring_mail_settings", "structured_card_settings", "meeting_poll_settings", "masked_email_settings")
 	e.runIRMToolContracts()
 	e.runItemVersioningToolContracts()
 	e.runUserMCPGovernanceToolContracts()
+	e.runJITAccessToolContracts()
 
 	e.assertMailReportKind("dmarc")
 	e.assertMailReportKind("tlsrpt")
@@ -3185,6 +3186,62 @@ func (e *contractEnv) runUserMCPGovernanceToolContracts() {
 	e.callOK("list_user_mcp_tokens", nil)
 	e.callOK("revoke_user_mcp_token", map[string]any{"id": info.ID})
 	callMustFail(e.t, e.sess, "revoke_user_mcp_token", map[string]any{"id": 0})
+}
+
+func (e *contractEnv) runJITAccessToolContracts() {
+	e.t.Helper()
+	e.callOK("show_jit_settings", nil)
+	e.callOK("set_jit_settings", map[string]any{
+		"enabled":              true,
+		"default_duration_min": 60,
+		"max_duration_min":     240,
+		"min_reason_len":       10,
+		"require_approval":     false,
+		"notify_enabled":       false,
+		"allowed_permissions":  []string{directory.PermSystemAdmin, directory.PermComplianceAdmin, directory.PermDiscoveryManagement},
+	})
+	eligRaw := e.callOK("create_jit_eligibility", map[string]any{
+		"username":         "alice@contract.test",
+		"permission":       directory.PermComplianceAdmin,
+		"max_duration_min": 120,
+		"require_approval": true,
+		"note":             "contract test",
+	})
+	var elig directory.JITEligibility
+	if err := json.Unmarshal([]byte(eligRaw), &elig); err != nil || elig.ID == 0 {
+		e.t.Fatalf("parse create_jit_eligibility: %v raw=%s", err, eligRaw)
+	}
+	e.callOK("list_jit_eligibilities", nil)
+	grantRaw := e.callOK("grant_jit_access", map[string]any{
+		"username":     "alice@contract.test",
+		"permission":   directory.PermComplianceAdmin,
+		"duration_min": 60,
+		"reason":       "INC-4001 contract verification",
+	})
+	var g directory.JITGrant
+	if err := json.Unmarshal([]byte(grantRaw), &g); err != nil || g.ID == 0 {
+		e.t.Fatalf("parse grant_jit_access: %v raw=%s", err, grantRaw)
+	}
+	e.callOK("list_jit_grants", map[string]any{"status": directory.JITStatusActive})
+	e.callOK("show_jit_grant", map[string]any{"id": g.ID})
+	e.callOK("revoke_jit_grant", map[string]any{"id": g.ID, "note": "done"})
+	aliceID, found, err := e.dir.UserID("alice@contract.test")
+	if err != nil || !found {
+		e.t.Fatalf("UserID(alice@contract.test): found=%v err=%v", found, err)
+	}
+	pend, err := e.dir.RequestJITGrant(aliceID, directory.Permission{Name: directory.PermComplianceAdmin}, 30, "INC-4002 pending approval check", "alice@contract.test")
+	if err != nil {
+		e.t.Fatalf("RequestJITGrant pending: %v", err)
+	}
+	e.callOK("approve_jit_grant", map[string]any{"id": pend.ID, "note": "approved"})
+	pend2, err := e.dir.RequestJITGrant(aliceID, directory.Permission{Name: directory.PermComplianceAdmin}, 30, "INC-4003 pending deny check", "alice@contract.test")
+	if err != nil {
+		e.t.Fatalf("RequestJITGrant pending 2: %v", err)
+	}
+	e.callOK("deny_jit_grant", map[string]any{"id": pend2.ID, "note": "denied"})
+	e.callOK("run_jit_sweep", nil)
+	e.callOK("delete_jit_eligibility", map[string]any{"id": elig.ID})
+	callMustFail(e.t, e.sess, "revoke_jit_grant", map[string]any{"id": 0})
 }
 
 func (e *contractEnv) runIRMToolContracts() {

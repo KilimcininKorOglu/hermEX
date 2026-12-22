@@ -228,6 +228,10 @@ func (s *Server) completePasswordUILogin(w http.ResponseWriter, r *http.Request,
 	session, csrf := s.issueSession(login, uid)
 	setSessionCookies(w, session, csrf)
 	s.recordLoginAudit(r, login, uid, "password", session, "auth.login", directory.AuditOutcomeSuccess, nil)
+	if !s.hasPanelAccess(uid) && s.hasJITEligibility(uid) {
+		http.Redirect(w, r, "/admin/ui/jit", http.StatusSeeOther)
+		return
+	}
 	http.Redirect(w, r, "/admin/ui/", http.StatusSeeOther)
 }
 
@@ -250,6 +254,10 @@ func (s *Server) handleUIDashboard(w http.ResponseWriter, r *http.Request) {
 	cl, ok := s.uiClaims(r)
 	if !ok {
 		http.Redirect(w, r, "/admin/ui/login", http.StatusSeeOther)
+		return
+	}
+	if !s.hasPanelAccess(cl.UserID) && s.hasJITEligibility(cl.UserID) {
+		http.Redirect(w, r, "/admin/ui/jit", http.StatusSeeOther)
 		return
 	}
 	counts, err := s.dashboardCounts(cl.UserID)

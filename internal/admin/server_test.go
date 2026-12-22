@@ -172,6 +172,8 @@ type fakeDir struct {
 	userMCPSettings        directory.UserMCPSettings
 	userMCPSettingsSet     bool
 	userMCPTokens          []directory.UserMCPTokenInfo
+	jitSettings            directory.JITAccessSettings
+	jitSettingsSet         bool
 	irmTemplates           []directory.IRMTemplate
 	nextIRMID              int64
 	logRetention           int
@@ -5724,6 +5726,23 @@ func (f *fakeDir) DeleteUserMCPToken(id, ownerUserID int64, allowAny bool) (bool
 		}
 	}
 	return false, nil
+}
+
+func (f *fakeDir) GetJITAccessSettings() (directory.JITAccessSettings, bool, error) {
+	if err := f.readErrs["GetJITAccessSettings"]; err != nil {
+		return directory.JITAccessSettings{}, false, err
+	}
+	return f.jitSettings, f.jitSettingsSet, nil
+}
+
+func (f *fakeDir) SetJITAccessSettings(s directory.JITAccessSettings) error {
+	norm, err := directory.NormalizeAndValidateJITSettings(s)
+	if err != nil {
+		return err
+	}
+	f.jitSettings = norm
+	f.jitSettingsSet = true
+	return nil
 }
 
 func (f *fakeDir) ListIRMTemplates() ([]directory.IRMTemplate, error) {

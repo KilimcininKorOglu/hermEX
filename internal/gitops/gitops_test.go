@@ -35,6 +35,8 @@ type memGitOpsStore struct {
 	hasItemVer  bool
 	userMCP     directory.UserMCPSettings
 	hasUserMCP  bool
+	jitAccess   directory.JITAccessSettings
+	hasJIT      bool
 	roles       []directory.RoleDetail
 	roleSeq     int64
 	webhooks    []directory.WebhookSubscription
@@ -314,6 +316,14 @@ func (m *memGitOpsStore) SetUserMCPSettings(s directory.UserMCPSettings) error {
 	m.hasUserMCP = true
 	return nil
 }
+func (m *memGitOpsStore) GetJITAccessSettings() (directory.JITAccessSettings, bool, error) {
+	return m.jitAccess, m.hasJIT, nil
+}
+func (m *memGitOpsStore) SetJITAccessSettings(s directory.JITAccessSettings) error {
+	m.jitAccess = s
+	m.hasJIT = true
+	return nil
+}
 func (m *memGitOpsStore) ListRoles() ([]directory.RoleInfo, error) {
 	out := make([]directory.RoleInfo, 0, len(m.roles))
 	for i := range m.roles {
@@ -523,6 +533,15 @@ func sampleManifest() Manifest {
 			RateLimitPerMin:    60,
 			MaxTokenTTLDays:    90,
 			MaxBodyBytes:       65536,
+		},
+		JITAccess: &JITAccessSpec{
+			Enabled:            true,
+			DefaultDurationMin: 60,
+			MaxDurationMin:     240,
+			MinReasonLen:       10,
+			RequireApproval:    false,
+			NotifyEnabled:      true,
+			AllowedPermissions: []string{directory.PermComplianceAdmin, directory.PermDiscoveryManagement, directory.PermSystemAdmin},
 		},
 		RBACRoles: []RBACRoleSpec{
 			{Name: "ops-ro", Description: "Read only ops", Permissions: []RolePermissionSpec{{Name: directory.PermDomainAdminRO, Params: "acme.test"}}, Members: []string{"admin@acme.test"}},

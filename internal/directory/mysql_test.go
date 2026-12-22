@@ -184,6 +184,7 @@ var cleanTableNames = []string{
 	"contact_merge_history", "contact_dedup_settings",
 	"user_org_hierarchy", "hab_members", "hab_groups",
 	"abp_user_assignments", "abp_domain_defaults", "address_book_policies",
+	"jit_grants", "jit_eligibilities",
 	"users",
 	"domain_aliases", "domains", "orgs", "ldap_config",
 	"sync_policy", "create_defaults", "active_sessions",
