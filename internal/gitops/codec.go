@@ -131,6 +131,16 @@ func Validate(m Manifest, allowEnvSecrets bool) error {
 	if err := validateMRMAndRoles(m); err != nil {
 		return err
 	}
+	if err := validatePolicySections(m); err != nil {
+		return err
+	}
+	if err := validateWebhooks(m.Webhooks, allowEnvSecrets); err != nil {
+		return err
+	}
+	return validateEgressPools(m.EgressPools)
+}
+
+func validatePolicySections(m Manifest) error {
 	if err := validateIRM(m.IRM); err != nil {
 		return err
 	}
@@ -143,10 +153,7 @@ func Validate(m Manifest, allowEnvSecrets bool) error {
 	if err := validateJITAccess(m.JITAccess); err != nil {
 		return err
 	}
-	if err := validateWebhooks(m.Webhooks, allowEnvSecrets); err != nil {
-		return err
-	}
-	return validateEgressPools(m.EgressPools)
+	return validateSecurityCenter(m.SecurityCenter)
 }
 
 func validateDomainsAndRules(m Manifest) error {
@@ -359,6 +366,52 @@ func canonicalizeGovernance(m *Manifest) {
 	if m.JITAccess != nil {
 		cp := canonicalizeJITAccess(*m.JITAccess)
 		m.JITAccess = &cp
+	}
+	if m.SecurityCenter != nil {
+		cp := canonicalizeSecurityCenter(*m.SecurityCenter)
+		m.SecurityCenter = &cp
+	}
+}
+
+func validateSecurityCenter(spec *SecurityCenterSpec) error {
+	if spec == nil {
+		return nil
+	}
+	if _, err := directory.NormalizeAndValidateSecurityCenterSettings(directory.SecurityCenterSettings{
+		Enabled:                 spec.Enabled,
+		GeoIPMMDBPath:           spec.GeoIPMMDBPath,
+		AlertEmailEnabled:       spec.AlertEmailEnabled,
+		SuspiciousFailThreshold: spec.SuspiciousFailThreshold,
+		SuspiciousWindowMin:     spec.SuspiciousWindowMin,
+		RetentionDays:           spec.RetentionDays,
+		DedupWindowSec:          spec.DedupWindowSec,
+	}); err != nil {
+		return fmt.Errorf("gitops: security_center settings out of bounds: %w", err)
+	}
+	return nil
+}
+
+func canonicalizeSecurityCenter(spec SecurityCenterSpec) SecurityCenterSpec {
+	norm, err := directory.NormalizeAndValidateSecurityCenterSettings(directory.SecurityCenterSettings{
+		Enabled:                 spec.Enabled,
+		GeoIPMMDBPath:           spec.GeoIPMMDBPath,
+		AlertEmailEnabled:       spec.AlertEmailEnabled,
+		SuspiciousFailThreshold: spec.SuspiciousFailThreshold,
+		SuspiciousWindowMin:     spec.SuspiciousWindowMin,
+		RetentionDays:           spec.RetentionDays,
+		DedupWindowSec:          spec.DedupWindowSec,
+	})
+	if err != nil {
+		return spec
+	}
+	return SecurityCenterSpec{
+		Enabled:                 norm.Enabled,
+		GeoIPMMDBPath:           norm.GeoIPMMDBPath,
+		AlertEmailEnabled:       norm.AlertEmailEnabled,
+		SuspiciousFailThreshold: norm.SuspiciousFailThreshold,
+		SuspiciousWindowMin:     norm.SuspiciousWindowMin,
+		RetentionDays:           norm.RetentionDays,
+		DedupWindowSec:          norm.DedupWindowSec,
 	}
 }
 

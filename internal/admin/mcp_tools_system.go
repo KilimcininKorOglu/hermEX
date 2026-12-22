@@ -401,6 +401,7 @@ func (s *Server) collectSystemSettings() (map[string]any, error) {
 		{"item_version_settings", optSetting(s.dir.GetItemVersionSettings)},
 		{"user_mcp_settings", optSetting(s.dir.GetUserMCPSettings)},
 		{"jit_access_settings", optSetting(s.dir.GetJITAccessSettings)},
+		{"security_center_settings", optSetting(s.dir.GetSecurityCenterSettings)},
 		{"log_retention_days", optSetting(s.dir.GetLogRetentionDays)},
 		{"log_spill_limit_mb", valSetting(s.dir.GetLogSpillLimitMB)},
 		{"audit_settings", optSetting(s.dir.GetAuditSettings)},

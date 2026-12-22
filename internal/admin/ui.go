@@ -200,6 +200,7 @@ func (s *Server) handleUILoginSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !ok {
+		s.recordAdminLogin(r, login, "password", directory.LoginOutcomeFailure)
 		s.limiter.Fail(addr, login)
 		w.WriteHeader(http.StatusUnauthorized)
 		s.render(w, r, "login.html", s.adminLoginPageData(r, "login.invalid"))
@@ -227,6 +228,7 @@ func (s *Server) completePasswordUILogin(w http.ResponseWriter, r *http.Request,
 	}
 	session, csrf := s.issueSession(login, uid)
 	setSessionCookies(w, session, csrf)
+	s.recordAdminLogin(r, login, "password", directory.LoginOutcomeSuccess)
 	s.recordLoginAudit(r, login, uid, "password", session, "auth.login", directory.AuditOutcomeSuccess, nil)
 	if !s.hasPanelAccess(uid) && s.hasJITEligibility(uid) {
 		http.Redirect(w, r, "/admin/ui/jit", http.StatusSeeOther)

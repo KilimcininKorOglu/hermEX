@@ -711,6 +711,7 @@ func (s *Server) verifyCredentials(w *ew, conn net.Conn, user, pass string) (str
 	}
 	path, authed := directory.AuthenticateClient(s.Auth, user, pass)
 	if user == "" || !authed {
+		directory.RecordProtocolLogin(s.Auth, directory.LoginEventInput{Email: user, Protocol: "pop3", AuthMethod: "password", Outcome: directory.LoginOutcomeFailure, ClientIP: addr})
 		if s.Limiter != nil {
 			s.Limiter.Fail(addr, user)
 		}
@@ -718,6 +719,7 @@ func (s *Server) verifyCredentials(w *ew, conn net.Conn, user, pass string) (str
 		errLine(w, "[AUTH] authentication failed")
 		return "", false
 	}
+	directory.RecordProtocolLogin(s.Auth, directory.LoginEventInput{Email: user, Protocol: "pop3", AuthMethod: "password", Outcome: directory.LoginOutcomeSuccess, ClientIP: addr})
 	if s.Limiter != nil {
 		s.Limiter.Succeed(addr, user)
 	}

@@ -174,6 +174,8 @@ type fakeDir struct {
 	userMCPTokens          []directory.UserMCPTokenInfo
 	jitSettings            directory.JITAccessSettings
 	jitSettingsSet         bool
+	secCenterSettings      directory.SecurityCenterSettings
+	secCenterSettingsSet   bool
 	irmTemplates           []directory.IRMTemplate
 	nextIRMID              int64
 	logRetention           int
@@ -5742,6 +5744,23 @@ func (f *fakeDir) SetJITAccessSettings(s directory.JITAccessSettings) error {
 	}
 	f.jitSettings = norm
 	f.jitSettingsSet = true
+	return nil
+}
+
+func (f *fakeDir) GetSecurityCenterSettings() (directory.SecurityCenterSettings, bool, error) {
+	if err := f.readErrs["GetSecurityCenterSettings"]; err != nil {
+		return directory.SecurityCenterSettings{}, false, err
+	}
+	return f.secCenterSettings, f.secCenterSettingsSet, nil
+}
+
+func (f *fakeDir) SetSecurityCenterSettings(s directory.SecurityCenterSettings) error {
+	norm, err := directory.NormalizeAndValidateSecurityCenterSettings(s)
+	if err != nil {
+		return err
+	}
+	f.secCenterSettings = norm
+	f.secCenterSettingsSet = true
 	return nil
 }
 

@@ -1,0 +1,63 @@
+{{define "security_center.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head">
+<div>
+<h1>{{t "secCenter.title"}}</h1>
+<p class="page-desc">{{t "secCenter.desc"}}</p>
+</div>
+</header>
+{{template "security-center-panel" .}}
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "security-center-panel"}}<div id="security-center-panel" class="stack">
+{{template "notice" .Notice}}
+
+{{if .IsSysAdmin}}
+<section class="card">
+{{template "card-head" (dict "Icon" "settings" "Title" "secCenter.policyTitle" "Desc" "secCenter.policyDesc")}}
+{{with index .ReadFailed "secCenterSettings"}}<p class="error">{{t .}}</p>{{else}}
+<form class="form-grid" hx-post="/admin/ui/security-center/settings" hx-target="#security-center-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<div class="checks full">
+<label class="check"><input type="checkbox" name="enabled" value="1"{{if .Settings.Enabled}} checked{{end}}> {{t "secCenter.enabled"}}</label>
+<label class="check"><input type="checkbox" name="alert_email_enabled" value="1"{{if .Settings.AlertEmailEnabled}} checked{{end}}> {{t "secCenter.alertEmailEnabled"}}</label>
+</div>
+<label class="full">{{t "secCenter.geoipPath"}} <input type="text" name="geoip_mmdb_path" value="{{.Settings.GeoIPMMDBPath}}" placeholder="/etc/hermex/GeoLite2-City.mmdb"></label>
+<label>{{t "secCenter.failThreshold"}} <input type="number" name="suspicious_fail_threshold" value="{{.Settings.SuspiciousFailThreshold}}" min="1" max="50"></label>
+<label>{{t "secCenter.windowMin"}} <input type="number" name="suspicious_window_min" value="{{.Settings.SuspiciousWindowMin}}" min="1" max="1440"></label>
+<label>{{t "secCenter.retentionDays"}} <input type="number" name="retention_days" value="{{.Settings.RetentionDays}}" min="1" max="3650"></label>
+<label>{{t "secCenter.dedupSec"}} <input type="number" name="dedup_window_sec" value="{{.Settings.DedupWindowSec}}" min="0" max="3600"></label>
+<div class="full"><button type="submit">{{t "secCenter.savePolicy"}}</button></div>
+</form>
+<hr class="sep">
+<form class="inline" hx-post="/admin/ui/security-center/sweep" hx-target="#security-center-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<button type="submit" class="secondary">{{t "secCenter.runSweep"}}</button>
+</form>
+{{end}}
+</section>
+{{end}}
+
+<section class="card">
+{{template "card-head" (dict "Icon" "shield-alert" "Title" "secCenter.historyTitle" "Desc" "secCenter.historyDesc")}}
+{{if not .Events}}<p class="hint">{{t "secCenter.noEvents"}}</p>{{else}}
+<div class="table-wrap"><table class="grid">
+<thead><tr><th>{{t "secCenter.colUser"}}</th><th>{{t "secCenter.colProtocol"}}</th><th>{{t "secCenter.colOutcome"}}</th><th>{{t "secCenter.colIP"}}</th><th>{{t "secCenter.colLocation"}}</th><th>{{t "secCenter.colDevice"}}</th><th>{{t "secCenter.colAlert"}}</th></tr></thead>
+<tbody>
+{{range .Events}}
+<tr>
+<td>{{.Email}}</td>
+<td><code>{{.Protocol}}</code> ({{.AuthMethod}})</td>
+<td>{{.Outcome}}</td>
+<td><code>{{.ClientIP}}</code></td>
+<td>{{.LocationLabel}}{{if .CountryCode}} ({{.CountryCode}}){{end}}</td>
+<td>{{.DeviceLabel}}</td>
+<td>{{if .AlertReason}}<code>{{.AlertReason}}</code>{{else}}-{{end}}</td>
+</tr>
+{{end}}
+</tbody></table></div>
+{{end}}
+</section>
+</div>{{end}}

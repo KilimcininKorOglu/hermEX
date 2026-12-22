@@ -183,7 +183,7 @@ func (s *Server) handleWebAuthnLoginFinish(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	s.limiter.Succeed(addr, owner)
-	s.issueSession(w, r, owner, mbox)
+	s.issueSessionMethod(w, r, owner, mbox, "passkey")
 }
 
 func (s *Server) lookupAssertionTarget(w http.ResponseWriter, ws directory.WebAuthnStore, addr, errTag, email, challengeID, purpose string, wantUID int64, rawIDB64 string) (directory.WebAuthnChallenge, directory.WebAuthnCredential, string, []byte, bool) {
@@ -370,7 +370,7 @@ func (s *Server) handleWebAuthn2FAFinish(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	s.limiter.Succeed(addr, c.Email)
-	s.issueSession(w, r, c.Email, c.Mailbox)
+	s.issueSessionMethod(w, r, c.Email, c.Mailbox, "passkey")
 }
 
 func (s *Server) verify2FAAssertion(w http.ResponseWriter, ws directory.WebAuthnStore, addr, email, challengeID string, resp webauthn.AssertionResponse) bool {

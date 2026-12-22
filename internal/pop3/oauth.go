@@ -42,6 +42,7 @@ func (c *pop3Session) completePOP3OAuthLogin(creds sasl.OAuthCredentials, isXOAU
 	}
 	path, canon, authed := directory.AuthenticateClientBearer(context.Background(), c.s.Auth, creds.User, "pop3", creds.Token)
 	if !authed {
+		directory.RecordProtocolLogin(c.s.Auth, directory.LoginEventInput{Email: creds.User, Protocol: "pop3", AuthMethod: "oauth2", Outcome: directory.LoginOutcomeFailure, ClientIP: addr})
 		if c.s.Limiter != nil {
 			c.s.Limiter.Fail(addr, creds.User)
 		}
@@ -49,6 +50,7 @@ func (c *pop3Session) completePOP3OAuthLogin(creds sasl.OAuthCredentials, isXOAU
 		c.failPOP3OAuth(isXOAUTH2)
 		return false
 	}
+	directory.RecordProtocolLogin(c.s.Auth, directory.LoginEventInput{Email: canon, Protocol: "pop3", AuthMethod: "oauth2", Outcome: directory.LoginOutcomeSuccess, ClientIP: addr})
 	if c.s.Limiter != nil {
 		c.s.Limiter.Succeed(addr, canon)
 	}

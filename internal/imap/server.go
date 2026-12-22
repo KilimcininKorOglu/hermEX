@@ -746,6 +746,7 @@ func (c *conn) finishAuth(tag, user, pass string) {
 	}
 	path, ok := directory.AuthenticateClient(c.srv.Auth, user, pass)
 	if !ok {
+		directory.RecordProtocolLogin(c.srv.Auth, directory.LoginEventInput{Email: user, Protocol: "imap", AuthMethod: "password", Outcome: directory.LoginOutcomeFailure, ClientIP: host})
 		if c.srv.Limiter != nil {
 			c.srv.Limiter.Fail(host, user)
 		}
@@ -755,6 +756,7 @@ func (c *conn) finishAuth(tag, user, pass string) {
 		c.no(tag, "[AUTHENTICATIONFAILED] invalid credentials")
 		return
 	}
+	directory.RecordProtocolLogin(c.srv.Auth, directory.LoginEventInput{Email: user, Protocol: "imap", AuthMethod: "password", Outcome: directory.LoginOutcomeSuccess, ClientIP: host})
 	if c.srv.Limiter != nil {
 		c.srv.Limiter.Succeed(host, user)
 	}

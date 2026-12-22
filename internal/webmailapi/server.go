@@ -516,6 +516,11 @@ func (s *Server) Handler() http.Handler {
 	// Account-level reads (empty/default until backed).
 	mux.HandleFunc("GET /api/v1/sessions", s.handleSessions)
 	mux.HandleFunc("DELETE /api/v1/sessions/{id}", s.handleSessionRevoke)
+	mux.HandleFunc("GET /api/v1/account/security", s.handleGetSecurityCenter)
+	mux.HandleFunc("PUT /api/v1/account/security/prefs", s.handlePutSecurityPrefs)
+	mux.HandleFunc("POST /api/v1/account/security/alerts/dismiss", s.handleDismissSecurityAlerts)
+	mux.HandleFunc("POST /api/v1/account/security/revoke-all", s.handleRevokeAllAccess)
+	mux.HandleFunc("GET /api/v1/account/login-history", s.handleGetLoginHistory)
 	mux.HandleFunc("GET /api/v1/delegations", s.handleGetDelegations)
 	mux.HandleFunc("POST /api/v1/delegations", s.handlePostDelegation)
 	mux.HandleFunc("PUT /api/v1/delegations/settings", s.handlePutDelegateSettings)
@@ -856,6 +861,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	// remediation allowlist until the change clears the flag.
 	mbox, ok := s.authenticateForChange(req.Email, req.Password)
 	if !ok {
+		s.recordWebmailLogin(r, req.Email, "password", directory.LoginOutcomeFailure)
 		s.limiter.Fail(addr, req.Email)
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid credentials"})
 		return
@@ -942,6 +948,10 @@ func (s *Server) issuePendingSession(w http.ResponseWriter, r *http.Request, ema
 // one place a session begins, so the login path and the second-factor path
 // cannot drift in what they set.
 func (s *Server) issueSession(w http.ResponseWriter, r *http.Request, email, mbox string) {
+	s.issueSessionMethod(w, r, email, mbox, "password")
+}
+
+func (s *Server) issueSessionMethod(w http.ResponseWriter, r *http.Request, email, mbox, authMethod string) {
 	now := time.Now()
 	exp := now.Add(sessionTTL)
 	jti, err := newJTI()
@@ -959,6 +969,7 @@ func (s *Server) issueSession(w http.ResponseWriter, r *http.Request, email, mbo
 	if err := s.recordLoginSession(r, email, jti, now, exp); err != nil {
 		logError("record-login-session", err, logging.Fields{"user": email})
 	}
+	s.recordWebmailLogin(r, email, authMethod, directory.LoginOutcomeSuccess)
 	s.setSessionCookie(w, tok, exp)
 	writeJSON(w, http.StatusOK, map[string]any{"expiresIn": int(sessionTTL.Seconds())})
 }

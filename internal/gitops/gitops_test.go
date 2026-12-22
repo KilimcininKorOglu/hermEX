@@ -37,6 +37,8 @@ type memGitOpsStore struct {
 	hasUserMCP  bool
 	jitAccess   directory.JITAccessSettings
 	hasJIT      bool
+	secCenter   directory.SecurityCenterSettings
+	hasSecCtr   bool
 	roles       []directory.RoleDetail
 	roleSeq     int64
 	webhooks    []directory.WebhookSubscription
@@ -324,6 +326,14 @@ func (m *memGitOpsStore) SetJITAccessSettings(s directory.JITAccessSettings) err
 	m.hasJIT = true
 	return nil
 }
+func (m *memGitOpsStore) GetSecurityCenterSettings() (directory.SecurityCenterSettings, bool, error) {
+	return m.secCenter, m.hasSecCtr, nil
+}
+func (m *memGitOpsStore) SetSecurityCenterSettings(s directory.SecurityCenterSettings) error {
+	m.secCenter = s
+	m.hasSecCtr = true
+	return nil
+}
 func (m *memGitOpsStore) ListRoles() ([]directory.RoleInfo, error) {
 	out := make([]directory.RoleInfo, 0, len(m.roles))
 	for i := range m.roles {
@@ -542,6 +552,15 @@ func sampleManifest() Manifest {
 			RequireApproval:    false,
 			NotifyEnabled:      true,
 			AllowedPermissions: []string{directory.PermComplianceAdmin, directory.PermDiscoveryManagement, directory.PermSystemAdmin},
+		},
+		SecurityCenter: &SecurityCenterSpec{
+			Enabled:                 true,
+			GeoIPMMDBPath:           "",
+			AlertEmailEnabled:       true,
+			SuspiciousFailThreshold: 3,
+			SuspiciousWindowMin:     15,
+			RetentionDays:           90,
+			DedupWindowSec:          60,
 		},
 		RBACRoles: []RBACRoleSpec{
 			{Name: "ops-ro", Description: "Read only ops", Permissions: []RolePermissionSpec{{Name: directory.PermDomainAdminRO, Params: "acme.test"}}, Members: []string{"admin@acme.test"}},

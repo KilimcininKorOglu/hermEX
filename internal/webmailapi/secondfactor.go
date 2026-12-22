@@ -103,12 +103,13 @@ func (s *Server) handleSecondFactorVerify(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if !accepted {
+		s.recordWebmailLogin(r, c.Email, "totp", directory.LoginOutcomeFailure)
 		s.limiter.Fail(addr, c.Email)
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid code"})
 		return
 	}
 	s.limiter.Succeed(addr, c.Email)
-	s.issueSession(w, r, c.Email, c.Mailbox)
+	s.issueSessionMethod(w, r, c.Email, c.Mailbox, "totp")
 }
 
 // secondFactorJSON is the SPA's view of the account's own enrollment.

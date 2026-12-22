@@ -1944,6 +1944,46 @@ export interface ClientSession {
   user_agent: string
 }
 
+export interface LoginHistoryEvent {
+  id: number
+  user_id?: number
+  email: string
+  protocol: string
+  auth_method: string
+  outcome: string
+  client_ip: string
+  ip_prefix?: string
+  location_label: string
+  country_code: string
+  user_agent: string
+  device_label: string
+  device_fp?: string
+  is_new_device: boolean
+  is_suspicious: boolean
+  alert_reason: string
+  alert_dismissed: boolean
+  alert_notified_at?: number
+  created_at: number
+}
+
+export interface SecurityAccessCounts {
+  webmail_sessions: number
+  admin_sessions: number
+  oauth_grants: number
+  app_passwords: number
+  user_mcp_tokens: number
+}
+
+export interface SecurityCenterResponse {
+  email_alerts: boolean
+  policy_alert_email: boolean
+  policy_enabled: boolean
+  current_session_id: string
+  counts: SecurityAccessCounts
+  alerts: LoginHistoryEvent[]
+  login_history: LoginHistoryEvent[]
+}
+
 interface PushSubscription {
   endpoint: string
   keys: {
@@ -2734,6 +2774,33 @@ class API {
 
   async revokeSession(id: string): Promise<void> {
     await this.delete(`/sessions/${encodeURIComponent(id)}`)
+  }
+
+  // Self-service Security Center & cross-protocol login history
+  async getSecurityCenter(): Promise<SecurityCenterResponse> {
+    return this.get<SecurityCenterResponse>('/account/security')
+  }
+
+  async getLoginHistory(opts?: { protocol?: string; outcome?: string; alertsOnly?: boolean; limit?: number }): Promise<{ events: LoginHistoryEvent[] }> {
+    const qs = queryString({
+      protocol: opts?.protocol,
+      outcome: opts?.outcome,
+      alerts_only: opts?.alertsOnly ? '1' : undefined,
+      limit: opts?.limit,
+    })
+    return this.get<{ events: LoginHistoryEvent[] }>(`/account/login-history${qs ? '?' + qs : ''}`)
+  }
+
+  async updateSecurityPrefs(emailAlerts: boolean): Promise<{ email_alerts: boolean }> {
+    return this.put<{ email_alerts: boolean }>('/account/security/prefs', { email_alerts: emailAlerts })
+  }
+
+  async dismissSecurityAlerts(id = 0): Promise<{ dismissed: number }> {
+    return this.post<{ dismissed: number }>('/account/security/alerts/dismiss', { id })
+  }
+
+  async revokeAllAccess(keepCurrent: boolean): Promise<{ ok: boolean; keep_current: boolean; revoked: SecurityAccessCounts }> {
+    return this.post<{ ok: boolean; keep_current: boolean; revoked: SecurityAccessCounts }>('/account/security/revoke-all', { keep_current: keepCurrent })
   }
 
   // Mail. An optional `owner` targets a shared mailbox the caller has access to,

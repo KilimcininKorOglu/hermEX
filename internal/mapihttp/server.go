@@ -292,12 +292,14 @@ func (s *Server) rpcBasicAuth(w http.ResponseWriter, r *http.Request) (user, mai
 			return "", "", nil, false
 		}
 		if path, good := directory.AuthenticateClient(s.auth, u, p); good {
+			directory.RecordProtocolLogin(s.auth, directory.LoginEventInput{Email: u, Protocol: "mapi", AuthMethod: "password", Outcome: directory.LoginOutcomeSuccess, ClientIP: addr, UserAgent: r.Header.Get("User-Agent")})
 			if s.limiter != nil {
 				s.limiter.Succeed(addr, u)
 			}
 			h := ntlm.NTHash(p)
 			return u, path, &h, true
 		}
+		directory.RecordProtocolLogin(s.auth, directory.LoginEventInput{Email: u, Protocol: "mapi", AuthMethod: "password", Outcome: directory.LoginOutcomeFailure, ClientIP: addr, UserAgent: r.Header.Get("User-Agent")})
 		if s.limiter != nil {
 			s.limiter.Fail(addr, u)
 		}
@@ -316,6 +318,7 @@ func (s *Server) bearerAuth(w http.ResponseWriter, r *http.Request, tok string) 
 		return "", "", false
 	}
 	if path, canon, good := directory.AuthenticateClientBearer(r.Context(), s.auth, "", "mapi", tok); good {
+		directory.RecordProtocolLogin(s.auth, directory.LoginEventInput{Email: canon, Protocol: "mapi", AuthMethod: "oauth2", Outcome: directory.LoginOutcomeSuccess, ClientIP: addr, UserAgent: r.Header.Get("User-Agent")})
 		if s.limiter != nil {
 			s.limiter.Succeed(addr, canon)
 		}

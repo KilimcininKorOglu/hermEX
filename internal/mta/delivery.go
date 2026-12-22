@@ -188,6 +188,7 @@ func (s *session) Auth(username, password string) bool {
 	}
 	path, ok := directory.AuthenticateClient(authn, username, password)
 	if !ok {
+		directory.RecordProtocolLogin(authn, directory.LoginEventInput{Email: username, Protocol: "smtp", AuthMethod: "password", Outcome: directory.LoginOutcomeFailure, ClientIP: s.remoteAddr})
 		if s.limiter != nil {
 			s.limiter.Fail(s.remoteAddr, username)
 		}
@@ -195,6 +196,7 @@ func (s *session) Auth(username, password string) bool {
 		s.logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.MTA, Name: "auth.fail", User: username, RemoteAddr: s.remoteAddr})
 		return false
 	}
+	directory.RecordProtocolLogin(authn, directory.LoginEventInput{Email: username, Protocol: "smtp", AuthMethod: "password", Outcome: directory.LoginOutcomeSuccess, ClientIP: s.remoteAddr})
 	if s.limiter != nil {
 		s.limiter.Succeed(s.remoteAddr, username)
 	}
@@ -221,12 +223,14 @@ func (s *session) AuthBearer(user, token string) bool {
 	}
 	path, canon, authed := directory.AuthenticateClientBearer(context.Background(), s.accounts, user, "smtp", token)
 	if !authed {
+		directory.RecordProtocolLogin(s.accounts, directory.LoginEventInput{Email: user, Protocol: "smtp", AuthMethod: "oauth2", Outcome: directory.LoginOutcomeFailure, ClientIP: s.remoteAddr})
 		if s.limiter != nil {
 			s.limiter.Fail(s.remoteAddr, user)
 		}
 		s.logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.MTA, Name: "auth.oauth.fail", User: user, RemoteAddr: s.remoteAddr})
 		return false
 	}
+	directory.RecordProtocolLogin(s.accounts, directory.LoginEventInput{Email: canon, Protocol: "smtp", AuthMethod: "oauth2", Outcome: directory.LoginOutcomeSuccess, ClientIP: s.remoteAddr})
 	if s.limiter != nil {
 		s.limiter.Succeed(s.remoteAddr, canon)
 	}

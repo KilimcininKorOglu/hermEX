@@ -49,6 +49,7 @@ func (c *conn) completeIMAPOAuth(tag string, creds sasl.OAuthCredentials, isXOAU
 	}
 	path, canon, authed := directory.AuthenticateClientBearer(context.Background(), c.srv.Auth, creds.User, "imap", creds.Token)
 	if !authed {
+		directory.RecordProtocolLogin(c.srv.Auth, directory.LoginEventInput{Email: creds.User, Protocol: "imap", AuthMethod: "oauth2", Outcome: directory.LoginOutcomeFailure, ClientIP: host})
 		if c.srv.Limiter != nil {
 			c.srv.Limiter.Fail(host, creds.User)
 		}
@@ -56,6 +57,7 @@ func (c *conn) completeIMAPOAuth(tag string, creds sasl.OAuthCredentials, isXOAU
 		c.failIMAPOAuth(tag, isXOAUTH2, false)
 		return
 	}
+	directory.RecordProtocolLogin(c.srv.Auth, directory.LoginEventInput{Email: canon, Protocol: "imap", AuthMethod: "oauth2", Outcome: directory.LoginOutcomeSuccess, ClientIP: host})
 	if c.srv.Limiter != nil {
 		c.srv.Limiter.Succeed(host, canon)
 	}

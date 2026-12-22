@@ -320,10 +320,12 @@ func (c *conn) completeSieveOAuth(creds sasl.OAuthCredentials, isXOAUTH2 bool) {
 	}
 	mbox, canon, ok := directory.AuthenticateClientBearer(context.Background(), c.srv.Auth, creds.User, "sieve", creds.Token)
 	if !ok {
+		directory.RecordProtocolLogin(c.srv.Auth, directory.LoginEventInput{Email: creds.User, Protocol: "sieve", AuthMethod: "oauth2", Outcome: directory.LoginOutcomeFailure, ClientIP: remoteAddrStr(c.nc)})
 		c.recordAuthFailure(creds.User)
 		c.failSieveOAuth(isXOAUTH2)
 		return
 	}
+	directory.RecordProtocolLogin(c.srv.Auth, directory.LoginEventInput{Email: canon, Protocol: "sieve", AuthMethod: "oauth2", Outcome: directory.LoginOutcomeSuccess, ClientIP: remoteAddrStr(c.nc)})
 	privs, found := c.srv.Auth.Privileges(canon)
 	if !found || !privs.Sieve {
 		c.fail("", "Sieve service disabled for user")
@@ -381,10 +383,12 @@ func (c *conn) finishLogin(user, pass string) {
 	}
 	mbox, ok := directory.AuthenticateClient(c.srv.Auth, user, pass)
 	if !ok {
+		directory.RecordProtocolLogin(c.srv.Auth, directory.LoginEventInput{Email: user, Protocol: "sieve", AuthMethod: "password", Outcome: directory.LoginOutcomeFailure, ClientIP: remoteAddrStr(c.nc)})
 		c.recordAuthFailure(user)
 		c.fail("", "Invalid credentials")
 		return
 	}
+	directory.RecordProtocolLogin(c.srv.Auth, directory.LoginEventInput{Email: user, Protocol: "sieve", AuthMethod: "password", Outcome: directory.LoginOutcomeSuccess, ClientIP: remoteAddrStr(c.nc)})
 	privs, found := c.srv.Auth.Privileges(user)
 	if !found || !privs.Sieve {
 		c.fail("", "Sieve service disabled for user")

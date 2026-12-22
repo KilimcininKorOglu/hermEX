@@ -22,8 +22,8 @@ func TestJITSettingsDefaultsAndValidation(t *testing.T) {
 	if _, err := db.Exec(`DELETE FROM jit_access_settings`); err != nil {
 		t.Fatalf("reset jit_access_settings: %v", err)
 	}
-	if _, err := db.Exec(`DELETE FROM schema_migrations WHERE version = 153`); err != nil {
-		t.Fatalf("unmark migration 153: %v", err)
+	if _, err := db.Exec(`DELETE FROM schema_migrations WHERE version >= 153`); err != nil {
+		t.Fatalf("unmark migration 153+: %v", err)
 	}
 	mustNoErr(t, "re-run EnsureSchema", d.EnsureSchema())
 

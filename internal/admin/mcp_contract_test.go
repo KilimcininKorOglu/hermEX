@@ -1405,11 +1405,12 @@ func (e *contractEnv) runSystemLimitsTLSAndReportContracts() {
 	e.callOK("set_mtasts", map[string]any{"enabled": true, "mode": "testing", "max_age": 86400})
 
 	sysRaw := e.callOK("show_system_settings", nil)
-	assertJSONHasKeys(e.t, "show_system_settings", sysRaw, "antispam", "relay", "mtasts", "tls_settings", "dkim_rotation_defaults", "create_defaults", "sieve_settings", "jmap_settings", "irm_settings", "item_version_settings", "user_mcp_settings", "jit_access_settings", "migration_settings", "calendar_sharing", "unsubscribe_settings", "privacy_proxy_settings", "document_preview_settings", "recurring_mail_settings", "structured_card_settings", "meeting_poll_settings", "masked_email_settings")
+	assertJSONHasKeys(e.t, "show_system_settings", sysRaw, "antispam", "relay", "mtasts", "tls_settings", "dkim_rotation_defaults", "create_defaults", "sieve_settings", "jmap_settings", "irm_settings", "item_version_settings", "user_mcp_settings", "jit_access_settings", "security_center_settings", "migration_settings", "calendar_sharing", "unsubscribe_settings", "privacy_proxy_settings", "document_preview_settings", "recurring_mail_settings", "structured_card_settings", "meeting_poll_settings", "masked_email_settings")
 	e.runIRMToolContracts()
 	e.runItemVersioningToolContracts()
 	e.runUserMCPGovernanceToolContracts()
 	e.runJITAccessToolContracts()
+	e.runSecurityCenterToolContracts()
 
 	e.assertMailReportKind("dmarc")
 	e.assertMailReportKind("tlsrpt")
@@ -3242,6 +3243,24 @@ func (e *contractEnv) runJITAccessToolContracts() {
 	e.callOK("run_jit_sweep", nil)
 	e.callOK("delete_jit_eligibility", map[string]any{"id": elig.ID})
 	callMustFail(e.t, e.sess, "revoke_jit_grant", map[string]any{"id": 0})
+}
+
+func (e *contractEnv) runSecurityCenterToolContracts() {
+	e.t.Helper()
+	e.callOK("show_security_center_settings", nil)
+	e.callOK("set_security_center_settings", map[string]any{
+		"enabled":                   true,
+		"geoip_mmdb_path":           "",
+		"alert_email_enabled":       false,
+		"suspicious_fail_threshold": 4,
+		"suspicious_window_min":     20,
+		"retention_days":            60,
+		"dedup_window_sec":          30,
+	})
+	e.callOK("list_login_history", map[string]any{"limit": 10})
+	e.callOK("revoke_all_user_access", map[string]any{"email": "alice@contract.test"})
+	e.callOK("run_login_alert_sweep", nil)
+	callMustFail(e.t, e.sess, "set_security_center_settings", map[string]any{"suspicious_fail_threshold": 999})
 }
 
 func (e *contractEnv) runIRMToolContracts() {

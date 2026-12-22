@@ -217,11 +217,13 @@ func (s *Server) basicAuth(w http.ResponseWriter, r *http.Request) (user, mailbo
 			return "", "", false
 		}
 		if path, good := directory.AuthenticateClient(s.auth, u, p); good {
+			directory.RecordProtocolLogin(s.auth, directory.LoginEventInput{Email: u, Protocol: "ews", AuthMethod: "password", Outcome: directory.LoginOutcomeSuccess, ClientIP: addr, UserAgent: r.Header.Get("User-Agent")})
 			if s.Limiter != nil {
 				s.Limiter.Succeed(addr, u)
 			}
 			return u, path, true
 		}
+		directory.RecordProtocolLogin(s.auth, directory.LoginEventInput{Email: u, Protocol: "ews", AuthMethod: "password", Outcome: directory.LoginOutcomeFailure, ClientIP: addr, UserAgent: r.Header.Get("User-Agent")})
 		if s.Limiter != nil {
 			s.Limiter.Fail(addr, u)
 		}
@@ -240,6 +242,7 @@ func (s *Server) bearerAuth(w http.ResponseWriter, r *http.Request, tok string) 
 		return "", "", false
 	}
 	if path, canon, good := directory.AuthenticateClientBearer(r.Context(), s.auth, "", "ews", tok); good {
+		directory.RecordProtocolLogin(s.auth, directory.LoginEventInput{Email: canon, Protocol: "ews", AuthMethod: "oauth2", Outcome: directory.LoginOutcomeSuccess, ClientIP: addr, UserAgent: r.Header.Get("User-Agent")})
 		if s.Limiter != nil {
 			s.Limiter.Succeed(addr, canon)
 		}

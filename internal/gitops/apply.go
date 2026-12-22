@@ -172,7 +172,24 @@ func applyGovernanceSettings(store Store, des Manifest) error {
 			return err
 		}
 	}
+	if des.SecurityCenter != nil {
+		if err := applySecurityCenter(store, *des.SecurityCenter); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+func applySecurityCenter(store Store, spec SecurityCenterSpec) error {
+	return store.SetSecurityCenterSettings(directory.SecurityCenterSettings{
+		Enabled:                 spec.Enabled,
+		GeoIPMMDBPath:           spec.GeoIPMMDBPath,
+		AlertEmailEnabled:       spec.AlertEmailEnabled,
+		SuspiciousFailThreshold: spec.SuspiciousFailThreshold,
+		SuspiciousWindowMin:     spec.SuspiciousWindowMin,
+		RetentionDays:           spec.RetentionDays,
+		DedupWindowSec:          spec.DedupWindowSec,
+	})
 }
 
 func applyJITAccess(store Store, spec JITAccessSpec) error {

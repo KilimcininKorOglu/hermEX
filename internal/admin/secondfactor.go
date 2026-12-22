@@ -107,11 +107,13 @@ func (s *Server) handleSecondFactorVerify(w http.ResponseWriter, r *http.Request
 		http.Error(w, "server error", http.StatusInternalServerError)
 		return
 	case !accepted:
+		s.recordAdminLogin(r, cl.Login, "totp", directory.LoginOutcomeFailure)
 		http.Error(w, "invalid code", http.StatusUnauthorized)
 		return
 	}
 	session, csrf := s.issueSession(cl.Login, cl.UserID)
 	setSessionCookies(w, session, csrf)
+	s.recordAdminLogin(r, cl.Login, "totp", directory.LoginOutcomeSuccess)
 	writeJSON(w, map[string]any{"login": cl.Login, "csrfToken": csrf})
 }
 
@@ -138,11 +140,13 @@ func (s *Server) handleUISecondFactorSubmit(w http.ResponseWriter, r *http.Reque
 		s.renderCodeForm(w, r, http.StatusInternalServerError, "secondFactor.serverError")
 		return
 	case !accepted:
+		s.recordAdminLogin(r, cl.Login, "totp", directory.LoginOutcomeFailure)
 		s.renderCodeForm(w, r, http.StatusUnauthorized, "secondFactor.rejected")
 		return
 	}
 	session, csrf := s.issueSession(cl.Login, cl.UserID)
 	setSessionCookies(w, session, csrf)
+	s.recordAdminLogin(r, cl.Login, "totp", directory.LoginOutcomeSuccess)
 	http.Redirect(w, r, "/admin/ui/", http.StatusSeeOther)
 }
 

@@ -28,6 +28,7 @@ var AllSections = []string{
 	"item_versioning",
 	"user_mcp",
 	"jit_access",
+	"security_center",
 	"rbac_roles",
 	"webhooks",
 	"egress_pools",
@@ -89,6 +90,9 @@ type Store interface {
 	GetJITAccessSettings() (directory.JITAccessSettings, bool, error)
 	SetJITAccessSettings(s directory.JITAccessSettings) error
 
+	GetSecurityCenterSettings() (directory.SecurityCenterSettings, bool, error)
+	SetSecurityCenterSettings(s directory.SecurityCenterSettings) error
+
 	ListRoles() ([]directory.RoleInfo, error)
 	GetRole(id int64) (directory.RoleDetail, bool, error)
 	CreateRole(name, description string, perms []directory.Permission, userIDs []int64) (int64, error)
@@ -124,6 +128,7 @@ type Manifest struct {
 	ItemVersioning *ItemVersionSpec    `yaml:"item_versioning,omitempty" json:"item_versioning,omitempty"`
 	UserMCP        *UserMCPSpec        `yaml:"user_mcp,omitempty" json:"user_mcp,omitempty"`
 	JITAccess      *JITAccessSpec      `yaml:"jit_access,omitempty" json:"jit_access,omitempty"`
+	SecurityCenter *SecurityCenterSpec `yaml:"security_center,omitempty" json:"security_center,omitempty"`
 	RBACRoles      []RBACRoleSpec      `yaml:"rbac_roles,omitempty" json:"rbac_roles,omitempty"`
 	Webhooks       []WebhookSpec       `yaml:"webhooks,omitempty" json:"webhooks,omitempty"`
 	EgressPools    []EgressPoolSpec    `yaml:"egress_pools,omitempty" json:"egress_pools,omitempty"`
@@ -276,6 +281,17 @@ type JITAccessSpec struct {
 	RequireApproval    bool     `yaml:"require_approval" json:"require_approval"`
 	NotifyEnabled      bool     `yaml:"notify_enabled" json:"notify_enabled"`
 	AllowedPermissions []string `yaml:"allowed_permissions,omitempty" json:"allowed_permissions,omitempty"`
+}
+
+// SecurityCenterSpec captures global policy settings for login history and security alerts.
+type SecurityCenterSpec struct {
+	Enabled                 bool   `yaml:"enabled" json:"enabled"`
+	GeoIPMMDBPath           string `yaml:"geoip_mmdb_path,omitempty" json:"geoip_mmdb_path,omitempty"`
+	AlertEmailEnabled       bool   `yaml:"alert_email_enabled" json:"alert_email_enabled"`
+	SuspiciousFailThreshold int    `yaml:"suspicious_fail_threshold" json:"suspicious_fail_threshold"`
+	SuspiciousWindowMin     int    `yaml:"suspicious_window_min" json:"suspicious_window_min"`
+	RetentionDays           int    `yaml:"retention_days" json:"retention_days"`
+	DedupWindowSec          int    `yaml:"dedup_window_sec" json:"dedup_window_sec"`
 }
 
 // IRMSettingsSpec captures global IRM enforcement and dynamic watermark settings.

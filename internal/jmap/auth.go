@@ -40,6 +40,7 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (caller, b
 	}
 	mbox, authOK := directory.AuthenticateClient(s.auth, user, pass)
 	if !authOK {
+		directory.RecordProtocolLogin(s.auth, directory.LoginEventInput{Email: user, Protocol: "jmap", AuthMethod: "password", Outcome: directory.LoginOutcomeFailure, ClientIP: remote, UserAgent: r.Header.Get("User-Agent")})
 		if s.Limiter != nil {
 			s.Limiter.Fail(remote, user)
 		}
@@ -47,6 +48,7 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (caller, b
 		http.Error(w, http.StatusText(http.StatusUnauthorized), http.StatusUnauthorized)
 		return caller{}, false
 	}
+	directory.RecordProtocolLogin(s.auth, directory.LoginEventInput{Email: user, Protocol: "jmap", AuthMethod: "password", Outcome: directory.LoginOutcomeSuccess, ClientIP: remote, UserAgent: r.Header.Get("User-Agent")})
 	return s.finishAuth(w, remote, user, mbox)
 }
 
@@ -65,6 +67,7 @@ func (s *Server) authenticateBearer(w http.ResponseWriter, r *http.Request, tok 
 		http.Error(w, http.StatusText(http.StatusUnauthorized), http.StatusUnauthorized)
 		return caller{}, false
 	}
+	directory.RecordProtocolLogin(s.auth, directory.LoginEventInput{Email: canon, Protocol: "jmap", AuthMethod: "oauth2", Outcome: directory.LoginOutcomeSuccess, ClientIP: remote, UserAgent: r.Header.Get("User-Agent")})
 	return s.finishAuth(w, remote, canon, mbox)
 }
 

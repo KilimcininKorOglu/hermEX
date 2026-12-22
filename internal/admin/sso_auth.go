@@ -247,6 +247,7 @@ func (s *Server) tryAdminSSOPending2FA(w http.ResponseWriter, r *http.Request, a
 
 func (s *Server) completeAdminSSOSession(w http.ResponseWriter, r *http.Request, acct directory.SSOUserResolution, p directory.SSOProvider, res sso.LoginResult) {
 	session, csrf := s.issueSession(acct.Email, acct.UserID)
+	s.recordAdminLogin(r, acct.Email, "sso", directory.LoginOutcomeSuccess)
 	if cl, err := verifyToken(s.secret, session); err == nil && cl.Jti != "" {
 		exp := time.Now().Add(sessionTTL).Unix()
 		if sErr := s.dir.SaveSSOSession(directory.SSOSession{

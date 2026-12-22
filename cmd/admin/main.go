@@ -710,6 +710,7 @@ func runServe(c *cmdContext) {
 	go runWORMArchiveWorker(ctx, dir, logger)
 	go runExpiringGrantsWorker(ctx, srv, dir, logger)
 	go runJITGrantsWorker(ctx, srv, dir, logger)
+	go runLoginAlertWorker(ctx, srv, dir, logger)
 	go runSPFFlattenerWorker(ctx, srv, dir, logger)
 	go runDNSSyncWorker(ctx, srv, dir, logger)
 	go runDNSBLMonitorWorker(ctx, srv, dir, logger)

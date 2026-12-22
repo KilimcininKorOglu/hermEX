@@ -623,6 +623,8 @@ type Directory interface {
 	SetUserMCPSettings(s directory.UserMCPSettings) error
 	GetJITAccessSettings() (directory.JITAccessSettings, bool, error)
 	SetJITAccessSettings(s directory.JITAccessSettings) error
+	GetSecurityCenterSettings() (directory.SecurityCenterSettings, bool, error)
+	SetSecurityCenterSettings(s directory.SecurityCenterSettings) error
 	ListUserMCPTokens(userID int64, all bool) ([]directory.UserMCPTokenInfo, error)
 	DeleteUserMCPToken(id, ownerUserID int64, allowAny bool) (bool, error)
 	ListIRMTemplates() ([]directory.IRMTemplate, error)
@@ -1886,6 +1888,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerWORMRoutes(mux)
 	s.registerExpiringGrantRoutes(mux)
 	s.registerJITAccessRoutes(mux)
+	s.registerSecurityCenterRoutes(mux)
 	s.registerDMARCSPFRoutes(mux)
 	s.registerZAPRoutes(mux)
 	s.registerAntiBECRoutes(mux)
@@ -1955,6 +1958,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !ok {
+		s.recordAdminLogin(r, req.Login, "password", directory.LoginOutcomeFailure)
 		s.limiter.Fail(addr, req.Login)
 		http.Error(w, "invalid credentials", http.StatusUnauthorized)
 		return
@@ -1977,6 +1981,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	session, csrf := s.issueSession(req.Login, uid)
 	setSessionCookies(w, session, csrf)
+	s.recordAdminLogin(r, req.Login, "password", directory.LoginOutcomeSuccess)
 	s.recordLoginAudit(r, req.Login, uid, "password", session, "auth.login", directory.AuditOutcomeSuccess, map[string]any{"roles": len(roles)})
 	writeJSON(w, map[string]any{"login": req.Login, "roles": roles, "csrfToken": csrf})
 }

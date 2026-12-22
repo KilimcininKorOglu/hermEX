@@ -267,6 +267,7 @@ func (s *Server) completeFullWebmailSSOSession(w http.ResponseWriter, r *http.Re
 	if err := s.recordLoginSession(r, acct.Email, jti, now, exp); err != nil {
 		logError("sso-record-session", err, logging.Fields{"user": acct.Email})
 	}
+	s.recordWebmailLogin(r, acct.Email, "sso", directory.LoginOutcomeSuccess)
 	if store, ok := s.auth.(ssoSessionStore); ok {
 		if sErr := store.SaveSSOSession(directory.SSOSession{
 			SessionJTI:       jti,

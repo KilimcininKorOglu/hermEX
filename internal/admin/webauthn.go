@@ -170,6 +170,7 @@ func (s *Server) handleWebAuthnLoginFinish(w http.ResponseWriter, r *http.Reques
 	s.adoptSignInPrefs(r, login)
 	session, csrf := s.issueSession(login, uid)
 	setSessionCookies(w, session, csrf)
+	s.recordAdminLogin(r, login, "passkey", directory.LoginOutcomeSuccess)
 	writeJSON(w, map[string]any{"login": login, "roles": roles, "csrfToken": csrf})
 }
 
@@ -298,6 +299,7 @@ func (s *Server) handleWebAuthn2FAFinish(w http.ResponseWriter, r *http.Request)
 	s.limiter.Succeed(addr, cl.Login)
 	session, csrf := s.issueSession(cl.Login, cl.UserID)
 	setSessionCookies(w, session, csrf)
+	s.recordAdminLogin(r, cl.Login, "passkey", directory.LoginOutcomeSuccess)
 	writeJSON(w, map[string]any{"login": cl.Login, "csrfToken": csrf})
 }
 

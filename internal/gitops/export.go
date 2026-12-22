@@ -187,7 +187,30 @@ func exportPolicyExtras(store Store, sel map[string]bool, m *Manifest) error {
 		}
 		m.JITAccess = ja
 	}
+	if sel["security_center"] {
+		sc, err := exportSecurityCenter(store)
+		if err != nil {
+			return err
+		}
+		m.SecurityCenter = sc
+	}
 	return nil
+}
+
+func exportSecurityCenter(store Store) (*SecurityCenterSpec, error) {
+	st, found, err := store.GetSecurityCenterSettings()
+	if err != nil || !found {
+		return nil, err
+	}
+	return &SecurityCenterSpec{
+		Enabled:                 st.Enabled,
+		GeoIPMMDBPath:           st.GeoIPMMDBPath,
+		AlertEmailEnabled:       st.AlertEmailEnabled,
+		SuspiciousFailThreshold: st.SuspiciousFailThreshold,
+		SuspiciousWindowMin:     st.SuspiciousWindowMin,
+		RetentionDays:           st.RetentionDays,
+		DedupWindowSec:          st.DedupWindowSec,
+	}, nil
 }
 
 func exportJITAccess(store Store) (*JITAccessSpec, error) {
@@ -529,6 +552,7 @@ func presentSections(m Manifest) []string {
 		{"item_versioning", m.ItemVersioning != nil},
 		{"user_mcp", m.UserMCP != nil},
 		{"jit_access", m.JITAccess != nil},
+		{"security_center", m.SecurityCenter != nil},
 		{"rbac_roles", m.RBACRoles != nil},
 		{"webhooks", m.Webhooks != nil},
 		{"egress_pools", m.EgressPools != nil},
