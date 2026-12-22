@@ -10,12 +10,15 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"strings"
 	"time"
 
 	"hermex/internal/cluster"
 	"hermex/internal/logging"
 	"hermex/internal/observability"
+	"hermex/internal/serve"
 )
 
 const (
@@ -106,6 +109,81 @@ func (c *Client) ResolveUserRemote(email string) (int, bool) {
 		return 0, false
 	}
 	return dec.NodeID, true
+}
+
+// ForwardUserHTTP proxies an already-authenticated HTTP request (such as /mcp/user
+// with an opaque Bearer token) to email's assigned homeserver pod, returning true
+// if it handled the response (proxied or refused) and false to handle locally.
+func (c *Client) ForwardUserHTTP(w http.ResponseWriter, r *http.Request, email string) bool {
+	if c == nil || c.router == nil {
+		return false
+	}
+	dec, ok := c.router.ResolveUser(email)
+	if !ok || dec.Local {
+		return false
+	}
+	u, errMsg := c.forwardTargetURL(dec)
+	if errMsg != "" {
+		writeJSONErr(w, http.StatusServiceUnavailable, errMsg)
+		return true
+	}
+	c.proxyUserHTTP(w, r, dec.NodeID, u)
+	return true
+}
+
+func (c *Client) forwardTargetURL(dec cluster.RouteDecision) (*url.URL, string) {
+	targetURL := strings.TrimSpace(dec.Server.InternalHTTPURL)
+	if dec.NodeMaintenance || dec.NodeUnhealthy || !dec.HasServer || targetURL == "" || len(c.secret) == 0 {
+		return nil, "target mailbox node unavailable"
+	}
+	u, err := url.Parse(targetURL)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return nil, "invalid target cluster node endpoint"
+	}
+	return u, ""
+}
+
+func (c *Client) proxyUserHTTP(w http.ResponseWriter, r *http.Request, nodeID int, u *url.URL) {
+	inHop, trustedAddr, trusted := cluster.InboundHop(r, c.secret, time.Now())
+	if !trusted {
+		inHop = 0
+		trustedAddr = serve.ClientAddr(r)
+	}
+	if inHop >= cluster.MaxHops {
+		writeJSONErr(w, http.StatusLoopDetected, "inter-pod proxy hop limit exceeded")
+		return
+	}
+	outReq := r.Clone(r.Context())
+	if err := cluster.StampOutboundHTTP(outReq, c.secret, inHop, trustedAddr, time.Now()); err != nil {
+		writeJSONErr(w, http.StatusLoopDetected, err.Error())
+		return
+	}
+	if outReq.Header.Get("X-Forwarded-Proto") == "" && r.TLS != nil {
+		outReq.Header.Set("X-Forwarded-Proto", "https")
+	}
+	rp := &httputil.ReverseProxy{
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.SetURL(u)
+			pr.Out.Host = pr.In.Host
+		},
+		Transport:     c.streamHTTP.Transport,
+		FlushInterval: -1,
+		ErrorHandler: func(rw http.ResponseWriter, _ *http.Request, pErr error) {
+			if c.router != nil && nodeID >= 0 && pErr != nil {
+				c.router.RecordNodeFailure(nodeID, pErr.Error())
+			}
+			writeJSONErr(rw, http.StatusServiceUnavailable, "target mailbox node unreachable")
+		},
+	}
+	rp.ServeHTTP(w, outReq)
+}
+
+func writeJSONErr(w http.ResponseWriter, status int, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	if err := json.NewEncoder(w).Encode(map[string]string{"error": msg}); err != nil {
+		return
+	}
 }
 
 // ResolveDomainRemote returns (nodeID, true) when domain's public store is on another pod.

@@ -302,6 +302,7 @@ func isSymmetricPublicPath(lowerPath string) bool {
 		lowerPath == "/api/v1/branding" ||
 		strings.HasPrefix(lowerPath, "/api/v1/branding/assets/") ||
 		lowerPath == "/.well-known/oauth-authorization-server" ||
+		strings.HasPrefix(lowerPath, "/.well-known/oauth-protected-resource") ||
 		lowerPath == "/.well-known/openid-configuration" ||
 		lowerPath == "/.well-known/jwks.json"
 }

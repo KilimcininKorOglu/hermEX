@@ -26,7 +26,14 @@ func TestExtractBearerRoutingHintAndGlobalPaths(t *testing.T) {
 		t.Fatalf("extractAuthUser(opaque) = %q, want empty", got)
 	}
 
-	for _, p := range []string{"/.well-known/oauth-authorization-server", "/.well-known/openid-configuration", "/.well-known/jwks.json", "/oauth2/token"} {
+	for _, p := range []string{
+		"/.well-known/oauth-authorization-server",
+		"/.well-known/oauth-protected-resource",
+		"/.well-known/oauth-protected-resource/mcp/user",
+		"/.well-known/openid-configuration",
+		"/.well-known/jwks.json",
+		"/oauth2/token",
+	} {
 		if !isSymmetricGlobalPath(p) {
 			t.Errorf("isSymmetricGlobalPath(%q) = false, want true", p)
 		}

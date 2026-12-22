@@ -48,6 +48,9 @@ func (s *Server) handleUserMCP() http.Handler {
 			writeJSON(w, status, map[string]string{"error": errMsg})
 			return
 		}
+		if s.Bridge != nil && s.Bridge.ForwardUserHTTP(w, r, sess.email) {
+			return
+		}
 		serve.SetUser(r, sess.email)
 		ctx := context.WithValue(r.Context(), userMCPSessionKey{}, sess)
 		streamable.ServeHTTP(w, r.WithContext(ctx))
