@@ -296,9 +296,13 @@ func (s *Server) persistAuditEvent(r *http.Request, ev directory.AuditEvent) {
 	s.attachActiveJITAuditTags(&ev)
 	recID, err := s.dir.RecordAuditEvent(ev)
 	if err != nil || recID < 0 {
+		errMsg := "negative audit record id"
+		if err != nil {
+			errMsg = err.Error()
+		}
 		s.logger.Emit(logging.Event{
 			Level: logging.LevelWarn, Subsystem: logging.Admin,
-			Name: "audit.record.fail", User: ev.Actor, Err: err.Error(),
+			Name: "audit.record.fail", User: ev.Actor, Err: errMsg,
 		})
 	}
 	s.logger.Emit(logging.Event{

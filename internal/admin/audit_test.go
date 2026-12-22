@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"hermex/internal/directory"
+	"hermex/internal/logging"
 )
 
 // TestDomainSaveAuditsAnUnreadablePriorValue proves a domain setting save whose
@@ -61,5 +62,31 @@ func TestDomainSaveAuditsTheReadPriorValue(t *testing.T) {
 	}
 	if e.Fields["old_inbound"] != true || e.Fields["old_outbound"] != false {
 		t.Errorf("prior values = %v / %v, want true / false", e.Fields["old_inbound"], e.Fields["old_outbound"])
+	}
+}
+
+type negativeIDAuditDir struct {
+	*fakeDir
+}
+
+func (n negativeIDAuditDir) RecordAuditEvent(directory.AuditEvent) (int64, error) {
+	return -1, nil
+}
+
+// TestPersistAuditEventNegativeIDDoesNotPanic ensures persistAuditEvent logs
+// audit.record.fail instead of panicking when RecordAuditEvent returns recID < 0
+// with a nil error.
+func TestPersistAuditEventNegativeIDDoesNotPanic(t *testing.T) {
+	d := negativeIDAuditDir{fakeDir: &fakeDir{}}
+	sink := &failCaptureSink{}
+	srv := NewServer(d, fakePaths{root: t.TempDir()}, []byte("test-secret"))
+	srv.SetLogger(logging.New(sink))
+	srv.persistAuditEvent(nil, directory.AuditEvent{Action: "unit.test", Actor: "ops@acme.test"})
+	e, ok := sink.find("audit.record.fail")
+	if !ok {
+		t.Fatal("expected audit.record.fail event")
+	}
+	if e.Err == "" {
+		t.Fatal("expected non-empty error description on audit.record.fail")
 	}
 }
