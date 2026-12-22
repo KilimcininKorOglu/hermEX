@@ -138,7 +138,8 @@ type session struct {
 	mtPrioritySet   bool                 // distinguishes explicit MT-PRIORITY=0 from absence
 	authUser        string               // set on a successful AUTH; empty for unauthenticated intake
 	authMailbox     string               // the authenticated user's mailbox store path
-	authservID      string               // authserv-id of this server's Authentication-Results
+	txKey           *directory.TransactionalKeyAuth
+	authservID      string // authserv-id of this server's Authentication-Results
 	forwarding      *Forwarding
 	forwards        []forwardGroup // external recipients of unauthenticated mail a local domain relays
 	journalLineage  map[string]journal.JournalRecipient
@@ -175,6 +176,9 @@ func (s *session) addForward(domain string, rcpt relay.DSNRecipient) {
 // the directory and records the authenticated identity for send authorization. It
 // reports false when the directory cannot authenticate or the credentials fail.
 func (s *session) Auth(username, password string) bool {
+	if handled, ok := s.tryAuthTransactionalKey(username, password); handled {
+		return ok
+	}
 	authn, ok := s.accounts.(directory.Authenticator)
 	if !ok {
 		return false
@@ -324,6 +328,9 @@ func (s *session) validateMailSender(from string) error {
 		if !s.authorizedSender(from) {
 			return &smtp.PermError{Message: fmt.Sprintf("5.7.1 <%s> is not an address you may send as", from)}
 		}
+		if s.txKey != nil {
+			return nil
+		}
 		return overSendQuota(s.accounts, from)
 	}
 	if err := s.checkSpamTrapBlockedIP(); err != nil {
@@ -375,6 +382,9 @@ func refuseHostedSender(accounts directory.Accounts, from string) error {
 func (s *session) authorizedSender(from string) bool {
 	if strings.TrimSpace(from) == "" {
 		return false
+	}
+	if s.txKey != nil {
+		return s.txKey.AllowsSender(from)
 	}
 	repr, snd, g := sendas.Resolve(s.accounts, s.authUser, from)
 	s.auditMTASendAs(from, g)
@@ -463,7 +473,9 @@ func (s *session) Rcpt(to string, params smtp.RcptParams) error {
 			// on a list post suppresses every member's bounce) but not its ORCPT,
 			// which named the list address, not the member.
 			for _, m := range leaves {
-				s.routeListMember(m, params.Notify, domainPart(to))
+				if mErr := s.routeListMember(m, params.Notify, domainPart(to)); mErr != nil {
+					return mErr
+				}
 			}
 			s.recordExpandedLineage(to, leaves)
 			return nil
@@ -544,7 +556,11 @@ func (s *session) routeSubmissionRelay(to, notify, orcpt string) error {
 	// recipients in the window (a compromise signal) has the excess deferred so it
 	// cannot blast unchecked; the admin is alerted once per window. Only this
 	// authenticated-relay path is limited, inbound intake never reaches it.
-	if s.outbound != nil && !s.outbound.Allow(s.authUser) {
+	if s.txKey != nil {
+		if err := s.checkTransactionalRecipientQuota(); err != nil {
+			return err
+		}
+	} else if s.outbound != nil && !s.outbound.Allow(s.authUser) {
 		return &smtp.TempError{Message: "4.7.4 too many recipients in a short time, please retry later"}
 	}
 	s.relayTargets = append(s.relayTargets, relay.DSNRecipient{Addr: to, Notify: notify, ORCPT: orcpt})
@@ -558,6 +574,9 @@ func (s *session) routeLocal(to, path string) error {
 
 func (s *session) routeTargetQuotaAndGreylist(t target) error {
 	if err := overReceiveQuotaFor(t); err != nil {
+		return err
+	}
+	if err := s.checkTransactionalRecipientQuota(); err != nil {
 		return err
 	}
 	// Greylist a first-contact triplet from unauthenticated intake: defer with a
@@ -582,27 +601,34 @@ func (s *session) routeResolvedCatchAll(t target) error {
 // becomes a delivery target (skipped when over its receive quota), an external
 // member is relayed when a spool is available. A member that resolves to nothing
 // is dropped, a list must not bounce because one member went stale.
-func (s *session) routeListMember(m, notify, listDomain string) {
+func (s *session) routeListMember(m, notify, listDomain string) error {
 	if t, ok := resolveDeliveryTarget(s.accounts, m); ok {
 		if overReceiveQuotaFor(t) == nil {
+			if err := s.checkTransactionalRecipientQuota(); err != nil {
+				return err
+			}
 			t.notify = notify
 			s.targets = append(s.targets, t)
 		}
-		return
+		return nil
 	}
 	if s.spool == nil {
-		return
+		return nil
 	}
 	if ext, err := isRelayable(s.accounts, m); err != nil || !ext {
-		return
+		return nil
+	}
+	if err := s.checkTransactionalRecipientQuota(); err != nil {
+		return err
 	}
 	rcpt := relay.DSNRecipient{Addr: m, Notify: notify}
 	if s.authUser == "" {
 		// The list relays mail it did not author, so its domain vouches for it.
 		s.addForward(listDomain, rcpt)
-		return
+		return nil
 	}
 	s.relayTargets = append(s.relayTargets, rcpt)
+	return nil
 }
 
 // closeMailbox closes an opened mailbox store; tests swap it to inject a close fault.
@@ -1173,7 +1199,7 @@ func (s *session) queueRelay(raw []byte, received time.Time) error {
 	if s.authUser == "" {
 		enqueue = s.spool.EnqueueForwardWithOptions
 	}
-	prio := ResolveOutboundPriority(s.from, s.authUser != "", s.mtPriority, s.mtPrioritySet, s.matrixRelayPrio, raw)
+	prio := s.transactionalQueuePriority(raw)
 	err := enqueueRelayTargetsEncrypted(s.from, s.relayTargets, raw, func(batch []relay.DSNRecipient, body []byte) error {
 		return enqueue(s.from, s.ret, s.envid, batch, body, received, relay.EnqueueOptions{RequireTLS: s.requireTLS, MTPriority: prio})
 	})
@@ -1575,6 +1601,10 @@ func deliverAndRelay(accounts directory.Accounts, spool *relay.Spool, from, enve
 }
 
 func deliverAndRelayWithDLP(accounts directory.Accounts, spool *relay.Spool, from, envelope string, recipients []string, raw []byte, received time.Time, dlpOpts DLPSendOptions) (deliverResult, error) {
+	return deliverAndRelayWithOptions(accounts, spool, from, envelope, recipients, raw, received, submissionOpts{dlp: dlpOpts})
+}
+
+func deliverAndRelayWithOptions(accounts directory.Accounts, spool *relay.Spool, from, envelope string, recipients []string, raw []byte, received time.Time, opts submissionOpts) (deliverResult, error) {
 	// Antivirus on the authenticated submission path (webmail, EWS, ROP, ActiveSync,
 	// SMTP MSA via the send-later worker, and the local->local leg). A hit is
 	// quarantined and the sender plus admins notified, and the send is blocked so no
@@ -1582,7 +1612,7 @@ func deliverAndRelayWithDLP(accounts directory.Accounts, spool *relay.Spool, fro
 	// The operator's inbound size limit. SMTP refuses an oversized message during
 	// DATA; every other submission path arrives here instead, so the cap is applied
 	// once at the point they all converge on.
-	if err := checkSubmissionPolicy(accounts, spool, from, recipients, raw); err != nil {
+	if err := checkSubmissionPolicyOpts(accounts, spool, from, recipients, raw, opts.skipMailboxChecks); err != nil {
 		return deliverResult{unresolved: recipients}, err
 	}
 	raw, irmErr := applySubmissionIRM(accounts, from, recipients, raw, received)
@@ -1613,17 +1643,17 @@ func deliverAndRelayWithDLP(accounts directory.Accounts, spool *relay.Spool, fro
 	leaves, dests := applyForwardsWithLineage(accounts, leaves, forwardedFrom)
 	leaves = append(leaves, dests...)
 	leaves = applyWorkspaceCopiesWithLineage(accounts, from, leaves, forwardedFrom)
-	nextRaw, dlpHandled, dlpErr := applySubmissionDLPWithTrace(accounts, spool, from, from, leaves, raw, received, dlpOpts, traceIDs)
+	nextRaw, dlpHandled, dlpErr := applySubmissionDLPWithTrace(accounts, spool, from, from, leaves, raw, received, opts.dlp, traceIDs)
 	if dlpErr != nil {
 		return deliverResult{unresolved: append(leaves, refused...)}, dlpErr
 	}
 	if dlpHandled {
 		return deliverResult{unresolved: refused, localRaw: raw}, nil
 	}
-	return finishSubmissionDelivery(accounts, spool, from, envelope, leaves, refused, expandedFrom, forwardedFrom, nextRaw, received, traceIDs)
+	return finishSubmissionDeliveryOpts(accounts, spool, from, envelope, leaves, refused, expandedFrom, forwardedFrom, nextRaw, received, traceIDs, opts)
 }
 
-func finishSubmissionDelivery(accounts directory.Accounts, spool *relay.Spool, from, envelope string, leaves, refused []string, expandedFrom, forwardedFrom map[string]string, raw []byte, received time.Time, traceIDs map[string]string) (deliverResult, error) {
+func finishSubmissionDeliveryOpts(accounts directory.Accounts, spool *relay.Spool, from, envelope string, leaves, refused []string, expandedFrom, forwardedFrom map[string]string, raw []byte, received time.Time, traceIDs map[string]string, opts submissionOpts) (deliverResult, error) {
 	if handled, trRes, trErr := applySubmissionTransportRulesWithTrace(accounts, spool, from, envelope, leaves, refused, expandedFrom, forwardedFrom, raw, received, traceIDs); handled {
 		return trRes, trErr
 	}
@@ -1639,7 +1669,12 @@ func finishSubmissionDelivery(accounts directory.Accounts, spool *relay.Spool, f
 	if err := deliverSubmissionMatrixTargets(accounts, envelope, mxPlan.direct, localRaw, received); err != nil {
 		return deliverResult{unresolved: append(leaves, refused...)}, err
 	}
-	unresolved, err := relayIfUnresolvedWithPriority(accounts, spool, envelope, leaves, localRaw, relayRaw, received, traceIDs, mxPlan.relayPrio)
+	prio := mxPlan.relayPrio
+	if opts.prioritySet {
+		p := relay.ClampPriority(opts.priority)
+		prio = &p
+	}
+	unresolved, err := relayIfUnresolvedWithPriority(accounts, spool, envelope, leaves, localRaw, relayRaw, received, traceIDs, prio)
 	if err != nil {
 		return deliverResult{unresolved: append(unresolved, refused...)}, err
 	}
@@ -1674,9 +1709,12 @@ func traceDeliveredLeaves(traceIDs map[string]string, leaves, unresolved []strin
 	}
 }
 
-func checkSubmissionPolicy(accounts directory.Accounts, spool *relay.Spool, from string, recipients []string, raw []byte) error {
+func checkSubmissionPolicyOpts(accounts directory.Accounts, spool *relay.Spool, from string, recipients []string, raw []byte, skipMailboxChecks bool) error {
 	if err := overSubmissionBounds(raw, len(recipients)); err != nil {
 		return err
+	}
+	if skipMailboxChecks {
+		return nil
 	}
 	if err := overSendQuota(accounts, from); err != nil {
 		return err

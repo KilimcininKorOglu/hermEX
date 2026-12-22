@@ -788,10 +788,21 @@ var errTooLarge = errors.New("message too large")
 
 // TempError is a Session error the server reports as a temporary failure (a 4xx),
 // so the sending MTA retries later, rather than a permanent rejection (a 5xx).
-// Greylisting returns it from Rcpt to defer a first-contact triplet.
-type TempError struct{ Message string }
+// Greylisting returns it from Rcpt to defer a first-contact triplet. Code defaults
+// to 451 when unset or outside 400..499.
+type TempError struct {
+	Code    int
+	Message string
+}
 
 func (e *TempError) Error() string { return e.Message }
+
+func tempErrorCode(te *TempError) int {
+	if te.Code >= 400 && te.Code < 500 {
+		return te.Code
+	}
+	return 451
+}
 
 // PermError is the permanent counterpart of TempError: a Session error the server
 // reports as a 5xx, and whose Message is written to the wire. Only these two types
@@ -830,7 +841,7 @@ func (e *ew) flush() {
 
 func replySessionErr(w *ew, err error, logErr func(error)) {
 	if te, ok := errors.AsType[*TempError](err); ok {
-		reply(w, 451, te.Message)
+		reply(w, tempErrorCode(te), te.Message)
 		return
 	}
 	if pe, ok := errors.AsType[*PermError](err); ok {
@@ -842,13 +853,13 @@ func replySessionErr(w *ew, err error, logErr func(error)) {
 }
 
 // replyDataErr maps a Session.Data error to the SMTP reply shared by the DATA and
-// BDAT body paths: a TempError defers (451 so the sender retries), an over-size body
-// is 552, a PermError is a 554 carrying its own message, and any other failure is a
-// 554 with a fixed string. The DATA path already records the error, so this one
-// takes no logErr.
+// BDAT body paths: a TempError defers (451 or te.Code so the sender retries), an
+// over-size body is 552, a PermError is a 554 carrying its own message, and any
+// other failure is a 554 with a fixed string. The DATA path already records the
+// error, so this one takes no logErr.
 func replyDataErr(w *ew, err error) {
 	if te, ok := errors.AsType[*TempError](err); ok {
-		reply(w, 451, te.Message)
+		reply(w, tempErrorCode(te), te.Message)
 		return
 	}
 	if errors.Is(err, errTooLarge) {

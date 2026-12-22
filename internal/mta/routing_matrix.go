@@ -184,7 +184,9 @@ func (s *session) executeMatrixMList(m routingmatrix.MatchResult, to, notify str
 		return &smtp.PermError{Message: fmt.Sprintf("5.7.1 posting to list <%s> is not permitted", m.Rule.TargetValue)}
 	}
 	for i := range leaves {
-		s.routeListMember(leaves[i], notify, domainPart(m.Rule.TargetValue))
+		if mErr := s.routeListMember(leaves[i], notify, domainPart(m.Rule.TargetValue)); mErr != nil {
+			return mErr
+		}
 	}
 	s.recordExpandedLineage(m.Rule.TargetValue, leaves)
 	s.recordMatrixHit(m, to, m.Rule.TargetValue, "expand")

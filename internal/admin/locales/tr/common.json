@@ -113,6 +113,7 @@
     "observability": "Gözlemlenebilirlik ve Alarmlar",
     "webhooks": "Webhook'lar",
     "inboundRoutes": "Gelen Yönlendirmeler",
+    "transactional": "Transactional Mail API",
     "backups": "Yedeklemeler",
     "mcpTokens": "MCP token'ları",
     "changePassword": "Hesabım"

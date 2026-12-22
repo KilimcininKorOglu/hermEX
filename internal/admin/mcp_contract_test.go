@@ -590,6 +590,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runFederationToolContracts()
 	env.runABPHABToolContracts()
 	env.runOutlookSyncToolContracts()
+	env.runTransactionalToolContracts()
 
 	for i := range listRes.Tools {
 		tl := listRes.Tools[i]
@@ -3261,6 +3262,33 @@ func (e *contractEnv) runSecurityCenterToolContracts() {
 	e.callOK("revoke_all_user_access", map[string]any{"email": "alice@contract.test"})
 	e.callOK("run_login_alert_sweep", nil)
 	callMustFail(e.t, e.sess, "set_security_center_settings", map[string]any{"suspicious_fail_threshold": 999})
+}
+
+func (e *contractEnv) runTransactionalToolContracts() {
+	e.t.Helper()
+	e.callOK("list_transactional_keys", nil)
+	raw := e.callOK("create_transactional_key", map[string]any{
+		"name":             "ContractTx",
+		"scope_type":       "domain",
+		"scope_id":         e.dom1ID,
+		"allowed_senders":  []string{"noreply@contract.test"},
+		"hourly_quota":     50,
+		"default_priority": 2,
+	})
+	var created struct {
+		Key  string                         `json:"key"`
+		Info directory.TransactionalKeyInfo `json:"info"`
+	}
+	if err := json.Unmarshal([]byte(raw), &created); err != nil || created.Info.ID == 0 {
+		e.t.Fatalf("create_transactional_key invalid response: err=%v raw=%s", err, raw)
+	}
+	e.callOK("show_transactional_key", map[string]any{"id": created.Info.ID})
+	e.callOK("update_transactional_key", map[string]any{"id": created.Info.ID, "hourly_quota": 75, "default_priority": 4})
+	e.callOK("set_transactional_key_status", map[string]any{"id": created.Info.ID, "enabled": false})
+	e.callOK("get_transactional_key_usage", map[string]any{"id": created.Info.ID, "hours": 6})
+	e.callOK("prune_transactional_state", nil)
+	callMustFail(e.t, e.sess, "create_transactional_key", map[string]any{"name": "", "scope_type": "domain", "scope_id": e.dom1ID})
+	e.callOK("delete_transactional_key", map[string]any{"id": created.Info.ID})
 }
 
 func (e *contractEnv) runIRMToolContracts() {

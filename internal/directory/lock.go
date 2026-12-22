@@ -112,6 +112,8 @@ const (
 	LockMobilePushPrune = "hermex_mobile_push_prune"
 	// LockSMIMELifecycle serializes automated S/MIME enrollment and renewal sweeps.
 	LockSMIMELifecycle = "hermex_smime_lifecycle"
+	// LockTransactionalPrune serializes periodic pruning of transactional mail usage and idempotency rows.
+	LockTransactionalPrune = "hermex_transactional_prune"
 )
 
 // NodeLockName scopes an advisory lock base name by backend node ID while keeping

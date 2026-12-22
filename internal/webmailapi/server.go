@@ -622,6 +622,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/v1/profile/avatar", s.handlePutAvatar)
 	mux.HandleFunc("DELETE /api/v1/profile/avatar", s.handleDeleteAvatar)
 	mux.HandleFunc("GET /api/v1/events", s.handleEvents)
+	mux.HandleFunc("POST /api/v1/transactional/send", s.handleTransactionalSend)
 
 	// Everything else under the API is not implemented yet: return a benign empty
 	// body (logged) so the SPA degrades instead of hard-failing during the port.

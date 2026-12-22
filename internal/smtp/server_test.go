@@ -30,6 +30,19 @@ func TestServerRcptTempErrorIsTemporary(t *testing.T) {
 	expect(t, r, 503)
 }
 
+func TestServerRcptTempErrorCustom452Code(t *testing.T) {
+	sess := &fakeSession{rcptErr: &TempError{Code: 452, Message: "4.7.4 transactional hourly quota exceeded"}}
+	r, conn := dialServer(t, sess)
+	expect(t, r, 220)
+	send(t, conn, "EHLO client.test\r\n")
+	expect(t, r, 250)
+	send(t, conn, "MAIL FROM:<noreply@test>\r\n")
+	expect(t, r, 250)
+	send(t, conn, "RCPT TO:<bob@test>\r\n")
+	expect(t, r, 452)
+	wantEq(t, len(sess.rcpts), 0, "recipients after 452")
+}
+
 // TestServerRcptPermErrorIsPermanent proves an ordinary Rcpt error stays a 550
 // permanent rejection, leaving the recipient list empty.
 func TestServerRcptPermErrorIsPermanent(t *testing.T) {

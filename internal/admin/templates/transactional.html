@@ -1,0 +1,100 @@
+{{define "transactional.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head"><div><h1>{{t "tx.title"}}</h1><p class="page-desc">{{t "tx.desc"}}</p></div></header>
+<div class="stack">
+<section class="card">
+{{template "card-head" (dict "Icon" "globe" "Title" "tx.endpointTitle" "Desc" "tx.endpointDesc")}}
+<p class="hint">{{t "tx.httpEndpoint"}} <code>POST {{.HTTPEndpoint}}</code> ({{t "tx.httpAuth"}})</p>
+<p class="hint">{{t "tx.smtpEndpoint"}} <code>{{.SMTPEndpoint}}</code> ({{t "tx.smtpAuth"}})</p>
+</section>
+
+{{if .CanWrite}}
+<section class="card">
+{{template "card-head" (dict "Icon" "plus" "Title" "tx.createTitle" "Desc" "tx.createDesc")}}
+<form class="form-grid" data-reset hx-post="/admin/ui/transactional/keys" hx-target="#transactional-keys-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "tx.name"}} <input type="text" name="name" placeholder="{{t "tx.namePlaceholder"}}" maxlength="128" required></label>
+<label>{{t "tx.scope"}}
+<select name="scope_type">
+<option value="domain" selected>{{t "tx.scopeDomain"}}</option>
+{{if .System}}<option value="org">{{t "tx.scopeOrg"}}</option>{{end}}
+</select></label>
+{{if .System}}
+<label>{{t "tx.org"}}
+<select name="org_id">
+<option value="0">{{t "tx.noneOption"}}</option>
+{{range .Orgs}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+</select></label>
+{{end}}
+<label>{{t "tx.domain"}}
+<select name="domain_id">
+{{if .System}}<option value="0">{{t "tx.noneOption"}}</option>{{end}}
+{{range .Domains}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+</select></label>
+<label class="full">{{t "tx.allowedSenders"}} <input type="text" name="allowed_senders" placeholder="{{t "tx.allowedSendersPlaceholder"}}"></label>
+<label>{{t "tx.hourlyQuota"}} <input type="number" name="hourly_quota" value="100" min="1" max="1000000" required></label>
+<label>{{t "tx.defaultPriority"}} <input type="number" name="default_priority" value="0" min="-9" max="9"></label>
+<label>{{t "tx.expires"}}
+<select name="expires_days">
+<option value="0">{{t "tx.never"}}</option>
+<option value="30">{{t "tx.days30"}}</option>
+<option value="90">{{t "tx.days90"}}</option>
+<option value="365">{{t "tx.days365"}}</option>
+</select></label>
+<div class="full"><button type="submit"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "plus"}}"/></svg>{{t "tx.create"}}</button></div>
+</form>
+</section>
+{{end}}
+
+{{template "transactional-keys-panel" .}}
+</div>
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "transactional-keys-panel"}}<div id="transactional-keys-panel" class="stack">
+{{template "notice" .Notice}}
+{{if .Error}}<p class="error">{{t .Error}}</p>{{end}}
+{{if .CreatedKey}}
+<section class="card">
+<p class="ok"><strong>{{t "tx.createdOnce"}}</strong></p>
+<pre class="dns-record">{{.CreatedKey}}</pre>
+</section>
+{{end}}
+<section class="card">
+{{template "card-head" (dict "Icon" "key-round" "Title" "tx.listTitle" "Desc" "tx.listDesc")}}
+{{if .System}}
+<form class="inline" hx-post="/admin/ui/transactional/prune" hx-target="#transactional-keys-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<button type="submit" class="secondary">{{t "tx.prune"}}</button>
+</form>
+{{end}}
+<div class="table-wrap"><table class="grid">
+<thead><tr><th>{{t "tx.colName"}}</th><th>{{t "tx.colPrefix"}}</th><th>{{t "tx.colScope"}}</th><th>{{t "tx.colSenders"}}</th><th>{{t "tx.colQuota"}}</th><th>{{t "tx.colPriority"}}</th><th>{{t "tx.colStatus"}}</th><th>{{t "tx.colExpires"}}</th><th>{{t "tx.colLastUsed"}}</th><th></th></tr></thead>
+<tbody>
+{{range .Keys}}<tr>
+<td>{{.Name}}</td>
+<td><code>{{.Prefix}}...</code></td>
+<td>{{.ScopeLabel}}</td>
+<td>{{if .AllowedSenders}}{{.AllowedSenders}}{{else}}<span class="muted">{{t "tx.anyInScope"}}</span>{{end}}</td>
+<td class="nowrap"><code>{{.QuotaLabel}}</code></td>
+<td>{{.DefaultPriority}}</td>
+<td><span class="badge">{{if .Enabled}}{{t "tx.enabled"}}{{else}}{{t "tx.disabled"}}{{end}}</span></td>
+<td class="nowrap">{{if .Expires.ISO}}{{template "when" .Expires}}{{else}}<span class="muted">{{t "tx.never"}}</span>{{end}}</td>
+<td class="nowrap">{{if .LastUsed.ISO}}{{template "when" .LastUsed}}{{else}}<span class="muted">{{t "tx.unused"}}</span>{{end}}</td>
+<td class="actions">{{if .CanManage}}<form hx-post="/admin/ui/transactional/keys/{{.ID}}/toggle" hx-target="#transactional-keys-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="enabled" value="{{if .Enabled}}0{{else}}1{{end}}">
+<button type="submit" class="secondary">{{if .Enabled}}{{t "tx.disable"}}{{else}}{{t "tx.enable"}}{{end}}</button></form>
+<form hx-post="/admin/ui/transactional/keys/{{.ID}}/delete" hx-target="#transactional-keys-panel" hx-swap="outerHTML"
+      hx-confirm="{{t "tx.confirmRevoke" .Name}}" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="danger">{{t "tx.revoke"}}</button></form>{{end}}</td>
+</tr>
+{{else}}<tr><td colspan="10" class="empty{{if .KeysError}} failed{{end}}">{{t (or .KeysError "tx.none")}}</td></tr>
+{{end}}
+</tbody>
+</table></div>
+</section>
+</div>{{end}}
