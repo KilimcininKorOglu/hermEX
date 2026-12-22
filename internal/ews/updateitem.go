@@ -1,8 +1,11 @@
 package ews
 
 import (
+	"strconv"
+
 	"encoding/xml"
 	"errors"
+	"hermex/internal/directory"
 	"net/http"
 	"reflect"
 	"slices"
@@ -643,6 +646,11 @@ func (s *Server) deleteOne(cache *storeCache, sess *session, ref itemRef, req de
 	if code != "" {
 		return itemError(code)
 	}
+	s.auditEWSMailboxAction(sess, id.Mailbox, s.isOwnMailbox(sess, id.Mailbox), directory.MailboxAuditActionDelete, map[string]any{
+		"message_id": token,
+		"folder":     strconv.FormatInt(id.FolderID, 10),
+		"op":         req.DeleteType,
+	})
 	return itemResponseMessage{ResponseClass: "Success", ResponseCode: "NoError"}
 }
 
@@ -793,10 +801,24 @@ func moveCopyOne(cache *storeCache, sess *session, dest moveCopyDest, itemID str
 		return itemError("ErrorItemNotFound")
 	}
 	newID := oxews.EncodeItemID(oxews.ItemID{FolderID: dest.fid, MessageID: info.ID, UID: info.UID, Mailbox: dest.mailbox})
+	auditEWSMoveCopy(cache.s, sess, id, itemID, dest.fid, remove)
 	return itemResponseMessage{
 		ResponseClass: "Success", ResponseCode: "NoError",
 		Items: &itemsWrap{Messages: []oxews.Message{{ItemID: oxews.ItemIDElem{ID: newID, ChangeKey: changeKey(dest.st, info.ID)}}}},
 	}
+}
+
+func auditEWSMoveCopy(s *Server, sess *session, id oxews.ItemID, itemID string, dstFID int64, remove bool) {
+	op := "copy"
+	if remove {
+		op = "move"
+	}
+	s.auditEWSMailboxAction(sess, id.Mailbox, s.isOwnMailbox(sess, id.Mailbox), directory.MailboxAuditActionMove, map[string]any{
+		"message_id":  itemID,
+		"folder":      strconv.FormatInt(id.FolderID, 10),
+		"destination": strconv.FormatInt(dstFID, 10),
+		"op":          op,
+	})
 }
 
 func checkMoveCopySource(cache *storeCache, sess *session, dest moveCopyDest, id oxews.ItemID, remove bool) (*objectstore.Store, string) {

@@ -594,6 +594,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runConditionalAccessToolContracts()
 	env.runApprovalToolContracts()
 	env.runOffboardingToolContracts()
+	env.runMailboxAuditToolContracts()
 
 	for i := range listRes.Tools {
 		tl := listRes.Tools[i]
@@ -3377,6 +3378,16 @@ func (e *contractEnv) runOffboardingToolContracts() {
 		"email":      "alice@contract.test",
 		"eas_action": "invalid",
 	})
+}
+
+func (e *contractEnv) runMailboxAuditToolContracts() {
+	e.t.Helper()
+	e.callOK("show_mailbox_audit_settings", nil)
+	e.callOK("set_mailbox_audit_settings", map[string]any{"enabled": true, "owner_access": false})
+	raw := e.callOK("search_mailbox_audit", map[string]any{"limit": 10})
+	if !strings.Contains(raw, `"entries"`) {
+		e.t.Fatalf("search_mailbox_audit missing entries key: %s", raw)
+	}
 }
 
 func (e *contractEnv) runIRMToolContracts() {

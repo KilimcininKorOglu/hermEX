@@ -1,6 +1,7 @@
 package jmap
 
 import (
+	"hermex/internal/directory"
 	"net/textproto"
 	"slices"
 	"strconv"
@@ -178,6 +179,12 @@ func handleEmailGet(ctx *methodCtx, args map[string]any) (string, any, *SetError
 	list := make([]map[string]any, 0, len(summaries))
 	for i := range summaries {
 		list = append(list, serializeEmail(summaries[i], props, fetchText || fetchAll, fetchHTML || fetchAll))
+	}
+	if len(summaries) > 0 {
+		ctx.srv.auditJMAPMailboxAction(ctx, reqAcct, directory.MailboxAuditActionRead, map[string]any{
+			"count":   len(summaries),
+			"subject": summaries[0].parsed.subject,
+		})
 	}
 	return "Email/get", map[string]any{
 		"accountId": resolvedAccountID(ctx.caller, reqAcct),

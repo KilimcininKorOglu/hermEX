@@ -3,6 +3,7 @@ package imap
 import (
 	"bytes"
 	"fmt"
+	"hermex/internal/directory"
 	"html"
 	"strconv"
 	"strings"
@@ -59,6 +60,10 @@ func (c *conn) cmdFetch(tag string, args []token, byUID bool) {
 	}
 	threadIDs := c.loadFetchThreadIDs(items)
 	c.writeFetches(set, byUID, items, modseqs, threadIDs, mods)
+	c.auditMailboxAction(directory.MailboxAuditActionRead, map[string]any{
+		"folder": c.sel.path,
+		"count":  len(c.sel.msgs),
+	})
 
 	verb := "FETCH"
 	if byUID {

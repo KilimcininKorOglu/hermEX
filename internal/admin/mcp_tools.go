@@ -47,6 +47,7 @@ func (s *Server) mcpServerForRequest(r *http.Request) *mcp.Server {
 	s.registerJITAccessMCPTools(srv, sess)
 	s.registerSecurityCenterMCPTools(srv, sess)
 	s.registerOffboardingMCPTools(srv, sess)
+	s.registerMailboxAuditMCPTools(srv, sess)
 	s.registerTransactionalMCPTools(srv, sess)
 	s.registerConditionalAccessMCPTools(srv, sess)
 	s.registerApprovalMCPTools(srv, sess)

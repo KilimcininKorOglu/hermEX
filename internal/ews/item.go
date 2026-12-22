@@ -1,9 +1,12 @@
 package ews
 
 import (
+	"strconv"
+
 	"encoding/base64"
 	"encoding/xml"
 	"errors"
+	"hermex/internal/directory"
 	"net/http"
 	"net/mail"
 	"strings"
@@ -595,6 +598,10 @@ func (s *Server) getOneItem(cache *storeCache, sess *session, itemID string, fie
 	if err != nil {
 		return itemError("ErrorItemNotFound")
 	}
+	s.auditEWSMailboxAction(sess, id.Mailbox, isOwn, directory.MailboxAuditActionRead, map[string]any{
+		"message_id": itemID,
+		"folder":     strconv.FormatInt(id.FolderID, 10),
+	})
 	hasAttach, err := st.HasAttachments(id.MessageID)
 	if err != nil {
 		st.LogSwallowedError("ews.has_attachments", err)

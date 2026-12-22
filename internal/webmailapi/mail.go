@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"hermex/internal/directory"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -319,6 +320,11 @@ func (s *Server) handleMailMessage(w http.ResponseWriter, r *http.Request) {
 	// A note links to its mail by the Message-ID, so the reader offers one only
 	// where handleCreateMailNote accepts it.
 	d.Annotatable = mailLinkFor(st, fid, uid).status == 0
+	s.recordMailboxAction(r, mb, directory.MailboxAuditActionRead, map[string]any{
+		"message_id": folder + ":" + strconv.FormatUint(uint64(uid), 10),
+		"subject":    d.Subject,
+		"folder":     folder,
+	})
 	writeJSON(w, http.StatusOK, d)
 }
 
@@ -747,6 +753,11 @@ func (s *Server) handleMailMove(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "move failed"})
 		return
 	}
+	s.recordMailboxAction(r, mb, directory.MailboxAuditActionMove, map[string]any{
+		"message_id":  req.ID,
+		"folder":      slugOf(fid),
+		"destination": slugOf(dst),
+	})
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -795,6 +806,12 @@ func (s *Server) handleMailCopy(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "copy failed"})
 		return
 	}
+	s.recordMailboxAction(r, mb, directory.MailboxAuditActionMove, map[string]any{
+		"message_id":  req.ID,
+		"folder":      slugOf(fid),
+		"destination": slugOf(dst),
+		"op":          "copy",
+	})
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -857,6 +874,11 @@ func (s *Server) handleMailDelete(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "delete failed"})
 		return
 	}
+	s.recordMailboxAction(r, mb, directory.MailboxAuditActionDelete, map[string]any{
+		"message_id": r.URL.Query().Get("id"),
+		"folder":     slugOf(fid),
+		"hard":       fid == mapi.PrivateFIDDeletedItems,
+	})
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

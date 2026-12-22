@@ -1,6 +1,9 @@
 package rop
 
 import (
+	"strconv"
+
+	"hermex/internal/directory"
 	"slices"
 
 	"hermex/internal/ext"
@@ -175,6 +178,11 @@ func (s *Session) ropOpenMessage(p *ext.Pull, out *ext.Push, handles []uint32, h
 	out.Uint8(ohindex)
 	out.Uint32(ecSuccess)
 	out.Raw(body.Bytes())
+	s.auditROPMailboxAction(parent.store, directory.MailboxAuditActionRead, map[string]any{
+		"message_id": strconv.FormatInt(msgID, 10),
+		"subject":    stringProp(msg.Props, mapi.PrNormalizedSubject),
+		"folder":     strconv.FormatInt(parentFID, 10),
+	})
 	return true
 }
 

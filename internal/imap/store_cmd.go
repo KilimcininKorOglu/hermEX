@@ -1,7 +1,10 @@
 package imap
 
 import (
+	"strconv"
+
 	"fmt"
+	"hermex/internal/directory"
 	"strings"
 	"time"
 
@@ -277,6 +280,12 @@ func (c *conn) answerExpunge(tag, cmd string, failed int) {
 // emit is true it announces each removal (see expungeWhere).
 func (c *conn) doExpunge(emit bool) int {
 	vanished, failed := c.expungeWhere(isDeleted, emit)
+	if len(vanished) > 0 {
+		c.auditMailboxAction(directory.MailboxAuditActionDelete, map[string]any{
+			"folder": c.sel.path,
+			"count":  len(vanished),
+		})
+	}
 	// QRESYNC (RFC 7162): one VANISHED line carries the expunged UIDs in place of the
 	// per-message EXPUNGE responses.
 	if emit && c.qresync && len(vanished) > 0 {
@@ -453,6 +462,12 @@ func (c *conn) cmdCopy(tag string, args []token, byUID bool) {
 		return
 	}
 	c.triggerIMAPSieveTarget("COPY", tgt, dstUIDs)
+	c.auditMailboxAction(directory.MailboxAuditActionMove, map[string]any{
+		"folder":      c.sel.path,
+		"destination": strconv.FormatInt(tgt.fid, 10),
+		"count":       len(srcUIDs),
+		"op":          "copy",
+	})
 	c.syncNotifyAfterSelfMutation()
 	verb := "COPY"
 	if byUID {
@@ -527,6 +542,11 @@ func (c *conn) cmdMove(tag string, args []token, byUID bool) {
 		c.untagged("OK [COPYUID %d %s %s]", uidv, uidList(srcUIDs), uidList(dstUIDs))
 	}
 	failed := c.expungeMoved(srcUIDs)
+	c.auditMailboxAction(directory.MailboxAuditActionMove, map[string]any{
+		"folder":      c.sel.path,
+		"destination": strconv.FormatInt(tgt.fid, 10),
+		"count":       len(srcUIDs),
+	})
 	c.flush()
 	c.syncNotifyAfterSelfMutation()
 	c.answerExpunge(tag, verb, failed)

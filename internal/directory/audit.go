@@ -37,6 +37,7 @@ const (
 	AuditSourceDAV        = "dav"
 	AuditSourceMAPI       = "mapi"
 	AuditSourceActiveSync = "activesync"
+	AuditSourceJMAP       = "jmap"
 	AuditSourceMTA        = "mta"
 )
 

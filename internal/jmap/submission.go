@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"hermex/internal/directory"
 	"net/mail"
 	"slices"
 	"sort"
@@ -270,6 +271,11 @@ func handleSubmissionSet(ctx *methodCtx, args map[string]any) (string, any, *Set
 	notDestroyed := map[string]SetError{}
 	destroyed := destroySubmissions(st, args, notDestroyed)
 	applySubmissionPostEffects(ctx, st, reqAcct, args, len(createdMap) > 0)
+	if len(createdMap) > 0 && reqAcct != "" && !strings.EqualFold(reqAcct, ctx.caller.accountID) {
+		ctx.srv.auditJMAPMailboxAction(ctx, reqAcct, directory.MailboxAuditActionSendAs, map[string]any{
+			"count": len(createdMap),
+		})
+	}
 	return "EmailSubmission/set", map[string]any{
 		"accountId":    resolvedAccountID(ctx.caller, reqAcct),
 		"oldState":     oldState,

@@ -344,6 +344,7 @@ func (s *Session) ropDeleteMessages(p *ext.Pull, out *ext.Push, handles []uint32
 	out.Uint8(hindex)
 	out.Uint32(ecSuccess)
 	out.Uint8(partial) // PartialCompletion
+	s.auditROPDelete(folder, len(ids))
 	return true
 }
 
@@ -374,6 +375,7 @@ func (s *Session) ropMoveCopyMessages(p *ext.Pull, out *ext.Push, handles []uint
 		return true
 	}
 	partial := moveCopyEach(src, dst, ids, wantCopy == 0)
+	s.auditROPMoveCopy(src, dst, len(ids), wantCopy == 0)
 	out.Uint8(ropMoveCopyMessages)
 	out.Uint8(hindex)
 	out.Uint32(ecSuccess)

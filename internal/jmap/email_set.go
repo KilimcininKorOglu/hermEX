@@ -2,6 +2,7 @@ package jmap
 
 import (
 	"fmt"
+	"hermex/internal/directory"
 	"strings"
 	"time"
 
@@ -305,6 +306,12 @@ func updateOneEmail(ctx *methodCtx, st *objectstore.Store, reqAcct, id string, r
 		return
 	}
 	recordChange(st, "Email", newID, "update")
+	if newID != id {
+		ctx.srv.auditJMAPMailboxAction(ctx, reqAcct, directory.MailboxAuditActionMove, map[string]any{
+			"message_id":  id,
+			"destination": newID,
+		})
+	}
 	updated[id] = nil
 }
 
@@ -443,6 +450,9 @@ func destroyEmails(ctx *methodCtx, st *objectstore.Store, reqAcct string, args m
 			continue
 		}
 		recordChange(st, "Email", ids[i], "destroy")
+		ctx.srv.auditJMAPMailboxAction(ctx, reqAcct, directory.MailboxAuditActionDelete, map[string]any{
+			"message_id": ids[i],
+		})
 		destroyed = append(destroyed, ids[i])
 	}
 	return destroyed

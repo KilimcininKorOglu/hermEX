@@ -110,6 +110,7 @@
     "dnsSync": "Managed DNS Sync",
     "declarativeConfig": "Config-as-Code / GitOps",
     "audit": "Audit trail",
+    "mailboxAudit": "Mailbox audit log",
     "siem": "SIEM Streaming",
     "logs": "Logs",
     "mailboxFailures": "Mailbox failures",

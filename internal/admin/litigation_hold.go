@@ -324,9 +324,34 @@ func (s *Server) handleExportHeldItem(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "could not export held item", err, http.StatusInternalServerError)
 		return
 	}
+	s.recordMailboxExportAudit(r, claimsOf(r).Login, email, storeName, mid)
 	w.Header().Set("Content-Type", "message/rfc822")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="held-item-%d.eml"`, mid))
 	writeRawBytes(w, raw)
+}
+
+func (s *Server) recordMailboxExportAudit(r *http.Request, actor, targetEmail, storeName string, mid int64) {
+	ev := directory.AuditEvent{
+		Source:     directory.AuditSourceAdminAPI,
+		Category:   "mailbox",
+		Action:     directory.MailboxAuditActionExport,
+		Outcome:    directory.AuditOutcomeSuccess,
+		Actor:      actor,
+		ActorType:  directory.AuditActorAdmin,
+		AuthMethod: "admin_session",
+		TargetType: "mailbox",
+		Target:     targetEmail,
+	}
+	if r != nil {
+		ev.RemoteIP = r.RemoteAddr
+	}
+	if _, err := directory.RecordMailboxAudit(s.dir, ev, map[string]any{
+		"message_id": strconv.FormatInt(mid, 10),
+		"folder":     storeName,
+		"format":     "eml",
+	}, targetEmail); err != nil {
+		s.logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: loggingAdminSubsys(), Name: "mailbox_audit.fail", User: actor, Err: err.Error()})
+	}
 }
 
 func (s *Server) maybeQueueLitigationHoldUpdate(w http.ResponseWriter, r *http.Request, cl claims, oldHold, nextHold directory.LitigationHold) bool {
@@ -718,6 +743,7 @@ func (s *Server) writeUIHeldItemEML(w http.ResponseWriter, r *http.Request, cl c
 		return
 	}
 	s.auditSettingChangeReq(r, cl.Login, "ediscovery_item.export", logging.Fields{"email": email, "message_id": mid, "store": storeName})
+	s.recordMailboxExportAudit(r, cl.Login, email, storeName, mid)
 	w.Header().Set("Content-Type", "message/rfc822")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="held-item-%d.eml"`, mid))
 	writeRawBytes(w, raw)

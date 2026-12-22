@@ -1890,6 +1890,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerJITAccessRoutes(mux)
 	s.registerSecurityCenterRoutes(mux)
 	s.registerOffboardingRoutes(mux)
+	s.registerMailboxAuditRoutes(mux)
 	s.registerTransactionalRoutes(mux)
 	s.registerConditionalAccessRoutes(mux)
 	s.registerApprovalRoutes(mux)

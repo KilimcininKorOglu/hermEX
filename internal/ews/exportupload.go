@@ -1,9 +1,12 @@
 package ews
 
 import (
+	"strconv"
+
 	"encoding/base64"
 	"encoding/xml"
 	"errors"
+	"hermex/internal/directory"
 	"net/http"
 	"strings"
 
@@ -71,6 +74,11 @@ func (s *Server) exportOneItem(cache *storeCache, sess *session, token string) e
 		}
 		return exportError("ErrorInternalServerError")
 	}
+	s.auditEWSMailboxAction(sess, id.Mailbox, s.isOwnMailbox(sess, id.Mailbox), directory.MailboxAuditActionExport, map[string]any{
+		"message_id": token,
+		"folder":     strconv.FormatInt(id.FolderID, 10),
+		"format":     "ews_export",
+	})
 	return exportItemsResponseMsg{
 		ResponseClass: "Success",
 		ResponseCode:  "NoError",

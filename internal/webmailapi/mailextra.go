@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"hermex/internal/directory"
 	"net/http"
 	"net/mail"
 	"path"
@@ -211,19 +212,25 @@ func isAttachmentPart(p *mime.Part) bool {
 
 // handleExport serves a message as a downloadable .eml file.
 func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
-	st, fid, uid, ok := s.locate(w, r, r.URL.Query().Get("id"), accessRead)
+	msgID := r.URL.Query().Get("id")
+	mb, fid, uid, ok := s.locateMailbox(w, r, msgID, accessRead)
 	if !ok {
 		return
 	}
-	defer closeStore(st)
-	raw, err := st.GetMessageRaw(fid, uid)
+	defer closeStore(mb.st)
+	raw, err := mb.st.GetMessageRaw(fid, uid)
 	if err != nil {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
-	if !s.checkMessageIRMForHTTP(w, r, st, fid, uid, raw, irm.ActionExport) {
+	if !s.checkMessageIRMForHTTP(w, r, mb.st, fid, uid, raw, irm.ActionExport) {
 		return
 	}
+	s.recordMailboxAction(r, mb, directory.MailboxAuditActionExport, map[string]any{
+		"message_id": msgID,
+		"folder":     slugOf(fid),
+		"format":     "eml",
+	})
 	w.Header().Set("Content-Type", "message/rfc822")
 	w.Header().Set("Content-Disposition", "attachment; filename=\"message.eml\"")
 	// #nosec G705 -- the daemon stamps X-Content-Type-Options: nosniff and the Content-Type is set explicitly, so the bytes are never interpreted as a document
@@ -279,6 +286,10 @@ func (s *Server) handleExportBulk(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	s.recordMailboxAction(r, mb, directory.MailboxAuditActionExport, map[string]any{
+		"format": "zip",
+		"count":  len(ids),
+	})
 }
 
 func exportOneZipMessage(zw *zip.Writer, mb *mailboxCtx, gates *folderGates, used map[string]bool, id string) bool {
@@ -424,17 +435,18 @@ func headerBlock(raw []byte) []byte {
 // handleAttachmentsZip streams every attachment of a message as a single .zip
 // (the same walk order handleAttachment indexes).
 func (s *Server) handleAttachmentsZip(w http.ResponseWriter, r *http.Request) {
-	st, fid, uid, ok := s.locate(w, r, r.URL.Query().Get("id"), accessRead)
+	msgID := r.URL.Query().Get("id")
+	mb, fid, uid, ok := s.locateMailbox(w, r, msgID, accessRead)
 	if !ok {
 		return
 	}
-	defer closeStore(st)
-	raw, err := st.GetMessageRaw(fid, uid)
+	defer closeStore(mb.st)
+	raw, err := mb.st.GetMessageRaw(fid, uid)
 	if err != nil {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
-	if !s.checkMessageIRMForHTTP(w, r, st, fid, uid, raw, irm.ActionExtract) {
+	if !s.checkMessageIRMForHTTP(w, r, mb.st, fid, uid, raw, irm.ActionExtract) {
 		return
 	}
 	parts := attachmentParts(mime.ParseStructure(raw))
@@ -449,6 +461,12 @@ func (s *Server) handleAttachmentsZip(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad attachment index", http.StatusBadRequest)
 		return
 	}
+	s.recordMailboxAction(r, mb, directory.MailboxAuditActionExport, map[string]any{
+		"message_id": msgID,
+		"folder":     slugOf(fid),
+		"format":     "attachments_zip",
+		"count":      len(wanted),
+	})
 
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", "attachment; filename=\"attachments.zip\"")

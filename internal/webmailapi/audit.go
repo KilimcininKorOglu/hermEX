@@ -1,7 +1,6 @@
 package webmailapi
 
 import (
-	"encoding/json"
 	"net/http"
 
 	"hermex/internal/directory"
@@ -11,33 +10,43 @@ import (
 )
 
 func (s *Server) recordWebmailAudit(r *http.Request, sessionID, actor, actorType, action, outcome, target string, details map[string]any) {
-	rawDetails := "{}"
-	if len(details) > 0 {
-		if b, err := json.Marshal(details); err == nil {
-			rawDetails = string(b)
-		}
-	}
 	ev := directory.AuditEvent{
-		Source:      directory.AuditSourceWebmail,
-		Category:    "mailbox",
-		Action:      action,
-		Outcome:     outcome,
-		Actor:       actor,
-		ActorType:   actorType,
-		AuthMethod:  "webmail_cookie",
-		SessionID:   sessionID,
-		TargetType:  "mailbox",
-		Target:      target,
-		DetailsJSON: rawDetails,
+		Source:     directory.AuditSourceWebmail,
+		Category:   "mailbox",
+		Action:     action,
+		Outcome:    outcome,
+		Actor:      actor,
+		ActorType:  actorType,
+		AuthMethod: "webmail_cookie",
+		SessionID:  sessionID,
+		TargetType: "mailbox",
+		Target:     target,
 	}
 	if r != nil {
 		ev.RemoteIP = serve.ClientAddr(r)
 	}
-	if recorded, err := directory.RecordScopedAudit(s.accounts, ev, target); err != nil && !recorded {
+	if recorded, err := directory.RecordMailboxAudit(s.accounts, ev, details, target); err != nil && !recorded {
 		logError("audit-record", err, logging.Fields{"action": action, "target": target})
 	} else if err != nil {
 		logError("audit-record", err, logging.Fields{"action": action, "target": target})
 	}
+}
+
+func (s *Server) recordMailboxAction(r *http.Request, mb *mailboxCtx, action string, details map[string]any) {
+	if mb == nil {
+		return
+	}
+	actorType := directory.AuditActorOwner
+	target := mb.user
+	if mb.shared {
+		actorType = directory.AuditActorDelegate
+		target = mb.owner
+	}
+	jti := ""
+	if c, ok := s.session(r); ok {
+		jti = c.Jti
+	}
+	s.recordWebmailAudit(r, jti, mb.user, actorType, action, directory.AuditOutcomeSuccess, target, details)
 }
 
 func sharedAccessAction(r *http.Request) string {

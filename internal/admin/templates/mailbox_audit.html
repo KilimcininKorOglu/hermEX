@@ -1,0 +1,128 @@
+{{define "mailbox_audit.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head">
+<div><h1>{{t "mailboxAudit.title"}}</h1><p class="page-desc">{{t "mailboxAudit.desc"}}</p></div>
+<div class="page-actions">
+<a class="btn secondary" href="/admin/mailbox-audit/export?format=csv{{.ExportQuery}}"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "download"}}"/></svg>{{t "auditTrail.exportCSV"}}</a>
+<a class="btn secondary" href="/admin/mailbox-audit/export?format=json{{.ExportQuery}}"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "download"}}"/></svg>{{t "auditTrail.exportJSON"}}</a>
+<a class="btn secondary" href="/admin/mailbox-audit/export?format=ndjson{{.ExportQuery}}"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "download"}}"/></svg>{{t "auditTrail.exportNDJSON"}}</a>
+</div>
+</header>
+
+<div class="stack">
+{{if .System}}
+{{template "mailbox-audit-settings-panel" .}}
+{{end}}
+
+<section class="card">
+{{template "card-head" (dict "Icon" "search" "Title" "mailboxAudit.filterTitle" "Desc" "mailboxAudit.filterDesc")}}
+<form class="form-grid cols-3" method="get" action="/admin/ui/mailbox-audit">
+<label>{{t "mailboxAudit.mailbox"}} <input type="text" name="mailbox" value="{{index .Filter "mailbox"}}" placeholder="shared@example.com"></label>
+<label>{{t "auditTrail.actor"}} <input type="text" name="actor" value="{{index .Filter "actor"}}" placeholder="delegate@example.com"></label>
+<label>{{t "mailboxAudit.actorType"}}
+<select name="actor_type">
+<option value="">{{t "auditTrail.all"}}</option>
+{{$at := index .Filter "actor_type"}}
+<option value="delegate"{{if eq $at "delegate"}} selected{{end}}>delegate</option>
+<option value="admin"{{if eq $at "admin"}} selected{{end}}>admin</option>
+<option value="impersonation"{{if eq $at "impersonation"}} selected{{end}}>impersonation</option>
+<option value="owner"{{if eq $at "owner"}} selected{{end}}>owner</option>
+</select>
+</label>
+<label>{{t "mailboxAudit.action"}}
+<select name="action">
+<option value="">{{t "auditTrail.all"}}</option>
+{{$act := index .Filter "action"}}
+<option value="mailbox.read"{{if eq $act "mailbox.read"}} selected{{end}}>mailbox.read</option>
+<option value="mailbox.move"{{if eq $act "mailbox.move"}} selected{{end}}>mailbox.move</option>
+<option value="mailbox.delete"{{if eq $act "mailbox.delete"}} selected{{end}}>mailbox.delete</option>
+<option value="mailbox.export"{{if eq $act "mailbox.export"}} selected{{end}}>mailbox.export</option>
+<option value="mailbox.send_as"{{if eq $act "mailbox.send_as"}} selected{{end}}>mailbox.send_as</option>
+<option value="mailbox.send_on_behalf"{{if eq $act "mailbox.send_on_behalf"}} selected{{end}}>mailbox.send_on_behalf</option>
+</select>
+</label>
+<label>{{t "auditTrail.source"}}
+<select name="source">
+<option value="">{{t "auditTrail.all"}}</option>
+{{$src := index .Filter "source"}}
+<option value="webmail"{{if eq $src "webmail"}} selected{{end}}>webmail</option>
+<option value="imap"{{if eq $src "imap"}} selected{{end}}>imap</option>
+<option value="ews"{{if eq $src "ews"}} selected{{end}}>ews</option>
+<option value="jmap"{{if eq $src "jmap"}} selected{{end}}>jmap</option>
+<option value="mapi"{{if eq $src "mapi"}} selected{{end}}>mapi</option>
+<option value="activesync"{{if eq $src "activesync"}} selected{{end}}>activesync</option>
+<option value="dav"{{if eq $src "dav"}} selected{{end}}>dav</option>
+<option value="mta"{{if eq $src "mta"}} selected{{end}}>mta</option>
+<option value="admin_api"{{if eq $src "admin_api"}} selected{{end}}>admin_api</option>
+</select>
+</label>
+<label>{{t "auditTrail.from"}} <input type="date" name="from" value="{{index .Filter "from"}}"></label>
+<label>{{t "auditTrail.to"}} <input type="date" name="to" value="{{index .Filter "to"}}"></label>
+<label>{{t "auditTrail.search"}} <input type="text" name="q" value="{{index .Filter "q"}}" placeholder="{{t "mailboxAudit.searchPlaceholder"}}"></label>
+<div class="form-actions">
+<button type="submit"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "filter"}}"/></svg>{{t "auditTrail.filterBtn"}}</button>
+<a class="btn secondary" href="/admin/ui/mailbox-audit">{{t "auditTrail.resetBtn"}}</a>
+</div>
+</form>
+</section>
+
+{{if .Error}}<p class="error">{{t .Error}}</p>{{end}}
+
+<div class="table-wrap"><table class="grid">
+<thead><tr>
+<th>{{t "auditTrail.colTime"}}</th>
+<th>{{t "mailboxAudit.colMailbox"}}</th>
+<th>{{t "auditTrail.colActor"}}</th>
+<th>{{t "auditTrail.colSource"}}</th>
+<th>{{t "auditTrail.colAction"}}</th>
+<th>{{t "mailboxAudit.colMessage"}}</th>
+<th>{{t "mailboxAudit.colFolder"}}</th>
+<th>{{t "auditTrail.colOutcome"}}</th>
+</tr></thead>
+<tbody>
+{{range .Entries}}<tr>
+<td class="nowrap">{{template "when" .Time}}</td>
+<td>{{.Mailbox}}</td>
+<td>{{.Actor}}<div><small>{{.ActorType}}{{if .RemoteIP}} / {{.RemoteIP}}{{end}}</small></div></td>
+<td><code>{{.Source}}</code></td>
+<td><code>{{.Action}}</code></td>
+<td>{{if .Subject}}{{.Subject}}{{end}}{{if .MessageID}}<div><small><code>{{.MessageID}}</code></small></div>{{end}}{{if .Count}}<div><small>count={{.Count}}</small></div>{{end}}{{if .Format}}<div><small>{{.Format}}</small></div>{{end}}</td>
+<td>{{if .Folder}}{{.Folder}}{{end}}{{if .Destination}} -&gt; {{.Destination}}{{end}}</td>
+<td><span class="badge">{{.Outcome}}</span></td>
+</tr>
+{{else}}<tr><td colspan="8" class="empty">{{t "mailboxAudit.none"}}</td></tr>
+{{end}}
+</tbody>
+</table></div>
+</div>
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "mailbox-audit-settings-panel"}}<section class="card" id="mailbox-audit-settings-panel">
+{{template "card-head" (dict "Icon" "settings" "Title" "mailboxAudit.settingsTitle" "Desc" "mailboxAudit.settingsDesc")}}
+{{template "notice" .Notice}}
+<form class="form-grid" hx-post="/admin/ui/mailbox-audit/settings" hx-target="#mailbox-audit-settings-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label class="check full"><input type="checkbox" name="enabled" value="1"{{if .Settings.Enabled}} checked{{end}}> {{t "mailboxAudit.enabled"}}</label>
+<div class="checks full">
+<label class="check"><input type="checkbox" name="delegate_read" value="1"{{if .Settings.DelegateRead}} checked{{end}}> {{t "mailboxAudit.delegateRead"}}</label>
+<label class="check"><input type="checkbox" name="delegate_move" value="1"{{if .Settings.DelegateMove}} checked{{end}}> {{t "mailboxAudit.delegateMove"}}</label>
+<label class="check"><input type="checkbox" name="delegate_delete" value="1"{{if .Settings.DelegateDelete}} checked{{end}}> {{t "mailboxAudit.delegateDelete"}}</label>
+<label class="check"><input type="checkbox" name="delegate_export" value="1"{{if .Settings.DelegateExport}} checked{{end}}> {{t "mailboxAudit.delegateExport"}}</label>
+<label class="check"><input type="checkbox" name="delegate_send" value="1"{{if .Settings.DelegateSend}} checked{{end}}> {{t "mailboxAudit.delegateSend"}}</label>
+<label class="check"><input type="checkbox" name="admin_access" value="1"{{if .Settings.AdminAccess}} checked{{end}}> {{t "mailboxAudit.adminAccess"}}</label>
+</div>
+<p class="field-label full">{{t "mailboxAudit.ownerTitle"}}</p>
+<div class="checks full">
+<label class="check"><input type="checkbox" name="owner_access" value="1"{{if .Settings.OwnerAccess}} checked{{end}}> {{t "mailboxAudit.ownerAccess"}}</label>
+<label class="check"><input type="checkbox" name="owner_read" value="1"{{if .Settings.OwnerRead}} checked{{end}}> {{t "mailboxAudit.ownerRead"}}</label>
+<label class="check"><input type="checkbox" name="owner_move" value="1"{{if .Settings.OwnerMove}} checked{{end}}> {{t "mailboxAudit.ownerMove"}}</label>
+<label class="check"><input type="checkbox" name="owner_delete" value="1"{{if .Settings.OwnerDelete}} checked{{end}}> {{t "mailboxAudit.ownerDelete"}}</label>
+<label class="check"><input type="checkbox" name="owner_export" value="1"{{if .Settings.OwnerExport}} checked{{end}}> {{t "mailboxAudit.ownerExport"}}</label>
+</div>
+<div class="full"><button type="submit">{{t "mailboxAudit.saveSettings"}}</button></div>
+</form>
+</section>{{end}}

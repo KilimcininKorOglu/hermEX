@@ -110,6 +110,7 @@
     "dnsSync": "Otomatik DNS Sync",
     "declarativeConfig": "Config-as-Code / GitOps",
     "audit": "Audit izi",
+    "mailboxAudit": "Posta kutusu denetimi",
     "siem": "SIEM Akışı",
     "logs": "Günlükler",
     "mailboxFailures": "Posta kutusu hataları",
