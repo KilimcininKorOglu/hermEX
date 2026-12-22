@@ -576,6 +576,10 @@
 </section>
 
 <section class="tabpanel">
+<section class="card">
+{{template "card-head" (dict "Icon" "user-cog" "Title" "userDetail.offboardTitle" "Desc" "userDetail.offboardDesc")}}
+<a class="secondary" href="/admin/ui/offboarding?email={{.User.Username}}">{{t "userDetail.offboardOpen"}}</a>
+</section>
 <section class="card danger-zone">
 {{template "card-head" (dict "Icon" "trash-2" "Title" "userDetail.deleteTitle" "Desc" "userDetail.deleteDesc")}}
 <form class="delete-form" hx-post="/admin/ui/users/{{.User.Username}}/delete" hx-confirm="{{t "userDetail.confirmDelete" .User.Username}}"

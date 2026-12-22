@@ -593,6 +593,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runTransactionalToolContracts()
 	env.runConditionalAccessToolContracts()
 	env.runApprovalToolContracts()
+	env.runOffboardingToolContracts()
 
 	for i := range listRes.Tools {
 		tl := listRes.Tools[i]
@@ -3361,6 +3362,21 @@ func (e *contractEnv) runApprovalToolContracts() {
 	}
 	e.callOK("approve_request", map[string]any{"id": rApprove.ID, "note": "contract approve"})
 	callMustFail(e.t, e.sess, "set_approval_settings", map[string]any{"ttl_hours": 9999})
+}
+
+func (e *contractEnv) runOffboardingToolContracts() {
+	e.t.Helper()
+	raw := e.callOK("offboard_user", map[string]any{
+		"email":   "alice@contract.test",
+		"dry_run": true,
+	})
+	if !strings.Contains(raw, `"dry_run":true`) {
+		e.t.Fatalf("offboard_user dry_run unexpected response: %s", raw)
+	}
+	callMustFail(e.t, e.sess, "offboard_user", map[string]any{
+		"email":      "alice@contract.test",
+		"eas_action": "invalid",
+	})
 }
 
 func (e *contractEnv) runIRMToolContracts() {

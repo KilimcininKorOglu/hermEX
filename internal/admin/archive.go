@@ -46,6 +46,9 @@ func (s *Server) archiveMaildirFor(email string) string {
 	if ap, ok := s.paths.(archivePathProvider); ok {
 		return ap.ArchiveMaildirFor(email)
 	}
+	if s.paths == nil {
+		return ""
+	}
 	return filepath.Clean(s.paths.MaildirFor(email) + "_archive")
 }
 

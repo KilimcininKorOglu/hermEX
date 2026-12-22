@@ -1889,6 +1889,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerExpiringGrantRoutes(mux)
 	s.registerJITAccessRoutes(mux)
 	s.registerSecurityCenterRoutes(mux)
+	s.registerOffboardingRoutes(mux)
 	s.registerTransactionalRoutes(mux)
 	s.registerConditionalAccessRoutes(mux)
 	s.registerApprovalRoutes(mux)

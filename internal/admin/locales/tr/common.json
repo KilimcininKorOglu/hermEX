@@ -88,6 +88,7 @@
     "expiringGrants": "Süreli yönlendirme ve yetkiler",
     "jitAccess": "JIT geçici yetki yükseltme",
     "securityCenter": "Güvenlik merkezi",
+    "offboarding": "İşten çıkış sihirbazı",
     "conditionalAccess": "Koşullu erişim",
     "approvals": "Dört göz onaylar",
     "mrm": "MRM Saklama ve Arşiv",

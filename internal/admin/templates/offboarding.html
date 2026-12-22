@@ -1,0 +1,110 @@
+{{define "offboarding.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head">
+<div>
+<h1>{{t "offboarding.title"}}</h1>
+<p class="page-desc">{{t "offboarding.desc"}}</p>
+</div>
+</header>
+<div class="stack">
+{{template "offboarding-panel" .}}
+</div>
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "offboarding-panel"}}<div id="offboarding-panel" class="stack">
+{{template "notice" .Notice}}
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+
+<section class="card">
+{{template "card-head" (dict "Icon" "user-cog" "Title" "offboarding.formTitle" "Desc" "offboarding.formDesc")}}
+<form class="form-grid" hx-post="/admin/ui/offboarding/preview" hx-target="#offboarding-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "offboarding.email"}} <input type="email" name="email" value="{{.Form.Email}}" placeholder="leaving.user@example.com" required></label>
+<label>{{t "offboarding.manager"}} <input type="email" name="manager" value="{{.Form.Manager}}" placeholder="manager@example.com"></label>
+<label>{{t "offboarding.easAction"}}
+<select name="eas_action">
+<option value="delete"{{if eq .Form.EASAction "delete"}} selected{{end}}>{{t "offboarding.easDelete"}}</option>
+<option value="wipe-account"{{if eq .Form.EASAction "wipe-account"}} selected{{end}}>{{t "offboarding.easWipeAccount"}}</option>
+<option value="wipe"{{if eq .Form.EASAction "wipe"}} selected{{end}}>{{t "offboarding.easWipe"}}</option>
+<option value="none"{{if eq .Form.EASAction "none"}} selected{{end}}>{{t "offboarding.easNone"}}</option>
+</select></label>
+
+<div class="checks full">
+<label class="check"><input type="checkbox" name="revoke_sessions" value="1"{{if .Form.RevokeSessions}} checked{{end}}> {{t "offboarding.revokeSessions"}}</label>
+<label class="check"><input type="checkbox" name="revoke_admin" value="1"{{if .Form.RevokeAdmin}} checked{{end}}> {{t "offboarding.revokeAdmin"}}</label>
+<label class="check"><input type="checkbox" name="clear_2fa_push" value="1"{{if .Form.Clear2FAPush}} checked{{end}}> {{t "offboarding.clear2FAPush"}}</label>
+<label class="check"><input type="checkbox" name="reset_password" value="1"{{if .Form.ResetPassword}} checked{{end}}> {{t "offboarding.resetPassword"}}</label>
+<label class="check"><input type="checkbox" name="disable_protocols" value="1"{{if .Form.DisableProtocols}} checked{{end}}> {{t "offboarding.disableProtocols"}}</label>
+<label class="check"><input type="checkbox" name="convert_shared" value="1"{{if .Form.ConvertShared}} checked{{end}}> {{t "offboarding.convertShared"}}</label>
+<label class="check"><input type="checkbox" name="hide_gal" value="1"{{if .Form.HideGAL}} checked{{end}}> {{t "offboarding.hideGAL"}}</label>
+</div>
+
+<p class="field-label full">{{t "offboarding.managerGrants"}}</p>
+<div class="checks full">
+<label class="check"><input type="checkbox" name="grant_store_owner" value="1"{{if .Form.GrantStoreOwner}} checked{{end}}> {{t "offboarding.grantStoreOwner"}}</label>
+<label class="check"><input type="checkbox" name="grant_delegate" value="1"{{if .Form.GrantDelegate}} checked{{end}}> {{t "offboarding.grantDelegate"}}</label>
+<label class="check"><input type="checkbox" name="grant_send_as" value="1"{{if .Form.GrantSendAs}} checked{{end}}> {{t "offboarding.grantSendAs"}}</label>
+<label class="check"><input type="checkbox" name="grant_send_on_behalf" value="1"{{if .Form.GrantSendOnBehalf}} checked{{end}}> {{t "offboarding.grantSendOnBehalf"}}</label>
+</div>
+
+<p class="field-label full">{{t "offboarding.groupsAndWorkspaces"}}</p>
+<div class="checks full">
+<label class="check"><input type="checkbox" name="remove_mlists" value="1"{{if .Form.RemoveMLists}} checked{{end}}> {{t "offboarding.removeMLists"}}</label>
+<label class="check"><input type="checkbox" name="remove_workspaces" value="1"{{if .Form.RemoveWorkspaces}} checked{{end}}> {{t "offboarding.removeWorkspaces"}}</label>
+<label class="check"><input type="checkbox" name="transfer_ownership" value="1"{{if .Form.TransferOwnership}} checked{{end}}> {{t "offboarding.transferOwnership"}}</label>
+</div>
+
+<p class="field-label full">{{t "offboarding.oofAndForward"}}</p>
+<label class="check full"><input type="checkbox" name="oof_enabled" value="1"{{if .Form.OOFEnabled}} checked{{end}}> {{t "offboarding.oofEnabled"}}</label>
+<label>{{t "offboarding.oofInternal"}} <textarea name="oof_internal" rows="2">{{.Form.OOFInternal}}</textarea></label>
+<label>{{t "offboarding.oofExternal"}} <textarea name="oof_external" rows="2">{{.Form.OOFExternal}}</textarea></label>
+<label>{{t "offboarding.forwardTo"}} <input type="email" name="forward_to" value="{{.Form.ForwardTo}}" placeholder="manager@example.com"></label>
+<label>{{t "offboarding.forwardType"}}
+<select name="forward_type">
+<option value="cc"{{if eq .Form.ForwardType "cc"}} selected{{end}}>{{t "offboarding.forwardCC"}}</option>
+<option value="redirect"{{if eq .Form.ForwardType "redirect"}} selected{{end}}>{{t "offboarding.forwardRedirect"}}</option>
+</select></label>
+
+<p class="field-label full">{{t "offboarding.complianceTitle"}}</p>
+<label class="check full"><input type="checkbox" name="litigation_hold" value="1"{{if .Form.LitigationHold}} checked{{end}}> {{t "offboarding.litigationHold"}}</label>
+<label>{{t "offboarding.holdReason"}} <input type="text" name="hold_reason" maxlength="512" value="{{.Form.HoldReason}}" placeholder="{{t "offboarding.holdReasonPlaceholder"}}"></label>
+<label class="check"><input type="checkbox" name="enable_archive" value="1"{{if .Form.EnableArchive}} checked{{end}}> {{t "offboarding.enableArchive"}}</label>
+<label>{{t "offboarding.archiveQuotaMB"}} <input type="number" name="archive_quota_mb" min="0" value="{{.Form.ArchiveQuotaMB}}"></label>
+
+<div class="actions full">
+<button type="submit" class="secondary">{{t "offboarding.previewBtn"}}</button>
+<button type="submit" class="danger" hx-post="/admin/ui/offboarding/execute" hx-target="#offboarding-panel" hx-swap="outerHTML"
+        hx-confirm="{{t "offboarding.confirmExecute"}}" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>{{t "offboarding.executeBtn"}}</button>
+</div>
+</form>
+</section>
+
+{{if .HasReport}}
+<section class="card">
+{{if .Report.DryRun}}
+{{template "card-head" (dict "Icon" "search" "Title" "offboarding.previewTitle" "Desc" "offboarding.previewDesc")}}
+{{else}}
+{{template "card-head" (dict "Icon" "circle-check" "Title" "offboarding.resultTitle" "Desc" "offboarding.resultDesc")}}
+{{end}}
+<table class="grid kv"><tbody>
+<tr><th>{{t "offboarding.colEmail"}}</th><td>{{.Report.Email}}</td></tr>
+{{if .Report.Manager}}<tr><th>{{t "offboarding.colManager"}}</th><td>{{.Report.Manager}}</td></tr>{{end}}
+<tr><th>{{t "offboarding.colSummary"}}</th><td>ok: {{.Report.Summary.OK}}, planned: {{.Report.Summary.Planned}}, skipped: {{.Report.Summary.Skipped}}, failed: {{.Report.Summary.Failed}}</td></tr>
+</tbody></table>
+<div class="table-wrap"><table class="grid">
+<thead><tr><th>{{t "offboarding.colStep"}}</th><th>{{t "offboarding.colStatus"}}</th><th>{{t "offboarding.colDetail"}}</th></tr></thead>
+<tbody>
+{{range .Report.Steps}}<tr>
+<td><code>{{.Name}}</code></td>
+<td><span class="badge">{{.Status}}</span></td>
+<td>{{.Detail}}</td>
+</tr>{{end}}
+</tbody>
+</table></div>
+</section>
+{{end}}
+</div>{{end}}
