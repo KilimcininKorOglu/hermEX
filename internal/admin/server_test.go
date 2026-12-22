@@ -169,6 +169,9 @@ type fakeDir struct {
 	irmSettingsFound       bool
 	itemVersionSettings    directory.ItemVersionSettings
 	itemVersionSettingsSet bool
+	userMCPSettings        directory.UserMCPSettings
+	userMCPSettingsSet     bool
+	userMCPTokens          []directory.UserMCPTokenInfo
 	irmTemplates           []directory.IRMTemplate
 	nextIRMID              int64
 	logRetention           int
@@ -5681,6 +5684,46 @@ func (f *fakeDir) SetItemVersionSettings(s directory.ItemVersionSettings) error 
 	f.itemVersionSettings = s
 	f.itemVersionSettingsSet = true
 	return nil
+}
+
+func (f *fakeDir) GetUserMCPSettings() (directory.UserMCPSettings, bool, error) {
+	if err := f.readErrs["GetUserMCPSettings"]; err != nil {
+		return directory.UserMCPSettings{}, false, err
+	}
+	return f.userMCPSettings, f.userMCPSettingsSet, nil
+}
+
+func (f *fakeDir) SetUserMCPSettings(s directory.UserMCPSettings) error {
+	norm, err := directory.NormalizeAndValidateUserMCPSettings(s)
+	if err != nil {
+		return err
+	}
+	f.userMCPSettings = norm
+	f.userMCPSettingsSet = true
+	return nil
+}
+
+func (f *fakeDir) ListUserMCPTokens(userID int64, all bool) ([]directory.UserMCPTokenInfo, error) {
+	if err := f.readErrs["ListUserMCPTokens"]; err != nil {
+		return nil, err
+	}
+	out := make([]directory.UserMCPTokenInfo, 0, len(f.userMCPTokens))
+	for _, tok := range f.userMCPTokens {
+		if all || tok.UserID == userID {
+			out = append(out, tok)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeDir) DeleteUserMCPToken(id, ownerUserID int64, allowAny bool) (bool, error) {
+	for i, tok := range f.userMCPTokens {
+		if tok.ID == id && (allowAny || tok.UserID == ownerUserID) {
+			f.userMCPTokens = append(f.userMCPTokens[:i], f.userMCPTokens[i+1:]...)
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (f *fakeDir) ListIRMTemplates() ([]directory.IRMTemplate, error) {

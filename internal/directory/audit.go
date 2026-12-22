@@ -29,6 +29,7 @@ const (
 	AuditSourceAdminUI    = "admin_ui"
 	AuditSourceAdminAPI   = "admin_api"
 	AuditSourceMCP        = "mcp"
+	AuditSourceUserMCP    = "user_mcp"
 	AuditSourceCLI        = "cli"
 	AuditSourceWebmail    = "webmail"
 	AuditSourceEWS        = "ews"

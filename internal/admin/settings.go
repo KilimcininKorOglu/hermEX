@@ -26,6 +26,7 @@ func (s *Server) settingsPageData(r *http.Request, notice panelNotice) map[strin
 	s.fillDKIMRotationDefaults(data, failed)
 	s.fillIRMSettings(data, failed)
 	s.fillItemVersionSettings(data, failed)
+	s.fillUserMCPSettings(data, failed)
 	s.fillLogRetention(data, failed)
 	s.fillLogSpill(data, failed)
 	s.fillAuditRetention(data, failed)

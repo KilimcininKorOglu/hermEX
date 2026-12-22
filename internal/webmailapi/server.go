@@ -94,6 +94,13 @@ type Server struct {
 	smimeLife     SMIMELifecycleDirectory
 	expGrants     ExpiringGrantsStore
 	Federation    *federation.Service
+
+	apiMux             *http.ServeMux
+	userMCPLimiter     *userMCPRateLimiter
+	userMCPMu          sync.Mutex
+	userMCPCachedCfg   directory.UserMCPSettings
+	userMCPCachedSet   bool
+	userMCPCachedUntil time.Time
 }
 
 // SetFederation wires the cross-organization Free/Busy federation engine.
@@ -142,16 +149,17 @@ func (s *Server) remoteDomainNode(domain string) (int, bool) {
 // Secure (set when the front door is HTTPS).
 func NewServer(auth Authenticator, accounts directory.Accounts, spool *relay.Spool, hostname string, secret []byte, distDir string, secure bool) *Server {
 	s := &Server{
-		auth:         auth,
-		accounts:     accounts,
-		spool:        spool,
-		hostname:     hostname,
-		secret:       secret,
-		secure:       secure,
-		limiter:      authlimit.New(0, 0, 0),
-		undoQueue:    newUndoSendQueue(),
-		undoWorkerID: newUndoWorkerID(),
-		privacyCache: mailprivacy.NewProxyCache(256, 32<<20),
+		auth:           auth,
+		accounts:       accounts,
+		spool:          spool,
+		hostname:       hostname,
+		secret:         secret,
+		secure:         secure,
+		limiter:        authlimit.New(0, 0, 0),
+		undoQueue:      newUndoSendQueue(),
+		undoWorkerID:   newUndoWorkerID(),
+		privacyCache:   mailprivacy.NewProxyCache(256, 32<<20),
+		userMCPLimiter: newUserMCPRateLimiter(),
 	}
 	if us, ok := accounts.(UndoSendStore); ok {
 		s.undoStore = us
@@ -591,6 +599,17 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/oauth/consent", s.handleOAuthConsentSubmit)
 	mux.HandleFunc("GET /api/v1/account/oauth-grants", s.handleOAuthGrantList)
 	mux.HandleFunc("DELETE /api/v1/account/oauth-grants/{id}", s.handleOAuthGrantRevoke)
+	mux.HandleFunc("GET /api/v1/account/mcp/settings", s.handleUserMCPSettings)
+	mux.HandleFunc("GET /api/v1/account/mcp/tokens", s.handleUserMCPTokenList)
+	mux.HandleFunc("POST /api/v1/account/mcp/tokens", s.handleUserMCPTokenCreate)
+	mux.HandleFunc("DELETE /api/v1/account/mcp/tokens/{id}", s.handleUserMCPTokenDelete)
+	mux.HandleFunc("GET /api/v1/account/mcp/audit", s.handleUserMCPAuditList)
+	mux.HandleFunc("GET /.well-known/oauth-protected-resource", s.handleOAuthProtectedResource)
+	mux.HandleFunc("GET /.well-known/oauth-protected-resource/mcp/user", s.handleOAuthProtectedResource)
+	userMCPHandler := s.handleUserMCP()
+	mux.Handle("POST /mcp/user", userMCPHandler)
+	mux.Handle("GET /mcp/user", userMCPHandler)
+	mux.Handle("DELETE /mcp/user", userMCPHandler)
 	mux.HandleFunc("GET /api/v1/branding", s.handleBranding)
 	mux.HandleFunc("GET /api/v1/branding/assets/{scope}/{id}/{kind}", s.handleBrandingAsset)
 	mux.HandleFunc("GET /manifest.webmanifest", s.handleManifest)
@@ -602,6 +621,7 @@ func (s *Server) Handler() http.Handler {
 	// Everything else under the API is not implemented yet: return a benign empty
 	// body (logged) so the SPA degrades instead of hard-failing during the port.
 	mux.HandleFunc("/api/v1/", s.handleStub)
+	s.apiMux = mux
 	if s.dist != nil {
 		mux.Handle("/", s.dist)
 	}
@@ -780,8 +800,13 @@ func openSessionStore(w http.ResponseWriter, c sessionClaims) (*objectstore.Stor
 	return st, true
 }
 
-// session reads and verifies the session cookie.
+// session reads and verifies the session cookie, or returns the authenticated
+// identity injected by an in-process /mcp/user dispatch.
 func (s *Server) session(r *http.Request) (sessionClaims, bool) {
+	if ic, ok := r.Context().Value(userMCPInternalKey{}).(sessionClaims); ok && ic.Email != "" {
+		serve.SetUser(r, ic.Email)
+		return ic, true
+	}
 	ck, err := r.Cookie(sessionCookie)
 	if err != nil {
 		return sessionClaims{}, false

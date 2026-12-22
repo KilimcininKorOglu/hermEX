@@ -104,10 +104,10 @@ func (s *Server) DiscoveryMetadata() Metadata {
 		IDTokenSigningAlgValuesSupported:  []string{"RS256"},
 		CodeChallengeMethodsSupported:     []string{"S256"},
 		TokenEndpointAuthMethodsSupported: []string{"none", "client_secret_basic", "client_secret_post"},
-		ScopesSupported: []string{
+		ScopesSupported: append([]string{
 			"openid", "email", "profile", "offline_access",
 			"mail", "imap", "pop3", "smtp", "sieve", "dav", "jmap", "ews", "eas", "mapi",
-		},
+		}, directory.AllUserMCPScopes...),
 	}
 }
 
@@ -138,8 +138,12 @@ func (s *Server) ValidateAuthorize(q url.Values) (AuthorizeRequest, error) {
 	if err != nil {
 		return AuthorizeRequest{}, err
 	}
-	scopes := filterGrantedScopes(strings.Fields(q.Get("scope")), strings.Fields(client.Scopes))
+	requested := strings.Fields(q.Get("scope"))
+	scopes := filterGrantedScopes(requested, strings.Fields(client.Scopes))
 	if len(scopes) == 0 {
+		if requestsMCPScope(requested) {
+			return AuthorizeRequest{}, errors.New("invalid_scope")
+		}
 		scopes = []string{"mail"}
 	}
 	return AuthorizeRequest{
@@ -269,7 +273,7 @@ func (s *Server) Revoke(token string) error {
 	// If it looks like a JWT access token, also revoke by jti claim.
 	if strings.Count(tok, ".") == 2 {
 		if claims, err := parseJWTWithKeyLookup(tok, []string{"RS256"}, s.verifier.keys.lookupKey, s.verifier.BuiltinIssuer()); err == nil {
-			if jti, _ := claims["jti"].(string); jti != "" {
+			if jti, ok := claims["jti"].(string); ok && jti != "" {
 				if _, revErr := s.store.RevokeOAuthGrantByToken(jti); revErr != nil {
 					return revErr
 				}
@@ -444,4 +448,13 @@ func filterGrantedScopes(requested, allowed []string) []string {
 		}
 	}
 	return out
+}
+
+func requestsMCPScope(requested []string) bool {
+	for _, sc := range requested {
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(sc)), "mcp:") {
+			return true
+		}
+	}
+	return false
 }

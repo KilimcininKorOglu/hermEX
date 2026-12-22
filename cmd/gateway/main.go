@@ -171,6 +171,8 @@ func routeHandlerWithCluster(gw gatewaySettings, clusterCfg gateway.ClusterProxy
 		// OpenPGP Web Key Directory (WKD) and OAuth2/OIDC endpoints served by webmail.
 		{Prefix: "/.well-known/openpgpkey/", Target: gw.backendWebmail},
 		{Prefix: "/.well-known/oauth-authorization-server", Target: gw.backendWebmail},
+		{Prefix: "/.well-known/oauth-protected-resource", Target: gw.backendWebmail},
+		{Prefix: "/mcp/user", Target: gw.backendWebmail},
 		{Prefix: "/.well-known/openid-configuration", Target: gw.backendWebmail},
 		{Prefix: "/.well-known/jwks.json", Target: gw.backendWebmail},
 		{Prefix: "/oauth2/", Target: gw.backendWebmail},

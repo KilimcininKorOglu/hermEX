@@ -289,3 +289,74 @@ func mustValidateAuthorize(t *testing.T, srv *Server, clientID, redir, challenge
 	}
 	return req
 }
+
+func TestUserMCPScopeIsolationAndVerifyBearerForMCP(t *testing.T) {
+	if hasRequiredScope([]string{"mail"}, "mcp:mail.read") {
+		t.Fatal("mail scope must not satisfy mcp:mail.read")
+	}
+	if hasRequiredScope([]string{"full_access"}, "mcp:mail.send") {
+		t.Fatal("full_access scope must not satisfy mcp:mail.send")
+	}
+	if !hasRequiredScope([]string{"mcp:mail.read"}, "mcp:mail.read") {
+		t.Fatal("exact mcp:mail.read scope must match")
+	}
+	if !hasRequiredScope([]string{"mcp:mail.read"}, "MCP:MAIL.READ") {
+		t.Fatal("case-insensitive exact mcp scope must match")
+	}
+	assertMCPAuthorizeAndVerify(t)
+}
+
+func assertMCPAuthorizeAndVerify(t *testing.T) {
+	t.Helper()
+	st := newMemStore()
+	st.clients["ai-client"] = directory.OAuthClient{
+		ClientID:     "ai-client",
+		Name:         "AI Assistant",
+		RedirectURIs: "http://localhost/cb",
+		Scopes:       "mail mcp:mail.read",
+		IsPublic:     true,
+		Enabled:      true,
+	}
+	v := NewVerifier(st, "mail.example.test", nil)
+	srv := NewServer(st, v)
+
+	ch := makePKCEChallenge("abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGH")
+	badQ := url.Values{
+		"response_type":         {"code"},
+		"client_id":             {"ai-client"},
+		"redirect_uri":          {"http://localhost/cb"},
+		"scope":                 {"mcp:mail.send"},
+		"code_challenge":        {ch},
+		"code_challenge_method": {"S256"},
+	}
+	if _, err := srv.ValidateAuthorize(badQ); err == nil || err.Error() != "invalid_scope" {
+		t.Fatalf("expected invalid_scope for disallowed mcp:mail.send, got %v", err)
+	}
+
+	mailTok := mintTestOAuthToken(t, srv, st.clients["ai-client"], []string{"mail"}, ch)
+	if _, err := v.VerifyBearerForMCP(context.Background(), mailTok.AccessToken); err == nil {
+		t.Fatal("VerifyBearerForMCP accepted mail-only token without mcp:* scope")
+	}
+
+	mcpTok := mintTestOAuthToken(t, srv, st.clients["ai-client"], []string{"mcp:mail.read"}, ch)
+	p, err := v.VerifyBearerForMCP(context.Background(), mcpTok.AccessToken)
+	if err != nil || p.Email != "alice@example.test" {
+		t.Fatalf("VerifyBearerForMCP(mcp:mail.read) = %+v, %v", p, err)
+	}
+}
+
+func mintTestOAuthToken(t *testing.T, srv *Server, client directory.OAuthClient, scopes []string, ch string) TokenResponse {
+	t.Helper()
+	code, err := srv.IssueAuthorizationCode(1, AuthorizeRequest{
+		Client: client, RedirectURI: "http://localhost/cb", Scopes: scopes,
+		CodeChallenge: ch, CodeChallengeMethod: "S256",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, err := srv.ExchangeCode(client.ClientID, "", code, "http://localhost/cb", "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGH")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tok
+}

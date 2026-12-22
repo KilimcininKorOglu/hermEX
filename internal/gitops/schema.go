@@ -26,6 +26,7 @@ var AllSections = []string{
 	"mrm",
 	"irm",
 	"item_versioning",
+	"user_mcp",
 	"rbac_roles",
 	"webhooks",
 	"egress_pools",
@@ -81,6 +82,9 @@ type Store interface {
 	GetItemVersionSettings() (directory.ItemVersionSettings, bool, error)
 	SetItemVersionSettings(s directory.ItemVersionSettings) error
 
+	GetUserMCPSettings() (directory.UserMCPSettings, bool, error)
+	SetUserMCPSettings(s directory.UserMCPSettings) error
+
 	ListRoles() ([]directory.RoleInfo, error)
 	GetRole(id int64) (directory.RoleDetail, bool, error)
 	CreateRole(name, description string, perms []directory.Permission, userIDs []int64) (int64, error)
@@ -114,6 +118,7 @@ type Manifest struct {
 	MRM            *MRMSpec            `yaml:"mrm,omitempty" json:"mrm,omitempty"`
 	IRM            *IRMSpec            `yaml:"irm,omitempty" json:"irm,omitempty"`
 	ItemVersioning *ItemVersionSpec    `yaml:"item_versioning,omitempty" json:"item_versioning,omitempty"`
+	UserMCP        *UserMCPSpec        `yaml:"user_mcp,omitempty" json:"user_mcp,omitempty"`
 	RBACRoles      []RBACRoleSpec      `yaml:"rbac_roles,omitempty" json:"rbac_roles,omitempty"`
 	Webhooks       []WebhookSpec       `yaml:"webhooks,omitempty" json:"webhooks,omitempty"`
 	EgressPools    []EgressPoolSpec    `yaml:"egress_pools,omitempty" json:"egress_pools,omitempty"`
@@ -244,6 +249,17 @@ type ItemVersionSpec struct {
 	RequireLock         bool `yaml:"require_lock" json:"require_lock"`
 	MaxRevisionsPerItem int  `yaml:"max_revisions_per_item" json:"max_revisions_per_item"`
 	RetentionDays       int  `yaml:"retention_days" json:"retention_days"`
+}
+
+// UserMCPSpec captures global governance settings for the personal /mcp/user endpoint.
+type UserMCPSpec struct {
+	Enabled            bool `yaml:"enabled" json:"enabled"`
+	AllowSend          bool `yaml:"allow_send" json:"allow_send"`
+	AllowShared        bool `yaml:"allow_shared" json:"allow_shared"`
+	AllowPublicFolders bool `yaml:"allow_public_folders" json:"allow_public_folders"`
+	RateLimitPerMin    int  `yaml:"rate_limit_per_min" json:"rate_limit_per_min"`
+	MaxTokenTTLDays    int  `yaml:"max_token_ttl_days" json:"max_token_ttl_days"`
+	MaxBodyBytes       int  `yaml:"max_body_bytes" json:"max_body_bytes"`
 }
 
 // IRMSettingsSpec captures global IRM enforcement and dynamic watermark settings.

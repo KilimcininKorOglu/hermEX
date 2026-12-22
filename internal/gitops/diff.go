@@ -21,6 +21,7 @@ func Diff(current, desired Manifest, prune bool) Plan {
 	diffMRM(&p, cur.MRM, des.MRM, prune)
 	diffIRM(&p, cur.IRM, des.IRM, prune)
 	diffItemVersioning(&p, cur.ItemVersioning, des.ItemVersioning)
+	diffUserMCP(&p, cur.UserMCP, des.UserMCP)
 	diffSlice(&p, "rbac_roles", cur.RBACRoles, des.RBACRoles, func(r RBACRoleSpec) string { return strings.ToLower(r.Name) }, prune, nil)
 	diffWebhooks(&p, cur.Webhooks, des.Webhooks, prune)
 	diffSlice(&p, "egress_pools", cur.EgressPools, des.EgressPools, func(ep EgressPoolSpec) string { return strings.ToLower(ep.Name) }, prune, nil)
@@ -136,6 +137,19 @@ func diffItemVersioning(p *Plan, cur, des *ItemVersionSpec) {
 	}
 	if fields := compareStructFields(*cur, *des); len(fields) > 0 {
 		recordChange(p, Change{Section: "item_versioning", Key: "global", Action: ActionUpdate, Fields: fields})
+	}
+}
+
+func diffUserMCP(p *Plan, cur, des *UserMCPSpec) {
+	if des == nil {
+		return
+	}
+	if cur == nil {
+		recordChange(p, Change{Section: "user_mcp", Key: "global", Action: ActionCreate})
+		return
+	}
+	if fields := compareStructFields(*cur, *des); len(fields) > 0 {
+		recordChange(p, Change{Section: "user_mcp", Key: "global", Action: ActionUpdate, Fields: fields})
 	}
 }
 

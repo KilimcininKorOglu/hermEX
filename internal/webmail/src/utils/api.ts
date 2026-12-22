@@ -111,6 +111,42 @@ export interface OAuthGrantEntry {
   created_at: number
 }
 
+export interface UserMCPSettings {
+  endpoint: string
+  enabled: boolean
+  allow_send: boolean
+  allow_shared: boolean
+  allow_public_folders: boolean
+  rate_limit_per_min: number
+  max_token_ttl_days: number
+  max_body_bytes: number
+  available_scopes: string[]
+}
+
+export interface UserMCPTokenInfo {
+  id: number
+  user_id: number
+  username: string
+  name: string
+  prefix: string
+  scopes: string[]
+  created_at: number
+  expires_at: number
+  last_used_at: number
+}
+
+export interface UserMCPAuditEvent {
+  id: number
+  occurred_at: number
+  action: string
+  outcome: string
+  auth_method: string
+  auth_token_name: string
+  target_type: string
+  target: string
+  remote_ip: string
+}
+
 export interface SSOProviderSummary {
   slug: string
   name: string
@@ -2483,6 +2519,26 @@ class API {
 
   async revokeOAuthGrant(id: number): Promise<{ revoked: boolean }> {
     return this.delete<{ revoked: boolean }>(`/account/oauth-grants/${id}`)
+  }
+
+  async getUserMCPSettings(): Promise<UserMCPSettings> {
+    return this.get<UserMCPSettings>('/account/mcp/settings')
+  }
+
+  async listUserMCPTokens(): Promise<{ tokens: UserMCPTokenInfo[] }> {
+    return this.get<{ tokens: UserMCPTokenInfo[] }>('/account/mcp/tokens')
+  }
+
+  async createUserMCPToken(payload: { name: string; scopes: string[]; ttl_days: number }): Promise<{ token: string; info: UserMCPTokenInfo }> {
+    return this.post<{ token: string; info: UserMCPTokenInfo }>('/account/mcp/tokens', payload)
+  }
+
+  async revokeUserMCPToken(id: number): Promise<{ revoked: boolean }> {
+    return this.delete<{ revoked: boolean }>(`/account/mcp/tokens/${id}`)
+  }
+
+  async listUserMCPAudit(limit = 20): Promise<{ events: UserMCPAuditEvent[] }> {
+    return this.get<{ events: UserMCPAuditEvent[] }>(`/account/mcp/audit?limit=${limit}`)
   }
 
   // changePassword updates the authenticated user's own password. A refusal is

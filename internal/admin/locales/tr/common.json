@@ -161,6 +161,8 @@
     "jmapSettings": "JMAP sınırları",
     "irmSettings": "IRM ayarları",
     "itemVersionSettings": "öğe sürümleme ayarları",
+    "userMcpSettings": "kişisel MCP ayarları",
+    "userMcpTokens": "kişisel MCP token'ları",
     "dkimRotationDefaults": "DKIM rotasyon varsayılanları",
     "fetchPolicy": "Posta çekme ilkesi",
     "migrationSettings": "Migrasyon ayarları",

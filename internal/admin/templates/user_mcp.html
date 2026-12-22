@@ -1,0 +1,42 @@
+{{define "user-mcp-card"}}<section class="card">
+{{template "card-head" (dict "Icon" "shield-check" "Title" "userMcp.title" "Desc" "userMcp.desc")}}
+{{template "user-mcp-panel" .}}
+</section>{{end}}
+
+{{define "user-mcp-panel"}}<div id="user-mcp-panel">
+{{template "notice" .Notice}}
+{{with index .ReadFailed "userMcp"}}<p class="error">{{t .}}</p>{{else}}
+<form class="form-grid" hx-post="/admin/ui/user-mcp/settings" hx-target="#user-mcp-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<div class="checks full">
+<label class="check"><input type="checkbox" name="user_mcp_enabled" value="1"{{if .UserMCPEnabled}} checked{{end}}> {{t "userMcp.enabled"}}</label>
+<label class="check"><input type="checkbox" name="user_mcp_allow_send" value="1"{{if .UserMCPAllowSend}} checked{{end}}> {{t "userMcp.allowSend"}}</label>
+<label class="check"><input type="checkbox" name="user_mcp_allow_shared" value="1"{{if .UserMCPAllowShared}} checked{{end}}> {{t "userMcp.allowShared"}}</label>
+<label class="check"><input type="checkbox" name="user_mcp_allow_public_folders" value="1"{{if .UserMCPAllowPublicFolders}} checked{{end}}> {{t "userMcp.allowPublicFolders"}}</label>
+</div>
+<label>{{t "userMcp.rateLimit"}} <input type="number" name="user_mcp_rate_limit_per_min" value="{{.UserMCPRateLimitPerMin}}" min="1" max="600"></label>
+<label>{{t "userMcp.maxTTLDays"}} <input type="number" name="user_mcp_max_token_ttl_days" value="{{.UserMCPMaxTokenTTLDays}}" min="1" max="365"></label>
+<label>{{t "userMcp.maxBodyBytes"}} <input type="number" name="user_mcp_max_body_bytes" value="{{.UserMCPMaxBodyBytes}}" min="4096" max="524288"></label>
+<div class="full"><button type="submit">{{t "userMcp.saveSettings"}}</button></div>
+</form>
+
+<hr class="sep">
+<h4>{{t "userMcp.tokensTitle"}}</h4>
+{{with index .ReadFailed "userMcpTokens"}}<p class="error">{{t .}}</p>{{else}}
+{{if not .UserMCPTokens}}<p class="hint">{{t "userMcp.noTokens"}}</p>{{else}}
+<div class="table-wrap"><table class="grid">
+<thead><tr><th>{{t "userMcp.colUser"}}</th><th>{{t "userMcp.colName"}}</th><th>{{t "userMcp.colPrefix"}}</th><th>{{t "userMcp.colScopes"}}</th><th>{{t "userMcp.colActions"}}</th></tr></thead>
+<tbody>
+{{range .UserMCPTokens}}
+<tr>
+<td>{{.Username}}</td>
+<td>{{.Name}}</td>
+<td><code>{{.Prefix}}...</code></td>
+<td><code>{{range $i, $sc := .Scopes}}{{if $i}}, {{end}}{{$sc}}{{end}}</code></td>
+<td><form class="inline" hx-post="/admin/ui/user-mcp/tokens/{{.ID}}/revoke" hx-target="#user-mcp-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'><button type="submit" class="secondary">{{t "userMcp.revoke"}}</button></form></td>
+</tr>
+{{end}}
+</tbody></table></div>
+{{end}}
+{{end}}
+{{end}}
+</div>{{end}}

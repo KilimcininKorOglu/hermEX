@@ -1489,5 +1489,29 @@
     "pruneNow": "Prune Expired Revisions",
     "pruned": "Expired item revisions pruned.",
     "pruneFailed": "Could not prune item revisions."
+  },
+  "userMcp": {
+    "title": "Personal User MCP (/mcp/user)",
+    "desc": "Global governance for user-scoped AI client access via personal Bearer tokens and OAuth2 PKCE.",
+    "enabled": "Enable /mcp/user endpoint",
+    "allowSend": "Allow send_mail tool (requires mcp:mail.send scope)",
+    "allowShared": "Allow authorized shared mailbox access (mcp:shared)",
+    "allowPublicFolders": "Allow authorized Public Folder access (mcp:public_folders)",
+    "rateLimit": "Rate limit per user (requests/min)",
+    "maxTTLDays": "Max personal token TTL (days)",
+    "maxBodyBytes": "Max read/write body size (bytes)",
+    "saveSettings": "Save Settings",
+    "saved": "Personal MCP settings saved.",
+    "saveFailed": "Could not save personal MCP settings.",
+    "tokensTitle": "Active Personal MCP Tokens",
+    "noTokens": "No active personal MCP tokens.",
+    "colUser": "User",
+    "colName": "Name",
+    "colPrefix": "Prefix",
+    "colScopes": "Scopes",
+    "colActions": "Actions",
+    "revoke": "Revoke",
+    "revoked": "Personal MCP token revoked.",
+    "revokeFailed": "Could not revoke personal MCP token."
   }
 }

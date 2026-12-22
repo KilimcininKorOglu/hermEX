@@ -151,6 +151,7 @@ func (s *Server) registerSystemMCPTools(srv *mcp.Server, sess mcpSession) {
 	s.registerLimitsTools(srv, sess)
 	s.registerIRMTools(srv, sess)
 	s.registerItemVersioningTools(srv, sess)
+	s.registerUserMCPGovernanceTools(srv, sess)
 	s.registerReportsAndTLSTools(srv, sess)
 	s.registerPolicyAPITools(srv, sess)
 	s.registerQueueAndMonitoringTools(srv, sess)
@@ -398,6 +399,7 @@ func (s *Server) collectSystemSettings() (map[string]any, error) {
 		{"jmap_settings", optSetting(s.dir.GetJMAPSettings)},
 		{"irm_settings", optSetting(s.dir.GetIRMSettings)},
 		{"item_version_settings", optSetting(s.dir.GetItemVersionSettings)},
+		{"user_mcp_settings", optSetting(s.dir.GetUserMCPSettings)},
 		{"log_retention_days", optSetting(s.dir.GetLogRetentionDays)},
 		{"log_spill_limit_mb", valSetting(s.dir.GetLogSpillLimitMB)},
 		{"audit_settings", optSetting(s.dir.GetAuditSettings)},

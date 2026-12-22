@@ -137,6 +137,9 @@ func Validate(m Manifest, allowEnvSecrets bool) error {
 	if err := validateItemVersioning(m.ItemVersioning); err != nil {
 		return err
 	}
+	if err := validateUserMCP(m.UserMCP); err != nil {
+		return err
+	}
 	if err := validateWebhooks(m.Webhooks, allowEnvSecrets); err != nil {
 		return err
 	}
@@ -221,6 +224,37 @@ func canonicalizeItemVersioning(spec ItemVersionSpec) ItemVersionSpec {
 	return spec
 }
 
+func validateUserMCP(spec *UserMCPSpec) error {
+	if spec == nil {
+		return nil
+	}
+	if _, err := directory.NormalizeAndValidateUserMCPSettings(directory.UserMCPSettings{
+		Enabled:            spec.Enabled,
+		AllowSend:          spec.AllowSend,
+		AllowShared:        spec.AllowShared,
+		AllowPublicFolders: spec.AllowPublicFolders,
+		RateLimitPerMin:    spec.RateLimitPerMin,
+		MaxTokenTTLDays:    spec.MaxTokenTTLDays,
+		MaxBodyBytes:       spec.MaxBodyBytes,
+	}); err != nil {
+		return fmt.Errorf("gitops: user_mcp settings out of bounds: %w", err)
+	}
+	return nil
+}
+
+func canonicalizeUserMCP(spec UserMCPSpec) UserMCPSpec {
+	if spec.RateLimitPerMin == 0 {
+		spec.RateLimitPerMin = directory.DefUserMCPRatePerMin
+	}
+	if spec.MaxTokenTTLDays == 0 {
+		spec.MaxTokenTTLDays = directory.DefUserMCPMaxTTLDays
+	}
+	if spec.MaxBodyBytes == 0 {
+		spec.MaxBodyBytes = directory.DefUserMCPMaxBodyBytes
+	}
+	return spec
+}
+
 func validateWebhooks(items []WebhookSpec, allowEnvSecrets bool) error {
 	if err := validateUniqueKeys("webhooks", items, webhookKey); err != nil {
 		return err
@@ -293,14 +327,7 @@ func Canonicalize(m Manifest) Manifest {
 		cp := canonicalizeMRM(*m.MRM)
 		m.MRM = &cp
 	}
-	if m.IRM != nil {
-		cp := canonicalizeIRM(*m.IRM)
-		m.IRM = &cp
-	}
-	if m.ItemVersioning != nil {
-		cp := canonicalizeItemVersioning(*m.ItemVersioning)
-		m.ItemVersioning = &cp
-	}
+	canonicalizeGovernance(&m)
 	if m.RBACRoles != nil {
 		m.RBACRoles = canonicalizeRoles(m.RBACRoles)
 	}
@@ -311,6 +338,21 @@ func Canonicalize(m Manifest) Manifest {
 		m.EgressPools = canonicalizeEgressPools(m.EgressPools)
 	}
 	return m
+}
+
+func canonicalizeGovernance(m *Manifest) {
+	if m.IRM != nil {
+		cp := canonicalizeIRM(*m.IRM)
+		m.IRM = &cp
+	}
+	if m.ItemVersioning != nil {
+		cp := canonicalizeItemVersioning(*m.ItemVersioning)
+		m.ItemVersioning = &cp
+	}
+	if m.UserMCP != nil {
+		cp := canonicalizeUserMCP(*m.UserMCP)
+		m.UserMCP = &cp
+	}
 }
 
 func canonicalizeDomains(in []DomainSpec) []DomainSpec {

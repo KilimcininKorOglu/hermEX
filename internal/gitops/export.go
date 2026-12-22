@@ -169,7 +169,30 @@ func exportAntispamAndIRM(store Store, sel map[string]bool, m *Manifest) error {
 		}
 		m.ItemVersioning = iv
 	}
+	if sel["user_mcp"] {
+		um, err := exportUserMCP(store)
+		if err != nil {
+			return err
+		}
+		m.UserMCP = um
+	}
 	return nil
+}
+
+func exportUserMCP(store Store) (*UserMCPSpec, error) {
+	st, found, err := store.GetUserMCPSettings()
+	if err != nil || !found {
+		return nil, err
+	}
+	return &UserMCPSpec{
+		Enabled:            st.Enabled,
+		AllowSend:          st.AllowSend,
+		AllowShared:        st.AllowShared,
+		AllowPublicFolders: st.AllowPublicFolders,
+		RateLimitPerMin:    st.RateLimitPerMin,
+		MaxTokenTTLDays:    st.MaxTokenTTLDays,
+		MaxBodyBytes:       st.MaxBodyBytes,
+	}, nil
 }
 
 func exportItemVersioning(store Store) (*ItemVersionSpec, error) {
@@ -477,6 +500,7 @@ func presentSections(m Manifest) []string {
 		{"mrm", m.MRM != nil},
 		{"irm", m.IRM != nil},
 		{"item_versioning", m.ItemVersioning != nil},
+		{"user_mcp", m.UserMCP != nil},
 		{"rbac_roles", m.RBACRoles != nil},
 		{"webhooks", m.Webhooks != nil},
 		{"egress_pools", m.EgressPools != nil},

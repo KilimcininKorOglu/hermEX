@@ -161,6 +161,8 @@
     "jmapSettings": "the JMAP limits",
     "irmSettings": "the IRM settings",
     "itemVersionSettings": "the item versioning settings",
+    "userMcpSettings": "the personal MCP settings",
+    "userMcpTokens": "the personal MCP tokens",
     "dkimRotationDefaults": "the DKIM rotation defaults",
     "fetchPolicy": "the fetch policy",
     "migrationSettings": "the migration settings",

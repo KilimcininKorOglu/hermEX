@@ -1489,5 +1489,29 @@
     "pruneNow": "Süresi Dolan Sürümleri Temizle",
     "pruned": "Süresi dolan öğe sürümleri temizlendi.",
     "pruneFailed": "Öğe sürümleri temizlenemedi."
+  },
+  "userMcp": {
+    "title": "Kişisel Kullanıcı MCP (/mcp/user)",
+    "desc": "Kişisel Bearer token ve OAuth2 PKCE üzerinden kullanıcı kapsamlı AI istemci erişiminin küresel yönetimi.",
+    "enabled": "/mcp/user endpoint'ini etkinleştir",
+    "allowSend": "send_mail aracına izin ver (mcp:mail.send scope gerekir)",
+    "allowShared": "Yetkili paylaşılan posta kutusu erişimine izin ver (mcp:shared)",
+    "allowPublicFolders": "Yetkili Public Folder erişimine izin ver (mcp:public_folders)",
+    "rateLimit": "Kullanıcı hız limiti (istek/dk)",
+    "maxTTLDays": "Maks. kişisel token süresi (gün)",
+    "maxBodyBytes": "Maks. okuma/yazma gövde boyutu (bayt)",
+    "saveSettings": "Ayarları Kaydet",
+    "saved": "Kişisel MCP ayarları kaydedildi.",
+    "saveFailed": "Kişisel MCP ayarları kaydedilemedi.",
+    "tokensTitle": "Aktif Kişisel MCP Token'ları",
+    "noTokens": "Aktif kişisel MCP token yok.",
+    "colUser": "Kullanıcı",
+    "colName": "Ad",
+    "colPrefix": "Önek",
+    "colScopes": "Scope",
+    "colActions": "İşlemler",
+    "revoke": "İptal Et",
+    "revoked": "Kişisel MCP token iptal edildi.",
+    "revokeFailed": "Kişisel MCP token iptal edilemedi."
   }
 }

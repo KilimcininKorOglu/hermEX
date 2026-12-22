@@ -153,12 +153,33 @@ func applyGlobalSettings(store Store, lk *applyLookup, des Manifest) error {
 			return err
 		}
 	}
+	return applyGovernanceSettings(store, des)
+}
+
+func applyGovernanceSettings(store Store, des Manifest) error {
 	if des.ItemVersioning != nil {
 		if err := applyItemVersioning(store, *des.ItemVersioning); err != nil {
 			return err
 		}
 	}
+	if des.UserMCP != nil {
+		if err := applyUserMCP(store, *des.UserMCP); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+func applyUserMCP(store Store, spec UserMCPSpec) error {
+	return store.SetUserMCPSettings(directory.UserMCPSettings{
+		Enabled:            spec.Enabled,
+		AllowSend:          spec.AllowSend,
+		AllowShared:        spec.AllowShared,
+		AllowPublicFolders: spec.AllowPublicFolders,
+		RateLimitPerMin:    spec.RateLimitPerMin,
+		MaxTokenTTLDays:    spec.MaxTokenTTLDays,
+		MaxBodyBytes:       spec.MaxBodyBytes,
+	})
 }
 
 func applyItemVersioning(store Store, spec ItemVersionSpec) error {

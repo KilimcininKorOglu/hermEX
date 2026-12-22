@@ -93,6 +93,87 @@ func (v *Verifier) VerifyBearer(ctx context.Context, expectedUser, requiredScope
 	return directory.OAuthPrincipal{}, errors.New("oauth2auth: token rejected")
 }
 
+// VerifyBearerForMCP validates a Bearer access token for /mcp/user without a
+// caller-supplied expectedUser. For external IdPs, an unverified email hint is
+// used only to locate the domain's configured providers; signature verification
+// runs next and the verified email claim must match the hint.
+func (v *Verifier) VerifyBearerForMCP(ctx context.Context, token string) (directory.OAuthPrincipal, error) {
+	tok := strings.TrimSpace(token)
+	if tok == "" {
+		return directory.OAuthPrincipal{}, errors.New("oauth2auth: empty bearer token")
+	}
+	if strings.Count(tok, ".") == 2 {
+		if p, ok := v.tryVerifyBuiltinForMCP(tok); ok {
+			return p, nil
+		}
+	}
+	if p, ok := v.tryVerifyExternalForMCP(ctx, tok); ok {
+		return p, nil
+	}
+	return directory.OAuthPrincipal{}, errors.New("oauth2auth: token rejected")
+}
+
+func (v *Verifier) tryVerifyBuiltinForMCP(token string) (directory.OAuthPrincipal, bool) {
+	p, ok := v.tryVerifyBuiltin(token, "")
+	if !ok {
+		return directory.OAuthPrincipal{}, false
+	}
+	_, allowBuiltin, err := v.store.ProvidersForUserDomain(p.Email)
+	if err != nil || !allowBuiltin {
+		return directory.OAuthPrincipal{}, false
+	}
+	if !hasAnyMCPScope(p.Scopes) {
+		return directory.OAuthPrincipal{}, false
+	}
+	return p, true
+}
+
+func (v *Verifier) tryVerifyExternalForMCP(ctx context.Context, token string) (directory.OAuthPrincipal, bool) {
+	hintEmail := extractUnverifiedEmailHint(token)
+	if hintEmail == "" {
+		return directory.OAuthPrincipal{}, false
+	}
+	providers, _, err := v.store.ProvidersForUserDomain(hintEmail)
+	if err != nil {
+		return directory.OAuthPrincipal{}, false
+	}
+	for _, prov := range providers {
+		if !prov.Enabled || prov.ProviderType == "builtin" {
+			continue
+		}
+		p, ok := v.tryVerifyExternal(ctx, prov, "", token)
+		if !ok {
+			continue
+		}
+		if !strings.EqualFold(p.Email, hintEmail) || !hasAnyMCPScope(p.Scopes) {
+			continue
+		}
+		return p, true
+	}
+	return directory.OAuthPrincipal{}, false
+}
+
+func extractUnverifiedEmailHint(token string) string {
+	if strings.Count(token, ".") != 2 {
+		return ""
+	}
+	p := jwt.NewParser()
+	claims := jwt.MapClaims{}
+	if _, _, err := p.ParseUnverified(token, claims); err != nil {
+		return ""
+	}
+	return extractClaimEmail(claims, "email")
+}
+
+func hasAnyMCPScope(scopes []string) bool {
+	for _, sc := range scopes {
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(sc)), "mcp:") {
+			return true
+		}
+	}
+	return false
+}
+
 func (v *Verifier) tryVerifyBuiltin(token, requiredScope string) (directory.OAuthPrincipal, bool) {
 	claims, err := parseJWTWithKeyLookup(token, []string{"RS256"}, v.keys.lookupKey, v.BuiltinIssuer())
 	if err != nil {
@@ -323,6 +404,12 @@ func hasRequiredScope(granted []string, required string) bool {
 	}
 	for _, g := range granted {
 		gl := strings.ToLower(strings.TrimSpace(g))
+		if strings.HasPrefix(reqLower, "mcp:") {
+			if gl == reqLower {
+				return true
+			}
+			continue
+		}
 		if gl == reqLower || gl == "mail" || gl == "full_access" || matchesExchangeScope(gl, reqLower) {
 			return true
 		}

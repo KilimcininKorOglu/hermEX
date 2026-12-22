@@ -619,6 +619,10 @@ type Directory interface {
 	SetIRMSettings(s directory.IRMSettings) error
 	GetItemVersionSettings() (directory.ItemVersionSettings, bool, error)
 	SetItemVersionSettings(s directory.ItemVersionSettings) error
+	GetUserMCPSettings() (directory.UserMCPSettings, bool, error)
+	SetUserMCPSettings(s directory.UserMCPSettings) error
+	ListUserMCPTokens(userID int64, all bool) ([]directory.UserMCPTokenInfo, error)
+	DeleteUserMCPToken(id, ownerUserID int64, allowAny bool) (bool, error)
 	ListIRMTemplates() ([]directory.IRMTemplate, error)
 	GetIRMTemplate(id int64) (directory.IRMTemplate, bool, error)
 	CreateIRMTemplate(t directory.IRMTemplate) (int64, error)
@@ -1596,6 +1600,12 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /admin/item-versions/prune", s.protect(s.requireSystem(s.handlePruneItemRevisions)))
 	mux.HandleFunc("POST /admin/ui/item-versioning/settings", s.handleUISaveItemVersionSettings)
 	mux.HandleFunc("POST /admin/ui/item-versioning/prune", s.handleUIPruneItemRevisions)
+	mux.Handle("GET /admin/user-mcp-settings", s.protect(s.requireSystem(s.handleGetUserMCPSettings)))
+	mux.Handle("PUT /admin/user-mcp-settings", s.protect(s.requireSystem(s.handleSetUserMCPSettings)))
+	mux.Handle("GET /admin/user-mcp-tokens", s.protect(s.requireSystem(s.handleAdminListUserMCPTokens)))
+	mux.Handle("DELETE /admin/user-mcp-tokens/{id}", s.protect(s.requireSystem(s.handleAdminRevokeUserMCPToken)))
+	mux.HandleFunc("POST /admin/ui/user-mcp/settings", s.handleUISaveUserMCPSettings)
+	mux.HandleFunc("POST /admin/ui/user-mcp/tokens/{id}/revoke", s.handleUIRevokeUserMCPToken)
 	mux.HandleFunc("GET /admin/ui/settings", s.handleUISettings)
 	mux.HandleFunc("GET /admin/ui/tls", s.handleUITLSCerts)
 	mux.HandleFunc("POST /admin/ui/tls/upload", s.handleUITLSCertUpload)

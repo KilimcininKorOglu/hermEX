@@ -7,6 +7,7 @@ import { SecondFactorCard } from "@/components/settings/second-factor-card"
 import { PasskeysCard } from "@/components/settings/passkeys-card"
 import { AppPasswordsCard } from "@/components/settings/app-passwords-card"
 import { OAuthGrantsCard } from "@/components/settings/oauth-grants-card"
+import { UserMCPCard } from "@/components/settings/user-mcp-card"
 import { AccountSection, MobilePushSection, PushSection, SessionsSection } from "@/components/settings/account-sections"
 import { AppearanceSection } from "@/components/settings/appearance-section"
 import { AutoReplySection } from "@/components/settings/auto-reply-section"
@@ -83,6 +84,7 @@ export function SettingsPage() {
       <PasskeysCard />
       <AppPasswordsCard />
       <OAuthGrantsCard />
+      <UserMCPCard />
       <MailColumnsSection display={display} />
       <InboxNavSection display={display} />
       <FilePreviewSection display={display} />

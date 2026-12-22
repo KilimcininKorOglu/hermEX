@@ -33,6 +33,8 @@ type memGitOpsStore struct {
 	irmSeq      int64
 	itemVer     directory.ItemVersionSettings
 	hasItemVer  bool
+	userMCP     directory.UserMCPSettings
+	hasUserMCP  bool
 	roles       []directory.RoleDetail
 	roleSeq     int64
 	webhooks    []directory.WebhookSubscription
@@ -304,6 +306,14 @@ func (m *memGitOpsStore) SetItemVersionSettings(s directory.ItemVersionSettings)
 	m.hasItemVer = true
 	return nil
 }
+func (m *memGitOpsStore) GetUserMCPSettings() (directory.UserMCPSettings, bool, error) {
+	return m.userMCP, m.hasUserMCP, nil
+}
+func (m *memGitOpsStore) SetUserMCPSettings(s directory.UserMCPSettings) error {
+	m.userMCP = s
+	m.hasUserMCP = true
+	return nil
+}
 func (m *memGitOpsStore) ListRoles() ([]directory.RoleInfo, error) {
 	out := make([]directory.RoleInfo, 0, len(m.roles))
 	for i := range m.roles {
@@ -504,6 +514,15 @@ func sampleManifest() Manifest {
 			RequireLock:         false,
 			MaxRevisionsPerItem: 40,
 			RetentionDays:       60,
+		},
+		UserMCP: &UserMCPSpec{
+			Enabled:            true,
+			AllowSend:          false,
+			AllowShared:        true,
+			AllowPublicFolders: true,
+			RateLimitPerMin:    60,
+			MaxTokenTTLDays:    90,
+			MaxBodyBytes:       65536,
 		},
 		RBACRoles: []RBACRoleSpec{
 			{Name: "ops-ro", Description: "Read only ops", Permissions: []RolePermissionSpec{{Name: directory.PermDomainAdminRO, Params: "acme.test"}}, Members: []string{"admin@acme.test"}},

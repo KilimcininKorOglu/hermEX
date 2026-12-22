@@ -1405,9 +1405,10 @@ func (e *contractEnv) runSystemLimitsTLSAndReportContracts() {
 	e.callOK("set_mtasts", map[string]any{"enabled": true, "mode": "testing", "max_age": 86400})
 
 	sysRaw := e.callOK("show_system_settings", nil)
-	assertJSONHasKeys(e.t, "show_system_settings", sysRaw, "antispam", "relay", "mtasts", "tls_settings", "dkim_rotation_defaults", "create_defaults", "sieve_settings", "jmap_settings", "irm_settings", "item_version_settings", "migration_settings", "calendar_sharing", "unsubscribe_settings", "privacy_proxy_settings", "document_preview_settings", "recurring_mail_settings", "structured_card_settings", "meeting_poll_settings", "masked_email_settings")
+	assertJSONHasKeys(e.t, "show_system_settings", sysRaw, "antispam", "relay", "mtasts", "tls_settings", "dkim_rotation_defaults", "create_defaults", "sieve_settings", "jmap_settings", "irm_settings", "item_version_settings", "user_mcp_settings", "migration_settings", "calendar_sharing", "unsubscribe_settings", "privacy_proxy_settings", "document_preview_settings", "recurring_mail_settings", "structured_card_settings", "meeting_poll_settings", "masked_email_settings")
 	e.runIRMToolContracts()
 	e.runItemVersioningToolContracts()
+	e.runUserMCPGovernanceToolContracts()
 
 	e.assertMailReportKind("dmarc")
 	e.assertMailReportKind("tlsrpt")
@@ -3159,6 +3160,31 @@ func (e *contractEnv) runItemVersioningToolContracts() {
 	})
 	e.callOK("list_item_revisions", map[string]any{"mailbox": "alice@contract.test", "message_id": 1})
 	callMustFail(e.t, e.sess, "list_item_revisions", map[string]any{"message_id": 1})
+}
+
+func (e *contractEnv) runUserMCPGovernanceToolContracts() {
+	e.t.Helper()
+	e.callOK("show_user_mcp_settings", nil)
+	e.callOK("set_user_mcp_settings", map[string]any{
+		"enabled":              true,
+		"allow_send":           false,
+		"allow_shared":         true,
+		"allow_public_folders": true,
+		"rate_limit_per_min":   45,
+		"max_token_ttl_days":   60,
+		"max_body_bytes":       32768,
+	})
+	aliceID, found, err := e.dir.UserID("alice@contract.test")
+	if err != nil || !found {
+		e.t.Fatalf("UserID(alice@contract.test): found=%v err=%v", found, err)
+	}
+	rawTok, info, err := e.dir.CreateUserMCPToken(aliceID, "Client", []string{directory.UserMCPScopeMailRead}, 0)
+	if err != nil || rawTok == "" {
+		e.t.Fatalf("CreateUserMCPToken: %v", err)
+	}
+	e.callOK("list_user_mcp_tokens", nil)
+	e.callOK("revoke_user_mcp_token", map[string]any{"id": info.ID})
+	callMustFail(e.t, e.sess, "revoke_user_mcp_token", map[string]any{"id": 0})
 }
 
 func (e *contractEnv) runIRMToolContracts() {

@@ -71,9 +71,15 @@ export function OAuthConsentPage() {
             <div className="space-y-1 rounded-md border p-3 text-sm">
               <div className="font-medium">{t("oauthConsent.scopesTitle")}</div>
               <ul className="list-disc pl-5 text-muted-foreground">
-                {info.scopes.map((sc) => (
-                  <li key={sc}>{sc}</li>
-                ))}
+                {info.scopes.map((sc) => {
+                  const key = `oauthConsent.scopes.${sc}`
+                  const label = t(key)
+                  return (
+                    <li key={sc}>
+                      {label !== key ? `${label} (${sc})` : sc}
+                    </li>
+                  )
+                })}
               </ul>
             </div>
             <div className="flex flex-wrap gap-3 pt-1">
