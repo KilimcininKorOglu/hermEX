@@ -38,7 +38,7 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (caller, b
 		http.Error(w, http.StatusText(http.StatusTooManyRequests), http.StatusTooManyRequests)
 		return caller{}, false
 	}
-	mbox, authOK := directory.AuthenticateClient(s.auth, user, pass)
+	mbox, authOK := directory.AuthenticateClientContext(s.auth, user, pass, "jmap", remote)
 	if !authOK {
 		directory.RecordProtocolLogin(s.auth, directory.LoginEventInput{Email: user, Protocol: "jmap", AuthMethod: "password", Outcome: directory.LoginOutcomeFailure, ClientIP: remote, UserAgent: r.Header.Get("User-Agent")})
 		if s.Limiter != nil {
@@ -58,7 +58,7 @@ func (s *Server) authenticateBearer(w http.ResponseWriter, r *http.Request, tok 
 		http.Error(w, http.StatusText(http.StatusTooManyRequests), http.StatusTooManyRequests)
 		return caller{}, false
 	}
-	mbox, canon, authOK := directory.AuthenticateClientBearer(r.Context(), s.auth, "", "jmap", tok)
+	mbox, canon, authOK := directory.AuthenticateClientBearerContext(r.Context(), s.auth, "", "jmap", tok, "jmap", remote)
 	if !authOK {
 		if s.Limiter != nil {
 			s.Limiter.Fail(remote, "bearer")

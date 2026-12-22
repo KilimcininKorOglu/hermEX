@@ -88,6 +88,7 @@
     "expiringGrants": "Expiring forwards & delegates",
     "jitAccess": "JIT privileged access",
     "securityCenter": "Security center",
+    "conditionalAccess": "Conditional access",
     "mrm": "MRM Retention & Archive",
     "reports": "Reports",
     "deliverabilityObservatory": "Deliverability & TLS",

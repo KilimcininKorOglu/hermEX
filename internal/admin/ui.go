@@ -211,6 +211,15 @@ func (s *Server) handleUILoginSubmit(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) completePasswordUILogin(w http.ResponseWriter, r *http.Request, addr, login string, uid int64) {
 	s.limiter.Succeed(addr, login)
+	caDec := directory.CheckConditionalAccess(s.dir, directory.ConditionalAccessInput{
+		User: login, Protocol: "admin", AuthMethod: "password", ClientIP: addr, Stage: "password_precheck",
+	})
+	if !caDec.Allowed {
+		s.recordAdminLogin(r, login, "password", directory.LoginOutcomeFailure)
+		w.WriteHeader(http.StatusForbidden)
+		s.render(w, r, "login.html", s.adminLoginPageData(r, "ca.deniedLogin"))
+		return
+	}
 	s.adoptSignInPrefs(r, login)
 	required, err := s.secondFactorRequired(login)
 	if err != nil {
@@ -219,7 +228,7 @@ func (s *Server) completePasswordUILogin(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	setAuditActorHint(r, login, uid)
-	if required {
+	if required || caDec.RequireStepUp != "" {
 		session, csrf := s.issuePendingSession(login, uid)
 		setSessionCookies(w, session, csrf)
 		s.recordLoginAudit(r, login, uid, "password", session, "auth.login_pending_2fa", directory.AuditOutcomeSuccess, map[string]any{"pending_2fa": true})

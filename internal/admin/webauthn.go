@@ -167,6 +167,13 @@ func (s *Server) handleWebAuthnLoginFinish(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	s.limiter.Succeed(addr, login)
+	if caDec := directory.CheckConditionalAccess(s.dir, directory.ConditionalAccessInput{
+		User: login, Protocol: "admin", AuthMethod: "passkey", ClientIP: addr,
+	}); !caDec.Allowed {
+		s.recordAdminLogin(r, login, "passkey", directory.LoginOutcomeFailure)
+		http.Error(w, "access denied by conditional access policy", http.StatusForbidden)
+		return
+	}
 	s.adoptSignInPrefs(r, login)
 	session, csrf := s.issueSession(login, uid)
 	setSessionCookies(w, session, csrf)
@@ -297,6 +304,13 @@ func (s *Server) handleWebAuthn2FAFinish(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	s.limiter.Succeed(addr, cl.Login)
+	if caDec := directory.CheckConditionalAccess(s.dir, directory.ConditionalAccessInput{
+		User: cl.Login, Protocol: "admin", AuthMethod: "passkey", ClientIP: addr,
+	}); !caDec.Allowed {
+		s.recordAdminLogin(r, cl.Login, "passkey", directory.LoginOutcomeFailure)
+		http.Error(w, "access denied by conditional access policy", http.StatusForbidden)
+		return
+	}
 	session, csrf := s.issueSession(cl.Login, cl.UserID)
 	setSessionCookies(w, session, csrf)
 	s.recordAdminLogin(r, cl.Login, "passkey", directory.LoginOutcomeSuccess)

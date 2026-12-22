@@ -874,22 +874,29 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	// counted as a guess, and before any token is minted or session recorded, so a
 	// barred account leaves nothing behind. 403 rather than 401: the identity is
 	// established, the authorization is not.
+	s.finishWebmailPasswordLogin(w, r, addr, loginUser, mbox)
+}
+
+func (s *Server) finishWebmailPasswordLogin(w http.ResponseWriter, r *http.Request, addr, loginUser, mbox string) {
 	if !s.webLoginAllowed(loginUser) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "webmail access is disabled for this account"})
 		return
 	}
-	// An enrolled account has proved only its password so far. It receives a
-	// pending cookie, which the per-request gate confines to the code prompt, and
-	// no session is recorded until the second factor is cleared. A directory that
-	// cannot answer refuses the login rather than admitting it, because the
-	// permissive answer here is the one that skips the second factor entirely.
+	caDec := directory.CheckConditionalAccess(s.auth, directory.ConditionalAccessInput{
+		User: loginUser, Protocol: "webmail", AuthMethod: "password", ClientIP: addr, Stage: "password_precheck",
+	})
+	if !caDec.Allowed {
+		s.recordWebmailLogin(r, loginUser, "password", directory.LoginOutcomeFailure)
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "access denied by conditional access policy", "reason": caDec.Reason})
+		return
+	}
 	enrolled, err := s.secondFactorEnabled(loginUser)
 	if err != nil {
 		logError("second-factor-check", err, logging.Fields{"user": loginUser})
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
-	if enrolled {
+	if enrolled || caDec.RequireStepUp != "" {
 		s.issuePendingSession(w, r, loginUser, mbox)
 		return
 	}

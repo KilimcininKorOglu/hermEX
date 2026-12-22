@@ -744,7 +744,7 @@ func (c *conn) finishAuth(tag, user, pass string) {
 		c.no(tag, "[AUTHENTICATIONFAILED] too many failed attempts, try again later")
 		return
 	}
-	path, ok := directory.AuthenticateClient(c.srv.Auth, user, pass)
+	path, ok := directory.AuthenticateClientContext(c.srv.Auth, user, pass, "imap", host)
 	if !ok {
 		directory.RecordProtocolLogin(c.srv.Auth, directory.LoginEventInput{Email: user, Protocol: "imap", AuthMethod: "password", Outcome: directory.LoginOutcomeFailure, ClientIP: host})
 		if c.srv.Limiter != nil {

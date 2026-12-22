@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+
+	"hermex/internal/logging"
 )
 
 // OAuthPrincipal is the verified identity extracted from an OAuth 2.0 Bearer
@@ -104,6 +106,25 @@ func (d *SQLDirectory) domainAllowsIssuer(domainID int64, issuer string, isBuilt
 		return useBuiltin != 0
 	}
 	return strings.EqualFold(strings.TrimRight(boundIssuer, "/"), strings.TrimRight(strings.TrimSpace(issuer), "/"))
+}
+
+// AuthenticateClientBearerContext verifies an OAuth2 Bearer token and enforces
+// conditional access policies for protocol and clientIP.
+func AuthenticateClientBearerContext(ctx context.Context, auth any, expectedUser, requiredScope, token, protocol, clientIP string) (string, string, bool) {
+	path, canon, ok := AuthenticateClientBearer(ctx, auth, expectedUser, requiredScope, token)
+	if !ok {
+		return "", "", false
+	}
+	dec := CheckConditionalAccess(auth, ConditionalAccessInput{
+		User: canon, Protocol: protocol, AuthMethod: "oauth2", ClientIP: clientIP,
+	})
+	if !dec.Allowed {
+		if d, isSQL := auth.(*SQLDirectory); isSQL {
+			d.warn("auth.conditional_access.denied", nil, logging.Fields{"user": canon, "protocol": protocol, "method": "oauth2", "reason": dec.Reason, "policy_id": dec.PolicyID})
+		}
+		return "", "", false
+	}
+	return path, canon, true
 }
 
 // AuthenticateClientBearer delegates to BearerAuthenticator when auth supports it.

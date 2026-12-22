@@ -47,6 +47,7 @@ func (s *Server) mcpServerForRequest(r *http.Request) *mcp.Server {
 	s.registerJITAccessMCPTools(srv, sess)
 	s.registerSecurityCenterMCPTools(srv, sess)
 	s.registerTransactionalMCPTools(srv, sess)
+	s.registerConditionalAccessMCPTools(srv, sess)
 	s.registerDMARCSPFMCPTools(srv, sess)
 	s.registerZAPMCPTools(srv, sess)
 	s.registerAntiBECMCPTools(srv, sess)

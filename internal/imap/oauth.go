@@ -47,7 +47,7 @@ func (c *conn) completeIMAPOAuth(tag string, creds sasl.OAuthCredentials, isXOAU
 		c.no(tag, "[AUTHENTICATIONFAILED] too many failed attempts, try again later")
 		return
 	}
-	path, canon, authed := directory.AuthenticateClientBearer(context.Background(), c.srv.Auth, creds.User, "imap", creds.Token)
+	path, canon, authed := directory.AuthenticateClientBearerContext(context.Background(), c.srv.Auth, creds.User, "imap", creds.Token, "imap", host)
 	if !authed {
 		directory.RecordProtocolLogin(c.srv.Auth, directory.LoginEventInput{Email: creds.User, Protocol: "imap", AuthMethod: "oauth2", Outcome: directory.LoginOutcomeFailure, ClientIP: host})
 		if c.srv.Limiter != nil {

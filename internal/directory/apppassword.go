@@ -237,6 +237,69 @@ type ClientAuthenticator interface {
 	Authenticate(user, password string) (maildir string, ok bool)
 }
 
+// AuthenticateProtocolWithContext authenticates a client mail protocol login
+// while enforcing conditional access rules with exact password vs app_password
+// distinction.
+func (d *SQLDirectory) AuthenticateProtocolWithContext(user, password, protocol, clientIP string) (string, bool, string) {
+	if required, err := d.DomainRequiresOAuth(user); err == nil && required {
+		return "", false, "oauth2_required"
+	}
+	enabled, err := SecondFactorEnabled(d, user)
+	if err != nil {
+		return "", false, "policy_unavailable"
+	}
+	if !enabled {
+		if path, ok, handled, reason := d.tryPasswordWithCA(user, password, protocol, clientIP); handled {
+			return path, ok, reason
+		}
+	}
+	return d.tryAppPasswordWithCA(user, password, protocol, clientIP)
+}
+
+func (d *SQLDirectory) tryPasswordWithCA(user, password, protocol, clientIP string) (path string, ok, handled bool, reason string) {
+	p, authed := d.Authenticate(user, password)
+	if !authed {
+		return "", false, false, ""
+	}
+	dec := CheckConditionalAccess(d, ConditionalAccessInput{User: user, Protocol: protocol, AuthMethod: "password", ClientIP: clientIP})
+	if dec.Allowed {
+		return p, true, true, ""
+	}
+	if apPath, apOK, apReason := d.tryAppPasswordWithCA(user, password, protocol, clientIP); apOK {
+		return apPath, true, true, apReason
+	}
+	d.warn("auth.conditional_access.denied", nil, logging.Fields{"user": user, "protocol": protocol, "method": "password", "reason": dec.Reason, "policy_id": dec.PolicyID})
+	return "", false, true, dec.Reason
+}
+
+func (d *SQLDirectory) tryAppPasswordWithCA(user, password, protocol, clientIP string) (string, bool, string) {
+	path, ok := d.AuthenticateAppPassword(user, password)
+	if !ok {
+		return "", false, ""
+	}
+	dec := CheckConditionalAccess(d, ConditionalAccessInput{User: user, Protocol: protocol, AuthMethod: "app_password", ClientIP: clientIP})
+	if !dec.Allowed {
+		d.warn("auth.conditional_access.denied", nil, logging.Fields{"user": user, "protocol": protocol, "method": "app_password", "reason": dec.Reason, "policy_id": dec.PolicyID})
+		return "", false, dec.Reason
+	}
+	return path, true, ""
+}
+
+// AuthenticateClientContext authenticates a client protocol login and evaluates
+// conditional access rules when the directory supports them.
+func AuthenticateClientContext(auth ClientAuthenticator, user, password, protocol, clientIP string) (string, bool) {
+	if p, ok := auth.(interface {
+		AuthenticateProtocolWithContext(user, password, protocol, clientIP string) (string, bool, string)
+	}); ok {
+		path, authed, reason := p.AuthenticateProtocolWithContext(user, password, protocol, clientIP)
+		if !authed && reason != "" {
+			return "", false
+		}
+		return path, authed
+	}
+	return AuthenticateClient(auth, user, password)
+}
+
 // AuthenticateClient is the single entry point for a client protocol login. It
 // lives here rather than in each protocol package so the seven of them cannot
 // drift: a directory that supports app passwords routes through

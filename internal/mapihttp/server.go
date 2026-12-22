@@ -291,7 +291,7 @@ func (s *Server) rpcBasicAuth(w http.ResponseWriter, r *http.Request) (user, mai
 			http.Error(w, "too many failed attempts, try again later", http.StatusTooManyRequests)
 			return "", "", nil, false
 		}
-		if path, good := directory.AuthenticateClient(s.auth, u, p); good {
+		if path, good := directory.AuthenticateClientContext(s.auth, u, p, "mapi", addr); good {
 			directory.RecordProtocolLogin(s.auth, directory.LoginEventInput{Email: u, Protocol: "mapi", AuthMethod: "password", Outcome: directory.LoginOutcomeSuccess, ClientIP: addr, UserAgent: r.Header.Get("User-Agent")})
 			if s.limiter != nil {
 				s.limiter.Succeed(addr, u)
@@ -317,7 +317,7 @@ func (s *Server) bearerAuth(w http.ResponseWriter, r *http.Request, tok string) 
 		http.Error(w, "too many failed attempts, try again later", http.StatusTooManyRequests)
 		return "", "", false
 	}
-	if path, canon, good := directory.AuthenticateClientBearer(r.Context(), s.auth, "", "mapi", tok); good {
+	if path, canon, good := directory.AuthenticateClientBearerContext(r.Context(), s.auth, "", "mapi", tok, "mapi", addr); good {
 		directory.RecordProtocolLogin(s.auth, directory.LoginEventInput{Email: canon, Protocol: "mapi", AuthMethod: "oauth2", Outcome: directory.LoginOutcomeSuccess, ClientIP: addr, UserAgent: r.Header.Get("User-Agent")})
 		if s.limiter != nil {
 			s.limiter.Succeed(addr, canon)

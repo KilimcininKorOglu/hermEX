@@ -40,7 +40,7 @@ func (c *pop3Session) completePOP3OAuthLogin(creds sasl.OAuthCredentials, isXOAU
 		errLine(c.w, "[AUTH] too many failed attempts, try again later")
 		return false
 	}
-	path, canon, authed := directory.AuthenticateClientBearer(context.Background(), c.s.Auth, creds.User, "pop3", creds.Token)
+	path, canon, authed := directory.AuthenticateClientBearerContext(context.Background(), c.s.Auth, creds.User, "pop3", creds.Token, "pop3", addr)
 	if !authed {
 		directory.RecordProtocolLogin(c.s.Auth, directory.LoginEventInput{Email: creds.User, Protocol: "pop3", AuthMethod: "oauth2", Outcome: directory.LoginOutcomeFailure, ClientIP: addr})
 		if c.s.Limiter != nil {

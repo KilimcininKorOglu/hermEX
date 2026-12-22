@@ -221,8 +221,16 @@ func (s *Server) finishWebmailSSOLogin(w http.ResponseWriter, r *http.Request, p
 		redirectSSOError(w, r, "webmail_disabled")
 		return
 	}
+	caDec := directory.CheckConditionalAccess(s.auth, directory.ConditionalAccessInput{
+		User: acct.Email, Protocol: "webmail", AuthMethod: "sso", ClientIP: addr, Stage: "sso_precheck",
+	})
+	if !caDec.Allowed {
+		s.recordWebmailLogin(r, acct.Email, "sso", directory.LoginOutcomeFailure)
+		redirectSSOError(w, r, "conditional_access_denied")
+		return
+	}
 	s.limiter.Succeed(addr, acct.Email)
-	if p.EnforceLocal2FA {
+	if p.EnforceLocal2FA || caDec.RequireStepUp != "" {
 		if s.tryIssuePendingSSOSession(w, r, acct, res) {
 			return
 		}

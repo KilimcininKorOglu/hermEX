@@ -1890,6 +1890,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerJITAccessRoutes(mux)
 	s.registerSecurityCenterRoutes(mux)
 	s.registerTransactionalRoutes(mux)
+	s.registerConditionalAccessRoutes(mux)
 	s.registerDMARCSPFRoutes(mux)
 	s.registerZAPRoutes(mux)
 	s.registerAntiBECRoutes(mux)
@@ -1965,6 +1966,14 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.limiter.Succeed(addr, req.Login)
+	caDec := directory.CheckConditionalAccess(s.dir, directory.ConditionalAccessInput{
+		User: req.Login, Protocol: "admin", AuthMethod: "password", ClientIP: addr, Stage: "password_precheck",
+	})
+	if !caDec.Allowed {
+		s.recordAdminLogin(r, req.Login, "password", directory.LoginOutcomeFailure)
+		http.Error(w, "access denied by conditional access policy", http.StatusForbidden)
+		return
+	}
 	// An operator who carries a second factor has proved only their password. The
 	// cookie they receive reaches the code prompt and nothing else.
 	required, err := s.secondFactorRequired(req.Login)
@@ -1973,7 +1982,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	setAuditActorHint(r, req.Login, uid)
-	if required {
+	if required || caDec.RequireStepUp != "" {
 		session, csrf := s.issuePendingSession(req.Login, uid)
 		setSessionCookies(w, session, csrf)
 		s.recordLoginAudit(r, req.Login, uid, "password", session, "auth.login_pending_2fa", directory.AuditOutcomeSuccess, map[string]any{"pending_2fa": true})

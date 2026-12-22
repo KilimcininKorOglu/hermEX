@@ -111,6 +111,13 @@ func (s *Server) handleSecondFactorVerify(w http.ResponseWriter, r *http.Request
 		http.Error(w, "invalid code", http.StatusUnauthorized)
 		return
 	}
+	if caDec := directory.CheckConditionalAccess(s.dir, directory.ConditionalAccessInput{
+		User: cl.Login, Protocol: "admin", AuthMethod: "totp", ClientIP: serve.ClientAddr(r),
+	}); !caDec.Allowed {
+		s.recordAdminLogin(r, cl.Login, "totp", directory.LoginOutcomeFailure)
+		http.Error(w, "access denied by conditional access policy", http.StatusForbidden)
+		return
+	}
 	session, csrf := s.issueSession(cl.Login, cl.UserID)
 	setSessionCookies(w, session, csrf)
 	s.recordAdminLogin(r, cl.Login, "totp", directory.LoginOutcomeSuccess)
@@ -142,6 +149,13 @@ func (s *Server) handleUISecondFactorSubmit(w http.ResponseWriter, r *http.Reque
 	case !accepted:
 		s.recordAdminLogin(r, cl.Login, "totp", directory.LoginOutcomeFailure)
 		s.renderCodeForm(w, r, http.StatusUnauthorized, "secondFactor.rejected")
+		return
+	}
+	if caDec := directory.CheckConditionalAccess(s.dir, directory.ConditionalAccessInput{
+		User: cl.Login, Protocol: "admin", AuthMethod: "totp", ClientIP: serve.ClientAddr(r),
+	}); !caDec.Allowed {
+		s.recordAdminLogin(r, cl.Login, "totp", directory.LoginOutcomeFailure)
+		s.renderCodeForm(w, r, http.StatusForbidden, "ca.deniedLogin")
 		return
 	}
 	session, csrf := s.issueSession(cl.Login, cl.UserID)

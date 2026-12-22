@@ -108,6 +108,13 @@ func (s *Server) handleSecondFactorVerify(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid code"})
 		return
 	}
+	if caDec := directory.CheckConditionalAccess(s.auth, directory.ConditionalAccessInput{
+		User: c.Email, Protocol: "webmail", AuthMethod: "totp", ClientIP: addr,
+	}); !caDec.Allowed {
+		s.recordWebmailLogin(r, c.Email, "totp", directory.LoginOutcomeFailure)
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "access denied by conditional access policy", "reason": caDec.Reason})
+		return
+	}
 	s.limiter.Succeed(addr, c.Email)
 	s.issueSessionMethod(w, r, c.Email, c.Mailbox, "totp")
 }

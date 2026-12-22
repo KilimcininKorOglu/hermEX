@@ -318,7 +318,7 @@ func (c *conn) completeSieveOAuth(creds sasl.OAuthCredentials, isXOAUTH2 bool) {
 	if !c.checkAuthAllowed(creds.User) {
 		return
 	}
-	mbox, canon, ok := directory.AuthenticateClientBearer(context.Background(), c.srv.Auth, creds.User, "sieve", creds.Token)
+	mbox, canon, ok := directory.AuthenticateClientBearerContext(context.Background(), c.srv.Auth, creds.User, "sieve", creds.Token, "sieve", remoteAddrStr(c.nc))
 	if !ok {
 		directory.RecordProtocolLogin(c.srv.Auth, directory.LoginEventInput{Email: creds.User, Protocol: "sieve", AuthMethod: "oauth2", Outcome: directory.LoginOutcomeFailure, ClientIP: remoteAddrStr(c.nc)})
 		c.recordAuthFailure(creds.User)
@@ -381,7 +381,7 @@ func (c *conn) finishLogin(user, pass string) {
 	if !c.checkAuthAllowed(user) {
 		return
 	}
-	mbox, ok := directory.AuthenticateClient(c.srv.Auth, user, pass)
+	mbox, ok := directory.AuthenticateClientContext(c.srv.Auth, user, pass, "sieve", remoteAddrStr(c.nc))
 	if !ok {
 		directory.RecordProtocolLogin(c.srv.Auth, directory.LoginEventInput{Email: user, Protocol: "sieve", AuthMethod: "password", Outcome: directory.LoginOutcomeFailure, ClientIP: remoteAddrStr(c.nc)})
 		c.recordAuthFailure(user)

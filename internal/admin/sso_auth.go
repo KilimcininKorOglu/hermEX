@@ -225,9 +225,17 @@ func (s *Server) finishAdminSSOLogin(w http.ResponseWriter, r *http.Request, p d
 		redirectAdminSSOError(w, r, "not_admin")
 		return
 	}
+	caDec := directory.CheckConditionalAccess(s.dir, directory.ConditionalAccessInput{
+		User: acct.Email, Protocol: "admin", AuthMethod: "sso", ClientIP: serve.ClientAddr(r), Stage: "sso_precheck",
+	})
+	if !caDec.Allowed {
+		s.recordAdminLogin(r, acct.Email, "sso", directory.LoginOutcomeFailure)
+		redirectAdminSSOError(w, r, "conditional_access_denied")
+		return
+	}
 	s.limiter.Succeed(serve.ClientAddr(r), acct.Email)
 	s.adoptSignInPrefs(r, acct.Email)
-	if p.EnforceLocal2FA && s.tryAdminSSOPending2FA(w, r, acct, p) {
+	if (p.EnforceLocal2FA || caDec.RequireStepUp != "") && s.tryAdminSSOPending2FA(w, r, acct, p) {
 		return
 	}
 	s.completeAdminSSOSession(w, r, acct, p, res)

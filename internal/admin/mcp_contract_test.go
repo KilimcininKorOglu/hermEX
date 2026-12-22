@@ -591,6 +591,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runABPHABToolContracts()
 	env.runOutlookSyncToolContracts()
 	env.runTransactionalToolContracts()
+	env.runConditionalAccessToolContracts()
 
 	for i := range listRes.Tools {
 		tl := listRes.Tools[i]
@@ -3289,6 +3290,39 @@ func (e *contractEnv) runTransactionalToolContracts() {
 	e.callOK("prune_transactional_state", nil)
 	callMustFail(e.t, e.sess, "create_transactional_key", map[string]any{"name": "", "scope_type": "domain", "scope_id": e.dom1ID})
 	e.callOK("delete_transactional_key", map[string]any{"id": created.Info.ID})
+}
+
+func (e *contractEnv) runConditionalAccessToolContracts() {
+	e.t.Helper()
+	e.callOK("list_conditional_access_policies", nil)
+	raw := e.callOK("create_conditional_access_policy", map[string]any{
+		"name":                  "ContractCA",
+		"scope_type":            "domain",
+		"scope_id":              e.dom1ID,
+		"enabled":               true,
+		"allowed_cidrs":         []string{"198.51.100.0/24"},
+		"block_basic_protocols": []string{"imap"},
+	})
+	var created directory.ConditionalAccessPolicy
+	if err := json.Unmarshal([]byte(raw), &created); err != nil || created.ID == 0 {
+		e.t.Fatalf("create_conditional_access_policy invalid response: err=%v raw=%s", err, raw)
+	}
+	e.callOK("show_conditional_access_policy", map[string]any{"id": created.ID})
+	e.callOK("update_conditional_access_policy", map[string]any{
+		"id":         created.ID,
+		"name":       "ContractCA2",
+		"scope_type": "domain",
+		"scope_id":   e.dom1ID,
+		"enabled":    true,
+	})
+	e.callOK("set_conditional_access_status", map[string]any{"id": created.ID, "enabled": false})
+	e.callOK("evaluate_conditional_access", map[string]any{
+		"user": "alice@contract.test", "protocol": "imap", "auth_method": "password", "client_ip": "198.51.100.1",
+	})
+	callMustFail(e.t, e.sess, "create_conditional_access_policy", map[string]any{
+		"name": "BadCA", "scope_type": "domain", "scope_id": e.dom1ID, "allowed_cidrs": []string{"invalid"},
+	})
+	e.callOK("delete_conditional_access_policy", map[string]any{"id": created.ID})
 }
 
 func (e *contractEnv) runIRMToolContracts() {

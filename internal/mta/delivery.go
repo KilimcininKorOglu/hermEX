@@ -190,7 +190,7 @@ func (s *session) Auth(username, password string) bool {
 	if s.limiter != nil && !s.limiter.Allowed(s.remoteAddr, username) {
 		return false
 	}
-	path, ok := directory.AuthenticateClient(authn, username, password)
+	path, ok := directory.AuthenticateClientContext(authn, username, password, "smtp", s.remoteAddr)
 	if !ok {
 		directory.RecordProtocolLogin(authn, directory.LoginEventInput{Email: username, Protocol: "smtp", AuthMethod: "password", Outcome: directory.LoginOutcomeFailure, ClientIP: s.remoteAddr})
 		if s.limiter != nil {
@@ -225,7 +225,7 @@ func (s *session) AuthBearer(user, token string) bool {
 	if s.limiter != nil && !s.limiter.Allowed(s.remoteAddr, user) {
 		return false
 	}
-	path, canon, authed := directory.AuthenticateClientBearer(context.Background(), s.accounts, user, "smtp", token)
+	path, canon, authed := directory.AuthenticateClientBearerContext(context.Background(), s.accounts, user, "smtp", token, "smtp", s.remoteAddr)
 	if !authed {
 		directory.RecordProtocolLogin(s.accounts, directory.LoginEventInput{Email: user, Protocol: "smtp", AuthMethod: "oauth2", Outcome: directory.LoginOutcomeFailure, ClientIP: s.remoteAddr})
 		if s.limiter != nil {

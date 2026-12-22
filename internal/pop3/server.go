@@ -709,7 +709,7 @@ func (s *Server) verifyCredentials(w *ew, conn net.Conn, user, pass string) (str
 		errLine(w, "[AUTH] too many failed attempts, try again later")
 		return "", false
 	}
-	path, authed := directory.AuthenticateClient(s.Auth, user, pass)
+	path, authed := directory.AuthenticateClientContext(s.Auth, user, pass, "pop3", addr)
 	if user == "" || !authed {
 		directory.RecordProtocolLogin(s.Auth, directory.LoginEventInput{Email: user, Protocol: "pop3", AuthMethod: "password", Outcome: directory.LoginOutcomeFailure, ClientIP: addr})
 		if s.Limiter != nil {

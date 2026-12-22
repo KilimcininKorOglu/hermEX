@@ -380,7 +380,7 @@ func (s *Server) basicAuth(w http.ResponseWriter, r *http.Request) (user, mailbo
 			http.Error(w, "too many failed attempts, try again later", http.StatusTooManyRequests)
 			return "", "", false
 		}
-		if path, good := directory.AuthenticateClient(s.auth, u, p); good {
+		if path, good := directory.AuthenticateClientContext(s.auth, u, p, "dav", addr); good {
 			directory.RecordProtocolLogin(s.auth, directory.LoginEventInput{Email: u, Protocol: "dav", AuthMethod: "password", Outcome: directory.LoginOutcomeSuccess, ClientIP: addr, UserAgent: r.Header.Get("User-Agent")})
 			if s.Limiter != nil {
 				s.limiterSucceed(addr, u)
@@ -405,7 +405,7 @@ func (s *Server) bearerAuth(w http.ResponseWriter, r *http.Request, tok string) 
 		http.Error(w, "too many failed attempts, try again later", http.StatusTooManyRequests)
 		return "", "", false
 	}
-	if path, canon, good := directory.AuthenticateClientBearer(r.Context(), s.auth, "", "dav", tok); good {
+	if path, canon, good := directory.AuthenticateClientBearerContext(r.Context(), s.auth, "", "dav", tok, "dav", addr); good {
 		directory.RecordProtocolLogin(s.auth, directory.LoginEventInput{Email: canon, Protocol: "dav", AuthMethod: "oauth2", Outcome: directory.LoginOutcomeSuccess, ClientIP: addr, UserAgent: r.Header.Get("User-Agent")})
 		if s.Limiter != nil {
 			s.Limiter.Succeed(addr, canon)

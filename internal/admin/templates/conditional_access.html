@@ -1,0 +1,99 @@
+{{define "conditional_access.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head"><div><h1>{{t "ca.title"}}</h1><p class="page-desc">{{t "ca.desc"}}</p></div></header>
+<div class="stack">
+{{if .CanWrite}}
+<section class="card">
+{{template "card-head" (dict "Icon" "shield" "Title" "ca.createTitle" "Desc" "ca.createDesc")}}
+<form class="form-grid" data-reset hx-post="/admin/ui/conditional-access/policies" hx-target="#ca-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "ca.name"}} <input type="text" name="name" placeholder="{{t "ca.namePlaceholder"}}" maxlength="128" required></label>
+<label>{{t "ca.scope"}}
+<select name="scope_type">
+<option value="domain" selected>{{t "ca.scopeDomain"}}</option>
+{{if .System}}<option value="org">{{t "ca.scopeOrg"}}</option>{{end}}
+<option value="group">{{t "ca.scopeGroup"}}</option>
+</select></label>
+{{if .System}}
+<label>{{t "ca.org"}}
+<select name="org_id"><option value="0">{{t "ca.noneOption"}}</option>{{range .Orgs}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label>
+{{end}}
+<label>{{t "ca.domain"}}
+<select name="domain_id">{{if .System}}<option value="0">{{t "ca.noneOption"}}</option>{{end}}{{range .Domains}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label>
+<label>{{t "ca.group"}}
+<select name="group_id"><option value="0">{{t "ca.noneOption"}}</option>{{range .Groups}}<option value="{{.ID}}">{{.Listname}}</option>{{end}}</select></label>
+<label>{{t "ca.priority"}} <input type="number" name="priority" value="0" min="-1000" max="1000"></label>
+<label class="full">{{t "ca.protocols"}} <input type="text" name="protocols" placeholder="webmail, admin, imap, pop3, smtp, eas, ews, mapi, dav, jmap, sieve"></label>
+<label>{{t "ca.allowedCIDRs"}} <input type="text" name="allowed_cidrs" placeholder="198.51.100.0/24"></label>
+<label>{{t "ca.blockedCIDRs"}} <input type="text" name="blocked_cidrs" placeholder="203.0.113.0/24"></label>
+<label>{{t "ca.allowedCountries"}} <input type="text" name="allowed_countries" placeholder="TR, DE"></label>
+<label>{{t "ca.blockedCountries"}} <input type="text" name="blocked_countries" placeholder="XX"></label>
+<label class="full">{{t "ca.blockBasicProtocols"}} <input type="text" name="block_basic_protocols" placeholder="imap, pop3, smtp, eas, ews"></label>
+<div class="checks full">
+<label class="check"><input type="checkbox" name="require_2fa" value="1"> {{t "ca.require2FA"}}</label>
+<label class="check"><input type="checkbox" name="require_passkey" value="1"> {{t "ca.requirePasskey"}}</label>
+<label class="check"><input type="checkbox" name="require_oauth2" value="1"> {{t "ca.requireOAuth2"}}</label>
+<label class="check"><input type="checkbox" name="block_basic_auth" value="1"> {{t "ca.blockBasicAuth"}}</label>
+<label class="check"><input type="checkbox" name="exempt_system_admin" value="1"> {{t "ca.exemptSysAdmin"}}</label>
+</div>
+<div class="full"><button type="submit">{{t "ca.create"}}</button></div>
+</form>
+</section>
+{{end}}
+
+<section class="card">
+{{template "card-head" (dict "Icon" "search" "Title" "ca.simTitle" "Desc" "ca.simDesc")}}
+<form class="form-grid" hx-post="/admin/ui/conditional-access/evaluate" hx-target="#ca-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "ca.simUser"}} <input type="email" name="user" placeholder="alice@example.com" required></label>
+<label>{{t "ca.simProtocol"}} <input type="text" name="protocol" value="imap" required></label>
+<label>{{t "ca.simMethod"}} <input type="text" name="auth_method" value="password" required></label>
+<label>{{t "ca.simIP"}} <input type="text" name="client_ip" placeholder="198.51.100.10"></label>
+<div class="full"><button type="submit" class="secondary">{{t "ca.simRun"}}</button></div>
+</form>
+</section>
+
+{{template "ca-panel" .}}
+</div>
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "ca-panel"}}<div id="ca-panel" class="stack">
+{{template "notice" .Notice}}
+{{if .Error}}<p class="error">{{t .Error}}</p>{{end}}
+{{with .SimResult}}
+<section class="card">
+<p class="{{if .Allowed}}ok{{else}}error{{end}}"><strong>{{if .Allowed}}{{t "ca.simAllowed"}}{{else}}{{t "ca.simDenied"}}{{end}}</strong>
+{{if .PolicyName}} ({{.PolicyName}}){{end}}{{if .Reason}} <code>{{.Reason}}</code>{{end}}{{if .RequireStepUp}} step-up: <code>{{.RequireStepUp}}</code>{{end}}{{if .CountryCode}} geo: <code>{{.CountryCode}}</code>{{end}}</p>
+</section>
+{{end}}
+<section class="card">
+{{template "card-head" (dict "Icon" "lock" "Title" "ca.listTitle" "Desc" "ca.listDesc")}}
+<div class="table-wrap"><table class="grid">
+<thead><tr><th>{{t "ca.colName"}}</th><th>{{t "ca.colScope"}}</th><th>{{t "ca.colPriority"}}</th><th>{{t "ca.colProtocols"}}</th><th>{{t "ca.colNetwork"}}</th><th>{{t "ca.colControls"}}</th><th>{{t "ca.colStatus"}}</th><th></th></tr></thead>
+<tbody>
+{{range .Policies}}<tr>
+<td>{{.Name}}</td>
+<td>{{.ScopeLabel}}</td>
+<td>{{.Priority}}</td>
+<td><code>{{.Protocols}}</code></td>
+<td>{{if .Network}}{{.Network}}{{else}}-{{end}}</td>
+<td>{{if .Controls}}{{.Controls}}{{else}}-{{end}}{{if .ExemptAdmin}} <span class="badge">{{t "ca.exemptShort"}}</span>{{end}}</td>
+<td><span class="badge">{{if .Enabled}}{{t "ca.enabled"}}{{else}}{{t "ca.disabled"}}{{end}}</span></td>
+<td class="actions">{{if .CanManage}}<form hx-post="/admin/ui/conditional-access/policies/{{.ID}}/toggle" hx-target="#ca-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="enabled" value="{{if .Enabled}}0{{else}}1{{end}}">
+<button type="submit" class="secondary">{{if .Enabled}}{{t "ca.disable"}}{{else}}{{t "ca.enable"}}{{end}}</button></form>
+<form hx-post="/admin/ui/conditional-access/policies/{{.ID}}/delete" hx-target="#ca-panel" hx-swap="outerHTML"
+      hx-confirm="{{t "ca.confirmDelete" .Name}}" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="danger">{{t "ca.delete"}}</button></form>{{end}}</td>
+</tr>
+{{else}}<tr><td colspan="8" class="empty{{if .PoliciesError}} failed{{end}}">{{t (or .PoliciesError "ca.none")}}</td></tr>
+{{end}}
+</tbody>
+</table></div>
+</section>
+</div>{{end}}

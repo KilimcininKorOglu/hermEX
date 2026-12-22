@@ -182,6 +182,13 @@ func (s *Server) handleWebAuthnLoginFinish(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "webmail access is disabled for this account"})
 		return
 	}
+	if caDec := directory.CheckConditionalAccess(s.auth, directory.ConditionalAccessInput{
+		User: owner, Protocol: "webmail", AuthMethod: "passkey", ClientIP: addr,
+	}); !caDec.Allowed {
+		s.recordWebmailLogin(r, owner, "passkey", directory.LoginOutcomeFailure)
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "access denied by conditional access policy", "reason": caDec.Reason})
+		return
+	}
 	s.limiter.Succeed(addr, owner)
 	s.issueSessionMethod(w, r, owner, mbox, "passkey")
 }
@@ -367,6 +374,13 @@ func (s *Server) handleWebAuthn2FAFinish(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if !s.verify2FAAssertion(w, ws, addr, c.Email, req.ChallengeID, req.Credential) {
+		return
+	}
+	if caDec := directory.CheckConditionalAccess(s.auth, directory.ConditionalAccessInput{
+		User: c.Email, Protocol: "webmail", AuthMethod: "passkey", ClientIP: addr,
+	}); !caDec.Allowed {
+		s.recordWebmailLogin(r, c.Email, "passkey", directory.LoginOutcomeFailure)
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "access denied by conditional access policy", "reason": caDec.Reason})
 		return
 	}
 	s.limiter.Succeed(addr, c.Email)
