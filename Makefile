@@ -252,7 +252,7 @@ require-govulncheck:
 
 ## tidy: sync go.mod/go.sum on the host toolchain (uses the shared host module cache)
 tidy:
-	go mod tidy -e
+	go mod tidy
 
 ## up: start the dev environment (MariaDB + toolchain + mail services)
 up:
