@@ -403,6 +403,7 @@ func decodeAllowedSenders(raw string) []string {
 
 // ListTransactionalKeys returns every transactional API key ordered newest first.
 func (d *SQLDirectory) ListTransactionalKeys() (out []TransactionalKeyInfo, err error) {
+	out = make([]TransactionalKeyInfo, 0)
 	bucket := txHourBucket(time.Now())
 	rows, err := d.db.Query(txKeySelectSQL+` ORDER BY k.id DESC`, bucket)
 	if err != nil {

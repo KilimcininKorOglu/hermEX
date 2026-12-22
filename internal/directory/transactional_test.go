@@ -14,6 +14,12 @@ func TestTransactionalKeyLifecycleScopeAndQuota(t *testing.T) {
 	cleanTables(t, db)
 	t.Cleanup(func() { cleanTables(t, db) })
 
+	empty, err := d.ListTransactionalKeys()
+	mustNoErr(t, "list empty keys", err)
+	if empty == nil || len(empty) != 0 {
+		t.Fatalf("empty ListTransactionalKeys() = %#v, want non-nil empty slice", empty)
+	}
+
 	orgID, err := d.CreateOrg("AcmeCorp", "Acme")
 	mustNoErr(t, "create org", err)
 	domAID, err := d.CreateDomain("acme.test", "/tmp/acme")
