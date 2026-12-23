@@ -55,6 +55,27 @@ var publicFolderCommands = []command{
 		minArgs: 4, maxArgs: 4,
 		run: runRevokePublicFolder,
 	},
+	{
+		name:    "show-public-folder-mail",
+		args:    "<domain> <folder-id>",
+		note:    "show SMTP mail-enabled settings for a public folder",
+		minArgs: 3, maxArgs: 3,
+		run: runShowPublicFolderMail,
+	},
+	{
+		name:    "set-public-folder-mail",
+		args:    "<domain> <folder-id> <primary-email> [--display-name=TEXT] [--aliases=a,b] [--enabled=bool] [--require-auth=bool] [--hidden-from-gal=bool] [--copy-sent=bool] [--send-as=u1,u2]",
+		note:    "enable or update SMTP delivery and Send As settings for a public folder",
+		minArgs: 4, maxArgs: 11,
+		run: runSetPublicFolderMail,
+	},
+	{
+		name:    "disable-public-folder-mail",
+		args:    "<domain> <folder-id>",
+		note:    "disable and remove mail-enabled settings for a public folder",
+		minArgs: 3, maxArgs: 3,
+		run: runDisablePublicFolderMail,
+	},
 }
 
 func init() {
@@ -242,6 +263,9 @@ func runDeletePublicFolder(c *cmdContext) {
 	if err := pub.DeleteFolder(domain, fid); err != nil {
 		log.Fatalf("hermex-admin: delete-public-folder: %v", err)
 	}
+	if _, dErr := c.dir.DeletePublicFolderMailConfig(domain, fid); dErr != nil {
+		log.Fatalf("hermex-admin: delete-public-folder: cleanup mail config: %v", dErr)
+	}
 	outf("public folder %d deleted from domain %s\n", fid, domain)
 }
 
@@ -314,4 +338,126 @@ func runRevokePublicFolder(c *cmdContext) {
 		log.Fatalf("hermex-admin: revoke-public-folder: %v", err)
 	}
 	outf("revoked permissions for %s (member_id %d) on folder %d\n", user, memberID, fid)
+}
+
+func runShowPublicFolderMail(c *cmdContext) {
+	domain := strings.ToLower(strings.TrimSpace(c.args[1]))
+	if err := requireDomain(c.dir, domain); err != nil {
+		log.Fatalf("hermex-admin: show-public-folder-mail: %v", err)
+	}
+	fid, err := strconv.ParseInt(c.args[2], 10, 64)
+	if err != nil || fid <= 0 {
+		log.Fatalf("hermex-admin: show-public-folder-mail: invalid folder-id %q", c.args[2])
+	}
+	cfg, found, err := c.dir.GetPublicFolderMailConfig(domain, fid)
+	if err != nil {
+		log.Fatalf("hermex-admin: show-public-folder-mail: %v", err)
+	}
+	if !found {
+		log.Fatalf("hermex-admin: show-public-folder-mail: mail config not found for folder %d", fid)
+	}
+	printJSONCLI("show-public-folder-mail", cfg)
+}
+
+func runSetPublicFolderMail(c *cmdContext) {
+	domain := strings.ToLower(strings.TrimSpace(c.args[1]))
+	if err := requireDomain(c.dir, domain); err != nil {
+		log.Fatalf("hermex-admin: set-public-folder-mail: %v", err)
+	}
+	fid, err := strconv.ParseInt(c.args[2], 10, 64)
+	if err != nil || fid <= 0 {
+		log.Fatalf("hermex-admin: set-public-folder-mail: invalid folder-id %q", c.args[2])
+	}
+	cfg := directory.PublicFolderMailConfig{
+		DomainName:   domain,
+		FolderID:     fid,
+		PrimaryEmail: strings.TrimSpace(c.args[3]),
+		Enabled:      true,
+		RequireAuth:  true,
+	}
+	for _, arg := range c.args[4:] {
+		if err := applyPFMailCLIFlag(arg, &cfg); err != nil {
+			log.Fatalf("hermex-admin: set-public-folder-mail: %v", err)
+		}
+	}
+	saved, err := c.dir.SetPublicFolderMailConfig(cfg)
+	if err != nil {
+		log.Fatalf("hermex-admin: set-public-folder-mail: %v", err)
+	}
+	printJSONCLI("set-public-folder-mail", saved)
+}
+
+func runDisablePublicFolderMail(c *cmdContext) {
+	domain := strings.ToLower(strings.TrimSpace(c.args[1]))
+	if err := requireDomain(c.dir, domain); err != nil {
+		log.Fatalf("hermex-admin: disable-public-folder-mail: %v", err)
+	}
+	fid, err := strconv.ParseInt(c.args[2], 10, 64)
+	if err != nil || fid <= 0 {
+		log.Fatalf("hermex-admin: disable-public-folder-mail: invalid folder-id %q", c.args[2])
+	}
+	deleted, err := c.dir.DeletePublicFolderMailConfig(domain, fid)
+	if err != nil {
+		log.Fatalf("hermex-admin: disable-public-folder-mail: %v", err)
+	}
+	if !deleted {
+		log.Fatalf("hermex-admin: disable-public-folder-mail: mail config not found for folder %d", fid)
+	}
+	printJSONCLI("disable-public-folder-mail", map[string]any{"deleted": true, "folder_id": fid})
+}
+
+func applyPFMailCLIFlag(arg string, cfg *directory.PublicFolderMailConfig) error {
+	key, val, ok := strings.Cut(arg, "=")
+	if !ok {
+		return fmt.Errorf("expected --key=value, got %q", arg)
+	}
+	if setPFMailListOrText(key, val, cfg) {
+		return nil
+	}
+	return setPFMailBoolFlag(key, val, cfg)
+}
+
+func setPFMailListOrText(key, val string, cfg *directory.PublicFolderMailConfig) bool {
+	switch key {
+	case "--display-name":
+		cfg.DisplayName = strings.TrimSpace(val)
+	case "--aliases":
+		cfg.Aliases = splitPFMailCSV(val)
+	case "--send-as":
+		cfg.SendAsUsers = splitPFMailCSV(val)
+	default:
+		return false
+	}
+	return true
+}
+
+func setPFMailBoolFlag(key, val string, cfg *directory.PublicFolderMailConfig) error {
+	b, err := strconv.ParseBool(val)
+	if err != nil {
+		return fmt.Errorf("invalid bool for %s: %q", key, val)
+	}
+	switch key {
+	case "--enabled":
+		cfg.Enabled = b
+	case "--require-auth":
+		cfg.RequireAuth = b
+	case "--hidden-from-gal":
+		cfg.HiddenFromGAL = b
+	case "--copy-sent":
+		cfg.CopySentToFolder = b
+	default:
+		return fmt.Errorf("unknown flag %q", key)
+	}
+	return nil
+}
+
+func splitPFMailCSV(raw string) []string {
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }

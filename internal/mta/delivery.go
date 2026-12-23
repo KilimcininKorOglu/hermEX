@@ -292,6 +292,7 @@ type target struct {
 	catchAll     bool
 	mailboxAddr  string
 	targetFolder string
+	publicFolder *directory.PublicFolderMailConfig
 	extraHeaders map[string]string
 	routingRule  string
 	notify       string
@@ -510,6 +511,9 @@ func (s *session) routeRecipient(to, notify, orcpt string) error {
 		}
 		return s.routeResolvedTarget(t, notify)
 	}
+	if cfg, ok := resolvePublicFolderTarget(s.accounts, to); ok {
+		return s.routePublicFolder(to, notify, orcpt, cfg)
+	}
 	if s.matchSpamTrapRecipient(to) {
 		return nil
 	}
@@ -611,6 +615,9 @@ func (s *session) routeListMember(m, notify, listDomain string) error {
 			s.targets = append(s.targets, t)
 		}
 		return nil
+	}
+	if cfg, ok := resolvePublicFolderTarget(s.accounts, m); ok {
+		return s.routeListPublicFolderMember(m, notify, cfg)
 	}
 	if s.spool == nil {
 		return nil
@@ -975,30 +982,9 @@ func (s *session) recordVerdict(v antispam.Verdict, ip net.IP, reasons string, r
 func (s *session) deliverTargets(sc scoring, avInfo sieve.VirusInfo, received time.Time) error {
 	batches := map[int][]DeliverItem{}
 	for _, t := range s.targets {
-		if isMailboxMoveLocked(s.accounts, t.addr) {
-			return &smtp.TempError{Message: "4.3.2 mailbox move in progress, please retry later"}
+		if err := s.deliverOneSessionTarget(batches, t, sc, avInfo, received); err != nil {
+			return err
 		}
-		tRaw, tFolder := s.recipientFiling(t, sc)
-		tRaw = markDeliveryHeaders(t, tRaw)
-		tRaw, tFolder, becSkip := applyBECOverrideMap(s.becOverrides, t.addr, tRaw, tFolder, s.from)
-		if becSkip {
-			continue
-		}
-		meta := buildSessionDeliveryMeta(s, t, sc, avInfo, tFolder)
-		if t.remote {
-			traceLocalDelivery(s.traceIDs, t.addr, tFolder, t.homeserver, nil, received)
-			appendRemoteBatchWithMeta(batches, t, tRaw, nil, tFolder, meta)
-			continue
-		}
-		if err := deliverWithMeta(s.accounts, s.from, t.addr, t.path, tRaw, received, tFolder, meta); err != nil {
-			traceLocalDelivery(s.traceIDs, t.addr, tFolder, 0, err, received)
-			observability.RecordMTADelivery("deferred", addrDomain(t.addr))
-			s.logDeliveryFailure(t, err)
-			return &smtp.TempError{Message: "4.3.0 could not deliver the message, please retry later"}
-		}
-		traceLocalDelivery(s.traceIDs, t.addr, tFolder, 0, nil, received)
-		observability.RecordMTADelivery("delivered", addrDomain(t.addr))
-		s.logger.Emit(logging.Event{Level: logging.LevelInfo, Subsystem: logging.MTA, Name: "delivery.ok", User: t.addr, RemoteAddr: s.remoteAddr, Fields: logging.Fields{"from": s.from}})
 	}
 	if err := flushRemoteBatches(batches, s.from, received); err != nil {
 		observability.RecordMTADelivery("deferred", "")
@@ -1012,6 +998,51 @@ func (s *session) deliverTargets(sc scoring, avInfo sieve.VirusInfo, received ti
 		}
 	}
 	s.emitLocalSuccessDSNs(received)
+	return nil
+}
+
+func (s *session) deliverOneSessionTarget(batches map[int][]DeliverItem, t target, sc scoring, avInfo sieve.VirusInfo, received time.Time) error {
+	if t.publicFolder != nil {
+		return s.deliverSessionPublicFolder(t, sc, received)
+	}
+	if isMailboxMoveLocked(s.accounts, t.addr) {
+		return &smtp.TempError{Message: "4.3.2 mailbox move in progress, please retry later"}
+	}
+	tRaw, tFolder := s.recipientFiling(t, sc)
+	tRaw = markDeliveryHeaders(t, tRaw)
+	tRaw, tFolder, becSkip := applyBECOverrideMap(s.becOverrides, t.addr, tRaw, tFolder, s.from)
+	if becSkip {
+		return nil
+	}
+	meta := buildSessionDeliveryMeta(s, t, sc, avInfo, tFolder)
+	if t.remote {
+		traceLocalDelivery(s.traceIDs, t.addr, tFolder, t.homeserver, nil, received)
+		appendRemoteBatchWithMeta(batches, t, tRaw, nil, tFolder, meta)
+		return nil
+	}
+	if err := deliverWithMeta(s.accounts, s.from, t.addr, t.path, tRaw, received, tFolder, meta); err != nil {
+		traceLocalDelivery(s.traceIDs, t.addr, tFolder, 0, err, received)
+		observability.RecordMTADelivery("deferred", addrDomain(t.addr))
+		s.logDeliveryFailure(t, err)
+		return &smtp.TempError{Message: "4.3.0 could not deliver the message, please retry later"}
+	}
+	traceLocalDelivery(s.traceIDs, t.addr, tFolder, 0, nil, received)
+	observability.RecordMTADelivery("delivered", addrDomain(t.addr))
+	s.logger.Emit(logging.Event{Level: logging.LevelInfo, Subsystem: logging.MTA, Name: "delivery.ok", User: t.addr, RemoteAddr: s.remoteAddr, Fields: logging.Fields{"from": s.from}})
+	return nil
+}
+
+func (s *session) deliverSessionPublicFolder(t target, sc scoring, received time.Time) error {
+	tRaw := withReturnPath(markDeliveryHeaders(t, sc.raw), s.from)
+	if err := deliverToPublicFolder(t.addr, *t.publicFolder, tRaw, received, 0); err != nil {
+		traceLocalDelivery(s.traceIDs, t.addr, t.publicFolder.FolderID, 0, err, received)
+		observability.RecordMTADelivery("deferred", addrDomain(t.addr))
+		s.logDeliveryFailure(t, err)
+		return &smtp.TempError{Message: "4.3.0 could not deliver the message, please retry later"}
+	}
+	traceLocalDelivery(s.traceIDs, t.addr, t.publicFolder.FolderID, 0, nil, received)
+	observability.RecordMTADelivery("delivered", addrDomain(t.addr))
+	s.logger.Emit(logging.Event{Level: logging.LevelInfo, Subsystem: logging.MTA, Name: "delivery.ok", User: t.addr, RemoteAddr: s.remoteAddr, Fields: logging.Fields{"from": s.from, "public_folder": t.publicFolder.FolderID}})
 	return nil
 }
 
@@ -1337,6 +1368,10 @@ func deliverOneDirectRecipient(accounts directory.Accounts, batches map[int][]De
 	}
 	t, ok := resolveDeliveryTarget(accounts, rcpt)
 	if !ok {
+		if cfg, pfOK := resolvePublicFolderTarget(accounts, rcpt); pfOK {
+			tStored := markDeliveryHeaders(target{addr: rcpt}, stored)
+			return true, deliverToPublicFolder(rcpt, cfg, tStored, received, 0)
+		}
 		return false, nil
 	}
 	tRaw := markDeliveryHeaders(target{addr: rcpt}, raw)
@@ -1395,6 +1430,10 @@ func deliverOneLocalRecipient(accounts directory.Accounts, batches map[int][]Del
 	}
 	t, ok := resolveDeliveryTarget(accounts, rcpt)
 	if !ok {
+		if cfg, pfOK := resolvePublicFolderTarget(accounts, rcpt); pfOK {
+			tStored := markDeliveryHeaders(target{addr: rcpt}, stored)
+			return true, false, deliverToPublicFolder(rcpt, cfg, tStored, received, 0)
+		}
 		return false, false, nil
 	}
 	tRaw, tStored, tFolder, skip, rej := prepareLocalTargetBEC(from, rcpt, raw, stored, received)

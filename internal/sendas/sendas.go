@@ -104,6 +104,9 @@ func Resolve(accounts directory.Accounts, caller, want string) (representing, se
 		return want, want, GrantOwn
 	}
 	target := targetIdentity(want)
+	if publicFolderSendAsGranted(accounts, caller, target, ids) {
+		return want, want, GrantSendAs
+	}
 	// A grant to another mailbox's identity speaks inside that mailbox's
 	// organization only, like every other mailbox grant; one stored for a caller
 	// of another organization (before the grant surfaces refused it) is not
@@ -111,6 +114,19 @@ func Resolve(accounts directory.Accounts, caller, want string) (representing, se
 	if reach, err := directory.MayReach(accounts, caller, target); err != nil || !reach {
 		return "", "", GrantNone
 	}
+	return resolveMailboxGrant(accounts, caller, want, target, ids)
+}
+
+func publicFolderSendAsGranted(accounts directory.Accounts, caller, target string, ids []string) bool {
+	pf, ok := accounts.(directory.PublicFolderMailSendAs)
+	if !ok {
+		return false
+	}
+	_, granted, pfErr := pf.CheckPublicFolderSendAs(caller, target, ids)
+	return pfErr == nil && granted
+}
+
+func resolveMailboxGrant(accounts directory.Accounts, caller, want, target string, ids []string) (string, string, Grant) {
 	switch grantOf(accounts, target, ids) {
 	case GrantSendAs:
 		if grantExpiredForCaller(accounts, target, directory.GrantTypeSendAs, ids) {

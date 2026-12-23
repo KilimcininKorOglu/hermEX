@@ -703,6 +703,7 @@ export interface PublicFolder {
   id: number
   parent_id?: number | null
   name: string
+  email?: string
   total: number
   unread: number
   rights?: number

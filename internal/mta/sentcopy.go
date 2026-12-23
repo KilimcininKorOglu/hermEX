@@ -37,6 +37,7 @@ import (
 func fileRepresentedCopy(accounts directory.Accounts, envelopeFrom string, raw []byte, sent time.Time) bool {
 	fromAddr, path, onBehalf, ok := representedMailbox(accounts, envelopeFrom, raw)
 	if !ok {
+		filePublicFolderSentCopy(accounts, envelopeFrom, raw, sent)
 		return false
 	}
 	if br := podBridgeHook.Load(); br != nil {

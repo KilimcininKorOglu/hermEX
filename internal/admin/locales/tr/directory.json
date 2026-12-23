@@ -548,7 +548,17 @@
     "rename": "Yeniden adlandır",
     "renamePlaceholder": "Yeni klasör adı",
     "renameFailed": "Klasör yeniden adlandırılamadı.",
-    "badParent": "Üst klasör geçersiz."
+    "badParent": "Üst klasör geçersiz.",
+    "mailPrimary": "Birincil SMTP adresi",
+    "mailAliases": "Alias adresleri (virgülle ayrılmış)",
+    "mailSendAs": "Send As kullanıcıları (virgülle ayrılmış)",
+    "mailEnabled": "Posta etkin",
+    "mailRequireAuth": "Gönderici kimlik doğrulaması zorunlu",
+    "mailCopySent": "Send As yanıtlarının kopyasını klasöre ekle",
+    "mailHiddenGAL": "GAL'dan gizle",
+    "mailSave": "Posta ayarlarını kaydet",
+    "mailDisable": "Postayı kapat",
+    "mailFailed": "Genel klasör posta ayarları güncellenemedi."
   },
   "roles": {
     "title": "Roller",

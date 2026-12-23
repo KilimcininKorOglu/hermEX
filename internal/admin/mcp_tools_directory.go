@@ -122,6 +122,24 @@ type mcpRevokePublicFolderIn struct {
 	Grantee  string `json:"grantee"`
 }
 
+type mcpPublicFolderMailKeyIn struct {
+	Domain   string `json:"domain"`
+	FolderID int64  `json:"folder_id"`
+}
+
+type mcpSetPublicFolderMailIn struct {
+	Domain           string   `json:"domain"`
+	FolderID         int64    `json:"folder_id"`
+	PrimaryEmail     string   `json:"primary_email"`
+	DisplayName      string   `json:"display_name,omitempty"`
+	Aliases          []string `json:"aliases,omitempty"`
+	Enabled          *bool    `json:"enabled,omitempty"`
+	RequireAuth      *bool    `json:"require_auth,omitempty"`
+	HiddenFromGAL    *bool    `json:"hidden_from_gal,omitempty"`
+	CopySentToFolder *bool    `json:"copy_sent_to_folder,omitempty"`
+	SendAsUsers      []string `json:"send_as_users,omitempty"`
+}
+
 type mcpCreateOrgIn struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
@@ -655,6 +673,7 @@ func (s *Server) registerPublicFolderTools(srv *mcp.Server, sess mcpSession) {
 			if err := s.pub.DeleteFolder(dd.Name, in.FolderID); err != nil {
 				return errResult(err.Error()), nil
 			}
+			s.deletePublicFolderMailBestEffort(dd.Name, in.FolderID)
 			return textResult("public folder deleted"), nil
 		})
 	addMCPTool(srv, sess, tierDomainWrite, true, "grant_public_folder", "Grant access on a public folder",
@@ -666,6 +685,90 @@ func (s *Server) registerPublicFolderTools(srv *mcp.Server, sess mcpSession) {
 			grantIn := mcpPublicFolderGrantIn{Domain: in.Domain, FolderID: in.FolderID, Grantee: in.Grantee}
 			return s.mcpPublicFolderPerm(sess, grantIn, true)
 		})
+	s.registerPublicFolderMailTools(srv, sess)
+}
+
+func (s *Server) registerPublicFolderMailTools(srv *mcp.Server, sess mcpSession) {
+	addMCPTool(srv, sess, tierDomainRead, false, "show_public_folder_mail", "Show mail-enabled SMTP settings for a public folder",
+		func(_ context.Context, in mcpPublicFolderMailKeyIn) (*mcp.CallToolResult, error) {
+			return s.mcpShowPublicFolderMail(sess, in)
+		})
+	addMCPTool(srv, sess, tierDomainWrite, true, "set_public_folder_mail", "Enable or update SMTP delivery and Send As settings for a public folder",
+		func(_ context.Context, in mcpSetPublicFolderMailIn) (*mcp.CallToolResult, error) {
+			return s.mcpSetPublicFolderMail(sess, in)
+		})
+	addMCPTool(srv, sess, tierDomainWrite, true, "disable_public_folder_mail", "Disable and delete mail-enabled settings for a public folder",
+		func(_ context.Context, in mcpPublicFolderMailKeyIn) (*mcp.CallToolResult, error) {
+			return s.mcpDisablePublicFolderMail(sess, in)
+		})
+}
+
+func (s *Server) mcpShowPublicFolderMail(sess mcpSession, in mcpPublicFolderMailKeyIn) (*mcp.CallToolResult, error) {
+	dd, err := s.requireDomainAccess(sess, in.Domain, false)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	st, ok := s.publicFolderMailStore()
+	if !ok {
+		return errResult("mail-enabled public folders unavailable"), nil
+	}
+	cfg, found, err := st.GetPublicFolderMailConfig(dd.Name, in.FolderID)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	if !found {
+		return errResult("mail config not found"), nil
+	}
+	return jsonResult(cfg)
+}
+
+func (s *Server) mcpDisablePublicFolderMail(sess mcpSession, in mcpPublicFolderMailKeyIn) (*mcp.CallToolResult, error) {
+	dd, err := s.requireDomainAccess(sess, in.Domain, true)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	st, ok := s.publicFolderMailStore()
+	if !ok {
+		return errResult("mail-enabled public folders unavailable"), nil
+	}
+	deleted, err := st.DeletePublicFolderMailConfig(dd.Name, in.FolderID)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	if !deleted {
+		return errResult("mail config not found"), nil
+	}
+	return jsonResult(map[string]bool{"deleted": true})
+}
+
+func (s *Server) mcpSetPublicFolderMail(sess mcpSession, in mcpSetPublicFolderMailIn) (*mcp.CallToolResult, error) {
+	dd, err := s.requireDomainAccess(sess, in.Domain, true)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	st, ok := s.publicFolderMailStore()
+	if !ok {
+		return errResult("mail-enabled public folders unavailable"), nil
+	}
+	if !s.publicFolderExistsInDomain(dd.Name, in.FolderID) {
+		return errResult("public folder not found"), nil
+	}
+	rest := publicFolderMailRESTIn{
+		Domain:           dd.Name,
+		PrimaryEmail:     in.PrimaryEmail,
+		DisplayName:      in.DisplayName,
+		Aliases:          in.Aliases,
+		Enabled:          in.Enabled,
+		RequireAuth:      in.RequireAuth,
+		HiddenFromGAL:    in.HiddenFromGAL,
+		CopySentToFolder: in.CopySentToFolder,
+		SendAsUsers:      in.SendAsUsers,
+	}
+	saved, err := st.SetPublicFolderMailConfig(buildPFMailConfigFromREST(dd.Name, in.FolderID, rest))
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	return jsonResult(saved)
 }
 
 func (s *Server) mcpPublicFolderPerm(sess mcpSession, in mcpPublicFolderGrantIn, revoke bool) (*mcp.CallToolResult, error) {

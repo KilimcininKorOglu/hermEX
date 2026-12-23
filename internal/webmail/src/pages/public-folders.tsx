@@ -323,7 +323,10 @@ function FolderRow({ node, onOpen }: { node: FolderTreeNode; onOpen: (f: PublicF
     >
       <FolderOpen className="h-5 w-5 text-muted-foreground shrink-0" />
       <div className="flex-1 min-w-0">
-        <p className="font-medium truncate">{f.name}</p>
+        <p className="font-medium truncate">
+          {f.name}
+          {f.email && <span className="ml-2 text-xs font-normal text-muted-foreground">&lt;{f.email}&gt;</span>}
+        </p>
         <p className="text-xs text-muted-foreground truncate">
           {t(f.total === 1 ? "publicFolders.messageOne" : "publicFolders.messageMany", { count })}
           {f.unread > 0 ? " · " + t("publicFolders.unread", { count: String(f.unread) }) : ""}

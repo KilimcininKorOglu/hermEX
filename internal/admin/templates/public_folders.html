@@ -65,6 +65,20 @@
 <label>{{t "publicFolders.level"}} <select name="rights">{{range $.Levels}}<option value="{{.Rights}}">{{.Name}}</option>{{end}}</select></label>
 <button type="submit">{{t "publicFolders.grant"}}</button>
 </form>
+<form class="form-grid cols-3" hx-post="/admin/ui/public-folders/mail" hx-target="#pf-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="domain" value="{{$.Domain}}"><input type="hidden" name="fid" value="{{$fid}}">
+<label>{{t "publicFolders.mailPrimary"}} <input type="email" name="primary_email" value="{{if .Mail}}{{.Mail.PrimaryEmail}}{{end}}" placeholder="news@{{$.Domain}}" required></label>
+<label>{{t "publicFolders.mailAliases"}} <input type="text" name="aliases" value="{{.AliasesCSV}}" placeholder="alias1@{{$.Domain}}, alias2@{{$.Domain}}"></label>
+<label>{{t "publicFolders.mailSendAs"}} <input type="text" name="send_as_users" value="{{.SendAsCSV}}" placeholder="alice@{{$.Domain}}, bob@{{$.Domain}}"></label>
+<label class="check"><input type="checkbox" name="enabled" value="1"{{if or (not .Mail) .Mail.Enabled}} checked{{end}}> {{t "publicFolders.mailEnabled"}}</label>
+<label class="check"><input type="checkbox" name="require_auth" value="1"{{if or (not .Mail) .Mail.RequireAuth}} checked{{end}}> {{t "publicFolders.mailRequireAuth"}}</label>
+<label class="check"><input type="checkbox" name="copy_sent_to_folder" value="1"{{if and .Mail .Mail.CopySentToFolder}} checked{{end}}> {{t "publicFolders.mailCopySent"}}</label>
+<label class="check"><input type="checkbox" name="hidden_from_gal" value="1"{{if and .Mail .Mail.HiddenFromGAL}} checked{{end}}> {{t "publicFolders.mailHiddenGAL"}}</label>
+<div class="form-actions"><button type="submit">{{t "publicFolders.mailSave"}}</button></div>
+</form>
+{{if .Mail}}<form hx-post="/admin/ui/public-folders/mail/delete" hx-target="#pf-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="domain" value="{{$.Domain}}"><input type="hidden" name="fid" value="{{$fid}}">
+<button type="submit" class="secondary">{{t "publicFolders.mailDisable"}}</button></form>{{end}}
 </section>
 {{else}}<section class="card"><p class="empty-note">{{t "publicFolders.none"}}</p></section>
 {{end}}

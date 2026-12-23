@@ -993,6 +993,17 @@ func (e *contractEnv) runDirectoryToolContracts() {
 	e.callOK("rename_public_folder", map[string]any{"domain": "contract.test", "folder_id": pfID, "name": "SharedNewsV2"})
 	e.callOK("create_public_folder", map[string]any{"domain": "contract.test", "name": "SubNews", "parent_id": pfID})
 	e.callOK("grant_public_folder", map[string]any{"domain": "contract.test", "folder_id": pfID, "grantee": "alice@contract.test", "rights": "editor"})
+	e.callOK("set_public_folder_mail", map[string]any{
+		"domain":        "contract.test",
+		"folder_id":     pfID,
+		"primary_email": "sharednews@contract.test",
+		"aliases":       []string{"news-alias@contract.test"},
+		"send_as_users": []string{"alice@contract.test"},
+	})
+	if raw := e.callOK("show_public_folder_mail", map[string]any{"domain": "contract.test", "folder_id": pfID}); !strings.Contains(raw, "sharednews@contract.test") {
+		e.t.Fatalf("show_public_folder_mail unexpected: %s", raw)
+	}
+	e.callOK("disable_public_folder_mail", map[string]any{"domain": "contract.test", "folder_id": pfID})
 	e.callOK("revoke_public_folder", map[string]any{"domain": "contract.test", "folder_id": pfID, "grantee": "alice@contract.test"})
 	e.callOK("delete_public_folder", map[string]any{"domain": "contract.test", "folder_id": pfID})
 

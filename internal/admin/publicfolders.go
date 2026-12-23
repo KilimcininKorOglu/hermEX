@@ -30,10 +30,44 @@ type pubGrantView struct {
 
 // pubFolderView is one public folder with its grants, projected for the admin page.
 type pubFolderView struct {
-	ID       int64
-	ParentID *int64
-	Name     string
-	Grants   []pubGrantView
+	ID         int64
+	ParentID   *int64
+	Name       string
+	Grants     []pubGrantView
+	Mail       *directory.PublicFolderMailConfig
+	AliasesCSV string
+	SendAsCSV  string
+}
+
+func (s *Server) publicFolderMailStore() (directory.PublicFolderMailStore, bool) {
+	st, ok := s.dir.(directory.PublicFolderMailStore)
+	return st, ok
+}
+
+func (s *Server) publicFolderMailMap(domain string) map[int64]directory.PublicFolderMailConfig {
+	st, ok := s.publicFolderMailStore()
+	if !ok {
+		return nil
+	}
+	cfgs, err := st.ListPublicFolderMailConfigs(domain)
+	if err != nil {
+		return nil
+	}
+	out := make(map[int64]directory.PublicFolderMailConfig, len(cfgs))
+	for i := range cfgs {
+		out[cfgs[i].FolderID] = cfgs[i]
+	}
+	return out
+}
+
+func (s *Server) deletePublicFolderMailBestEffort(domain string, fid int64) {
+	st, ok := s.publicFolderMailStore()
+	if !ok {
+		return
+	}
+	if _, err := st.DeletePublicFolderMailConfig(domain, fid); err != nil {
+		return
+	}
 }
 
 // publicFolderViews loads a domain's public folders and projects them for display,
@@ -43,6 +77,7 @@ func (s *Server) publicFolderViews(domain string) ([]pubFolderView, error) {
 	if err != nil {
 		return nil, err
 	}
+	mailByFID := s.publicFolderMailMap(domain)
 	out := make([]pubFolderView, 0, len(folders))
 	for _, f := range folders {
 		grants := make([]pubGrantView, 0, len(f.Grants))
@@ -53,7 +88,14 @@ func (s *Server) publicFolderViews(domain string) ([]pubFolderView, error) {
 			}
 			grants = append(grants, pubGrantView{MemberID: g.MemberID, Name: name, Level: rightsLevelName(g.Rights)})
 		}
-		out = append(out, pubFolderView{ID: f.ID, ParentID: f.ParentID, Name: f.DisplayName, Grants: grants})
+		v := pubFolderView{ID: f.ID, ParentID: f.ParentID, Name: f.DisplayName, Grants: grants}
+		if mc, ok := mailByFID[f.ID]; ok {
+			cp := mc
+			v.Mail = &cp
+			v.AliasesCSV = strings.Join(mc.Aliases, ", ")
+			v.SendAsCSV = strings.Join(mc.SendAsUsers, ", ")
+		}
+		out = append(out, v)
 	}
 	return out, nil
 }
@@ -184,6 +226,8 @@ func (s *Server) handleUIDeletePublicFolder(w http.ResponseWriter, r *http.Reque
 		} else {
 			errMsg = s.notice("publicFolders.deleteFailed", err)
 		}
+	} else {
+		s.deletePublicFolderMailBestEffort(domain, fid)
 	}
 	s.renderPublicPanel(w, r, domain, csrfCookieValue(r), errMsg)
 }
@@ -275,15 +319,28 @@ func (s *Server) handleGetPublicFolders(w http.ResponseWriter, r *http.Request) 
 		s.fail(w, "could not read public folders", err, http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, publicFoldersJSON(folders))
+	writeJSON(w, s.publicFoldersJSONWithMail(domain, folders))
 }
 
 // publicFolderJSON is one public folder with its grants for the JSON API.
 type publicFolderJSON struct {
-	ID       int64              `json:"id"`
-	ParentID *int64             `json:"parent_id,omitempty"`
-	Name     string             `json:"name"`
-	Grants   []folderMemberJSON `json:"grants"`
+	ID       int64                             `json:"id"`
+	ParentID *int64                            `json:"parent_id,omitempty"`
+	Name     string                            `json:"name"`
+	Grants   []folderMemberJSON                `json:"grants"`
+	Mail     *directory.PublicFolderMailConfig `json:"mail,omitempty"`
+}
+
+func (s *Server) publicFoldersJSONWithMail(domain string, folders []publicfolder.FolderWithGrants) []publicFolderJSON {
+	out := publicFoldersJSON(folders)
+	mailByFID := s.publicFolderMailMap(domain)
+	for i := range out {
+		if mc, ok := mailByFID[out[i].ID]; ok {
+			cp := mc
+			out[i].Mail = &cp
+		}
+	}
+	return out
 }
 
 // publicFoldersJSON projects the service folders to the JSON shape, naming each
@@ -364,6 +421,7 @@ func (s *Server) handleDeletePublicFolderREST(w http.ResponseWriter, r *http.Req
 		writePublicRESTErr(w, err)
 		return
 	}
+	s.deletePublicFolderMailBestEffort(domain, fid)
 	writeJSON(w, map[string]bool{"deleted": true})
 }
 
@@ -445,4 +503,197 @@ func writePublicRESTErr(w http.ResponseWriter, err error) {
 	default:
 		http.Error(w, err.Error(), http.StatusBadRequest)
 	}
+}
+
+func (s *Server) handleGetPublicFolderMailREST(w http.ResponseWriter, r *http.Request) {
+	fid, ok := parsePathInt64(w, r, "fid", "folder id")
+	if !ok {
+		return
+	}
+	domain := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("domain")))
+	if domain == "" {
+		http.Error(w, "domain is required", http.StatusBadRequest)
+		return
+	}
+	st, hasStore := s.publicFolderMailStore()
+	if !hasStore {
+		http.Error(w, "mail-enabled public folders unavailable", http.StatusNotImplemented)
+		return
+	}
+	cfg, found, err := st.GetPublicFolderMailConfig(domain, fid)
+	if err != nil {
+		s.fail(w, "could not read public folder mail config", err, http.StatusInternalServerError)
+		return
+	}
+	if !found {
+		http.Error(w, "mail config not found", http.StatusNotFound)
+		return
+	}
+	writeJSON(w, cfg)
+}
+
+type publicFolderMailRESTIn struct {
+	Domain           string   `json:"domain"`
+	PrimaryEmail     string   `json:"primary_email"`
+	DisplayName      string   `json:"display_name"`
+	Aliases          []string `json:"aliases"`
+	Enabled          *bool    `json:"enabled"`
+	RequireAuth      *bool    `json:"require_auth"`
+	HiddenFromGAL    *bool    `json:"hidden_from_gal"`
+	CopySentToFolder *bool    `json:"copy_sent_to_folder"`
+	SendAsUsers      []string `json:"send_as_users"`
+}
+
+func (s *Server) handleSetPublicFolderMailREST(w http.ResponseWriter, r *http.Request) {
+	fid, ok := parsePathInt64(w, r, "fid", "folder id")
+	if !ok {
+		return
+	}
+	var in publicFolderMailRESTIn
+	if !decodePublicJSON(w, r, &in) {
+		return
+	}
+	st, hasStore := s.publicFolderMailStore()
+	if !hasStore {
+		http.Error(w, "mail-enabled public folders unavailable", http.StatusNotImplemented)
+		return
+	}
+	domain := strings.ToLower(strings.TrimSpace(in.Domain))
+	if !s.publicFolderExistsInDomain(domain, fid) {
+		http.Error(w, "public folder not found", http.StatusNotFound)
+		return
+	}
+	cfg := buildPFMailConfigFromREST(domain, fid, in)
+	saved, err := st.SetPublicFolderMailConfig(cfg)
+	if err != nil {
+		s.fail(w, "invalid public folder mail config", err, http.StatusBadRequest)
+		return
+	}
+	s.recordAudit(r, directory.AuditEvent{
+		Category: "directory", Action: "public_folder.mail_set", TargetType: "public_folder",
+		Target: strconv.FormatInt(fid, 10), DetailsJSON: encodeSanitizedDetails(map[string]any{"domain": domain, "primary_email": saved.PrimaryEmail}),
+	})
+	writeJSON(w, saved)
+}
+
+func buildPFMailConfigFromREST(domain string, fid int64, in publicFolderMailRESTIn) directory.PublicFolderMailConfig {
+	enabled := true
+	if in.Enabled != nil {
+		enabled = *in.Enabled
+	}
+	requireAuth := true
+	if in.RequireAuth != nil {
+		requireAuth = *in.RequireAuth
+	}
+	hidden := false
+	if in.HiddenFromGAL != nil {
+		hidden = *in.HiddenFromGAL
+	}
+	copySent := false
+	if in.CopySentToFolder != nil {
+		copySent = *in.CopySentToFolder
+	}
+	return directory.PublicFolderMailConfig{
+		DomainName:       domain,
+		FolderID:         fid,
+		PrimaryEmail:     in.PrimaryEmail,
+		DisplayName:      in.DisplayName,
+		Aliases:          in.Aliases,
+		Enabled:          enabled,
+		RequireAuth:      requireAuth,
+		HiddenFromGAL:    hidden,
+		CopySentToFolder: copySent,
+		SendAsUsers:      in.SendAsUsers,
+	}
+}
+
+func (s *Server) publicFolderExistsInDomain(domain string, fid int64) bool {
+	if domain == "" || fid < int64(mapi.PublicFIDUnassignedStart) {
+		return false
+	}
+	folders, err := s.pub.Folders(domain)
+	if err != nil {
+		return false
+	}
+	for i := range folders {
+		if folders[i].ID == fid {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) handleDeletePublicFolderMailREST(w http.ResponseWriter, r *http.Request) {
+	fid, ok := parsePathInt64(w, r, "fid", "folder id")
+	if !ok {
+		return
+	}
+	domain := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("domain")))
+	if domain == "" {
+		http.Error(w, "domain is required", http.StatusBadRequest)
+		return
+	}
+	st, hasStore := s.publicFolderMailStore()
+	if !hasStore {
+		http.Error(w, "mail-enabled public folders unavailable", http.StatusNotImplemented)
+		return
+	}
+	deleted, err := st.DeletePublicFolderMailConfig(domain, fid)
+	if err != nil {
+		s.fail(w, "could not delete public folder mail config", err, http.StatusInternalServerError)
+		return
+	}
+	if !deleted {
+		http.Error(w, "mail config not found", http.StatusNotFound)
+		return
+	}
+	writeJSON(w, map[string]bool{"deleted": true})
+}
+
+func (s *Server) handleUISetPublicFolderMail(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.uiAuthorized(w, r); !ok {
+		return
+	}
+	domain := strings.ToLower(strings.TrimSpace(r.PostFormValue("domain")))
+	fid, fidErr := strconv.ParseInt(r.PostFormValue("fid"), 10, 64)
+	errMsg := ""
+	st, hasStore := s.publicFolderMailStore()
+	switch {
+	case !hasStore:
+		errMsg = "publicFolders.mailFailed"
+	case fidErr != nil || !s.publicFolderExistsInDomain(domain, fid):
+		errMsg = "publicFolders.mailFailed"
+	default:
+		cfg := directory.PublicFolderMailConfig{
+			DomainName:       domain,
+			FolderID:         fid,
+			PrimaryEmail:     r.PostFormValue("primary_email"),
+			DisplayName:      r.PostFormValue("display_name"),
+			Aliases:          splitCSVList(r.PostFormValue("aliases")),
+			Enabled:          r.PostFormValue("enabled") == "1",
+			RequireAuth:      r.PostFormValue("require_auth") == "1",
+			HiddenFromGAL:    r.PostFormValue("hidden_from_gal") == "1",
+			CopySentToFolder: r.PostFormValue("copy_sent_to_folder") == "1",
+			SendAsUsers:      splitCSVList(r.PostFormValue("send_as_users")),
+		}
+		if _, err := st.SetPublicFolderMailConfig(cfg); err != nil {
+			errMsg = s.notice("publicFolders.mailFailed", err)
+		}
+	}
+	s.renderPublicPanel(w, r, domain, csrfCookieValue(r), errMsg)
+}
+
+func (s *Server) handleUIDeletePublicFolderMail(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.uiAuthorized(w, r); !ok {
+		return
+	}
+	domain := strings.ToLower(strings.TrimSpace(r.PostFormValue("domain")))
+	fid, fidErr := strconv.ParseInt(r.PostFormValue("fid"), 10, 64)
+	errMsg := ""
+	if st, hasStore := s.publicFolderMailStore(); !hasStore || fidErr != nil {
+		errMsg = "publicFolders.mailFailed"
+	} else if _, err := st.DeletePublicFolderMailConfig(domain, fid); err != nil {
+		errMsg = s.notice("publicFolders.mailFailed", err)
+	}
+	s.renderPublicPanel(w, r, domain, csrfCookieValue(r), errMsg)
 }

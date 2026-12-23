@@ -548,7 +548,17 @@
     "rename": "Rename",
     "renamePlaceholder": "New folder name",
     "renameFailed": "Could not rename folder.",
-    "badParent": "Parent folder is not valid."
+    "badParent": "Parent folder is not valid.",
+    "mailPrimary": "Primary SMTP address",
+    "mailAliases": "Aliases (comma-separated)",
+    "mailSendAs": "Send As users (comma-separated)",
+    "mailEnabled": "Mail-enabled",
+    "mailRequireAuth": "Require sender authentication",
+    "mailCopySent": "Copy Sent As replies into folder",
+    "mailHiddenGAL": "Hide from GAL",
+    "mailSave": "Save mail settings",
+    "mailDisable": "Disable mail",
+    "mailFailed": "Could not update public folder mail settings."
   },
   "roles": {
     "title": "Roles",

@@ -22,6 +22,7 @@ type publicFolderJSON struct {
 	ID                 int64  `json:"id"`
 	ParentID           *int64 `json:"parent_id,omitempty"`
 	Name               string `json:"name"`
+	Email              string `json:"email,omitempty"`
 	Total              int    `json:"total"`
 	Unread             int    `json:"unread"`
 	Rights             uint32 `json:"rights"`
@@ -91,6 +92,7 @@ func (s *Server) visiblePublicFolders(email string, readSet map[int64]bool) []pu
 		return folders
 	}
 	user := strings.ToLower(email)
+	mailMap := s.publicFolderMailEmails(publicOwner(email))
 	for _, f := range all {
 		rights, rErr := st.ResolvePermission(f.ID, user)
 		if rErr != nil {
@@ -101,9 +103,29 @@ func (s *Server) visiblePublicFolders(email string, readSet map[int64]bool) []pu
 			continue
 		}
 		total, unread := publicFolderCounts(st, f.ID, readSet)
-		folders = append(folders, buildPublicFolderJSON(f.ID, f.ParentID, f.DisplayName, total, unread, rights))
+		row := buildPublicFolderJSON(f.ID, f.ParentID, f.DisplayName, total, unread, rights)
+		row.Email = mailMap[f.ID]
+		folders = append(folders, row)
 	}
 	return folders
+}
+
+func (s *Server) publicFolderMailEmails(domain string) map[int64]string {
+	st, ok := s.accounts.(directory.PublicFolderMailStore)
+	if !ok {
+		return nil
+	}
+	cfgs, err := st.ListPublicFolderMailConfigs(domain)
+	if err != nil {
+		return nil
+	}
+	out := make(map[int64]string, len(cfgs))
+	for i := range cfgs {
+		if cfgs[i].Enabled {
+			out[cfgs[i].FolderID] = cfgs[i].PrimaryEmail
+		}
+	}
+	return out
 }
 
 func (s *Server) remoteVisiblePublicFolders(nodeID int, email string, readSet map[int64]bool) []publicFolderJSON {
@@ -115,10 +137,13 @@ func (s *Server) remoteVisiblePublicFolders(nodeID int, email string, readSet ma
 		logError("public-folder-remote-visible", err, logging.Fields{"user": email, "node_id": nodeID})
 		return []publicFolderJSON{}
 	}
+	mailMap := s.publicFolderMailEmails(domain)
 	folders := make([]publicFolderJSON, 0, len(resp.Folders))
 	for _, f := range resp.Folders {
 		total, unread := s.remotePublicCounts(nodeID, domain, email, f.ID, readSet)
-		folders = append(folders, buildPublicFolderJSON(f.ID, f.ParentID, f.DisplayName, total, unread, f.Rights))
+		row := buildPublicFolderJSON(f.ID, f.ParentID, f.DisplayName, total, unread, f.Rights)
+		row.Email = mailMap[f.ID]
+		folders = append(folders, row)
 	}
 	return folders
 }

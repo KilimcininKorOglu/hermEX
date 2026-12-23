@@ -1482,6 +1482,7 @@ func (s *Server) handleGetIdentities(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	addrs := []string{c.Email}
+	callerIDs := []string{c.Email}
 	if id, isID := s.accounts.(directory.Identifier); isID {
 		list, err := id.Identities(c.Email)
 		if err != nil {
@@ -1495,6 +1496,16 @@ func (s *Server) handleGetIdentities(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			addrs = append(addrs, a)
+			callerIDs = append(callerIDs, a)
+		}
+	}
+	if pf, isPF := s.accounts.(directory.PublicFolderMailSendAs); isPF {
+		pfList, err := pf.ListSendAsPublicFolders(c.Email, callerIDs)
+		if err != nil {
+			logError("identities-public-folders", err, logging.Fields{"user": c.Email})
+		}
+		for i := range pfList {
+			addrs = append(addrs, pfList[i].PrimaryEmail)
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"identities": addrs})

@@ -115,7 +115,11 @@ UNION
 SELECT 'a masked email' FROM masked_emails WHERE email = ?
 UNION
 SELECT 'a spam trap' FROM spam_traps WHERE address = ?
-LIMIT 1`, alias, alias, alias, alias, alias).Scan(&kind)
+UNION
+SELECT 'a public folder address' FROM public_folder_mail_configs WHERE primary_email = ?
+UNION
+SELECT 'a public folder alias' FROM public_folder_mail_aliases WHERE address = ?
+LIMIT 1`, alias, alias, alias, alias, alias, alias, alias).Scan(&kind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -140,7 +144,11 @@ UNION
 SELECT 'a masked email' FROM masked_emails WHERE email = ?
 UNION
 SELECT 'a spam trap' FROM spam_traps WHERE address = ?
-LIMIT 1`, addr, addr, addr, addr).Scan(&kind)
+UNION
+SELECT 'a public folder address' FROM public_folder_mail_configs WHERE primary_email = ?
+UNION
+SELECT 'a public folder alias' FROM public_folder_mail_aliases WHERE address = ?
+LIMIT 1`, addr, addr, addr, addr, addr, addr).Scan(&kind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
