@@ -190,6 +190,7 @@ func (d *mtaDaemon) wireDelivery() {
 	mta.EnableJournaling(d.dir, d.cfg.Hostname, d.logger)
 	mta.EnableDLP(d.dir, d.cfg.ModerationPath, d.cfg.Hostname, d.logger)
 	mta.EnableSensitivity(d.dir, d.logger)
+	mta.EnableVERP(d.dir, d.cfg.KeyWrapSecret(), d.cfg.Hostname, d.logger)
 	mta.EnablePublicFolderDelivery(d.cfg, d.logger)
 	mta.EnableAntiBEC(d.dir, d.logger)
 	mta.EnablePriorityLanes(d.dir, d.logger)
@@ -217,6 +218,7 @@ func (d *mtaDaemon) wireDelivery() {
 	// drains it, so its maintenance failures are recorded here.
 	spool.Logger = d.logger
 	d.spool = spool
+	mta.SetVERPDelivery(d.dir, d.spool)
 	mta.EnableSMIMELifecycle(d.dir, d.dir, []byte(d.cfg.WebmailSecret), d.logger)
 	fwd, err := newForwarding(d.cfg, d.dir, d.logger)
 	if err != nil {
@@ -748,6 +750,9 @@ func (d *mtaDaemon) onRelayGiveUp(it relay.Item, cause error) error {
 	d.emitRelayWebhook(directory.WebhookEventMailBounced, it, map[string]any{
 		"reason": cause.Error(),
 	})
+	if mta.HandleRelayGiveUpVERP(it.From, cause, time.Now()) {
+		return nil
+	}
 	if !mta.NotifyFailureWanted(it.Notify) || it.From == "" {
 		return nil
 	}
@@ -922,6 +927,20 @@ func runSpamTrapPruneOnce(d *mtaDaemon, guard func() (func(), bool)) {
 		d.logger.Emit(logging.Event{Level: logging.LevelError, Subsystem: logging.MTA, Name: "routing_matrix.prune.fail", Err: rmErr.Error()})
 	} else if prunedRM > 0 {
 		d.logger.Info(logging.MTA, "routing_matrix.pruned", logging.Fields{"pruned_hits": prunedRM})
+	}
+	runVERPPruneOnce(d, now)
+}
+
+func runVERPPruneOnce(d *mtaDaemon, now time.Time) {
+	vCfg, _, vErr := d.dir.GetVERPBounceSettings()
+	if vErr != nil {
+		return
+	}
+	evCutoff := now.Add(-time.Duration(vCfg.EventRetentionDays) * 24 * time.Hour).Unix()
+	if pEnv, pEv, pErr := d.dir.PruneVERPData(now.Unix(), evCutoff); pErr != nil {
+		d.logger.Emit(logging.Event{Level: logging.LevelError, Subsystem: logging.MTA, Name: "verp.prune.fail", Err: pErr.Error()})
+	} else if pEnv > 0 || pEv > 0 {
+		d.logger.Info(logging.MTA, "verp.pruned", logging.Fields{"pruned_envelopes": pEnv, "pruned_events": pEv})
 	}
 }
 

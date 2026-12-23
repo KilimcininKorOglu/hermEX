@@ -75,6 +75,7 @@
     "spamTraps": "Spam tuzakları ve honeypot",
     "ipDefense": "IP savunma ve tarpit",
     "sensitivityLabels": "Duyarlılık etiketleri",
+    "verpBounce": "VERP bounce yönetimi",
     "routingMatrix": "Yönlendirme matrisi",
     "spamHistory": "Spam geçmişi",
     "senderAccess": "Gönderen izin/engel",

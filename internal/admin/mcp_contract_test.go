@@ -597,6 +597,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runMailboxAuditToolContracts()
 	env.runIPDefenseToolContracts()
 	env.runSensitivityLabelToolContracts()
+	env.runVERPToolContracts()
 
 	for i := range listRes.Tools {
 		tl := listRes.Tools[i]
@@ -4419,4 +4420,27 @@ func (e *contractEnv) runSensitivityLabelToolContracts() {
 		e.t.Fatalf("update_sensitivity_label unexpected: %s", raw)
 	}
 	e.callOK("delete_sensitivity_label", map[string]any{"id": labelID})
+}
+
+func (e *contractEnv) runVERPToolContracts() {
+	e.t.Helper()
+	if raw := e.callOK("show_verp_settings", nil); !strings.Contains(raw, "hard_bounce_threshold") {
+		e.t.Fatalf("show_verp_settings unexpected: %s", raw)
+	}
+	e.callOK("set_verp_settings", map[string]any{"hard_bounce_threshold": 4, "default_action": "mute"})
+	if raw := e.callOK("list_verp_events", map[string]any{"limit": 10}); !strings.Contains(raw, "events") {
+		e.t.Fatalf("list_verp_events unexpected: %s", raw)
+	}
+	if raw := e.callOK("list_verp_members", map[string]any{"limit": 10}); !strings.Contains(raw, "members") {
+		e.t.Fatalf("list_verp_members unexpected: %s", raw)
+	}
+	e.callOK("mute_verp_member", map[string]any{
+		"source_type": "mlist", "source_addr": "news@contract.test", "recipient": "bad@ext.test", "muted": true,
+	})
+	e.callOK("reset_verp_member", map[string]any{
+		"source_type": "mlist", "source_addr": "news@contract.test", "recipient": "bad@ext.test",
+	})
+	if raw := e.callOK("prune_verp", nil); !strings.Contains(raw, "pruned_envelopes") {
+		e.t.Fatalf("prune_verp unexpected: %s", raw)
+	}
 }

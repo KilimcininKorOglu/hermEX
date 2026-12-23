@@ -557,7 +557,11 @@ func (s *Server) deliverOneMailMergeItem(store mailMergeStore, item directory.Ma
 		return
 	}
 	raw = ensureBulkPrecedence(raw)
-	_, keepOwn, err := mta.SendAndRelayWithDLP(s.accounts, s.spool, item.Job.UserEmail, []string{item.Recipient.RecipientEmail}, raw, now, mta.DLPSendOptions{})
+	if s.mailMergeRecipientSuppressed(item.Job.FromAddr, item.Recipient.RecipientEmail) {
+		s.completeMergeLogged(store, item, directory.MailMergeRcptFailed, subj, "suppressed by VERP bounce policy", now.Unix())
+		return
+	}
+	_, keepOwn, err := mta.SendAndRelayWithVERP(s.accounts, s.spool, item.Job.UserEmail, []string{item.Recipient.RecipientEmail}, raw, now, mta.DLPSendOptions{}, directory.VERPSourceMailMerge, item.Job.FromAddr)
 	if err != nil {
 		s.completeMergeLogged(store, item, directory.MailMergeRcptFailed, subj, err.Error(), now.Unix())
 		return
@@ -585,6 +589,28 @@ func ensureBulkPrecedence(raw []byte) []byte {
 	out = append(out, "Precedence: bulk\r\n"...)
 	out = append(out, raw...)
 	return out
+}
+
+type mailMergeVERPStore interface {
+	GetVERPBounceSettings() (directory.VERPBounceSettings, bool, error)
+	IsVERPMemberMuted(sourceType, sourceAddr, recipient string) (bool, error)
+}
+
+func (s *Server) mailMergeRecipientSuppressed(sourceAddr, recipient string) bool {
+	cands := []any{s.accounts, s.auth}
+	for _, cand := range cands {
+		vs, ok := cand.(mailMergeVERPStore)
+		if !ok || vs == nil {
+			continue
+		}
+		cfg, _, err := vs.GetVERPBounceSettings()
+		if err != nil || !cfg.Enabled || !cfg.SuppressMailMerge {
+			return false
+		}
+		muted, mErr := vs.IsVERPMemberMuted(directory.VERPSourceMailMerge, sourceAddr, recipient)
+		return mErr == nil && muted
+	}
+	return false
 }
 
 func (s *Server) fileMergeSentCopy(job directory.MailMergeJob, raw []byte) {

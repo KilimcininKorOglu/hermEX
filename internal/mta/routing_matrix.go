@@ -189,6 +189,7 @@ func (s *session) executeMatrixMList(m routingmatrix.MatchResult, to, notify str
 		}
 	}
 	s.recordExpandedLineage(m.Rule.TargetValue, leaves)
+	s.recordVERPSource(m.Rule.TargetValue, leaves)
 	s.recordMatrixHit(m, to, m.Rule.TargetValue, "expand")
 	return nil
 }

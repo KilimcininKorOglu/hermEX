@@ -624,6 +624,7 @@ func runServe(c *cmdContext) {
 	mta.EnableDLP(dir, cfg.ModerationPath, cfg.Hostname, logger)
 	mta.EnableAntiBEC(dir, logger)
 	mta.EnablePriorityLanes(dir, logger)
+	mta.EnableVERP(dir, cfg.KeyWrapSecret(), cfg.Hostname, logger)
 	mta.EnableSMIMELifecycle(dir, dir, []byte(cfg.WebmailSecret), logger)
 	mta.EnableMessageTrace(dir, cfg.NodeIDValue(), "admin", logger)
 	mta.EnableClusterDelivery(router, cfg.InternalPodSecretBytes(), logger)

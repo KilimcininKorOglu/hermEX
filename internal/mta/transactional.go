@@ -29,6 +29,8 @@ type submissionOpts struct {
 	skipMailboxChecks bool
 	priority          int
 	prioritySet       bool
+	verpSourceType    string
+	verpSourceAddr    string
 }
 
 func (s *session) tryAuthTransactionalKey(username, password string) (handled, ok bool) {

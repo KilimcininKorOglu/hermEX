@@ -158,6 +158,8 @@ type session struct {
 	matrixDropped   bool
 	matrixRelayPrio *int
 	moderatedLists  []moderatedListHold
+	verpSources     map[string]string
+	verpEnvelopes   []directory.VERPEnvelope
 }
 
 // addForward adds an external recipient a local domain relays this message to.
@@ -479,6 +481,7 @@ func (s *session) Rcpt(to string, params smtp.RcptParams) error {
 				}
 			}
 			s.recordExpandedLineage(to, leaves)
+			s.recordVERPSource(to, leaves)
 			return nil
 		}
 	}
@@ -535,6 +538,9 @@ func (s *session) routeUnmatchedRecipient(to, notify, orcpt string) error {
 		return s.routeResolvedCatchAll(t)
 	}
 	if handled, err := s.srsBounce(to); handled {
+		return err
+	}
+	if handled, err := s.verpBounce(to); handled {
 		return err
 	}
 	if s.authUser == "" {
@@ -774,23 +780,35 @@ func (s *session) Data(r io.Reader) error {
 	case avHandled:
 		return nil // quarantined: 250 to the sender, nothing filed or relayed
 	}
+	if s.onlyVERPBounces() {
+		s.processVERPBounces(raw, received)
+		return nil
+	}
+	sc, raw, rejectErr := s.scoreAndStripInbound(raw, received)
+	if rejectErr != nil {
+		return rejectErr
+	}
+	if handled, err := s.applySessionPolicyGates(&sc, &raw, received); handled {
+		return err
+	}
+	return s.deliverAcceptedSession(raw, sc, avInfo, received)
+}
+
+func (s *session) scoreAndStripInbound(raw []byte, received time.Time) (scoring, []byte, error) {
 	sc := s.scoreInbound(raw, received)
 	if s.spamTrapForced {
 		forceSpamTrapVerdict(&sc)
 	}
 	s.traceAntispam(sc, received)
 	if sc.verdict.DMARCSMTPReject {
-		return &smtp.PermError{Message: "5.7.1 message rejected due to DMARC policy"}
+		return sc, raw, &smtp.PermError{Message: "5.7.1 message rejected due to DMARC policy"}
 	}
 	if s.authUser == "" {
 		sc.raw = stripUntrustedSensitivityHeaders(antibec.StripUntrustedHeaders(dlp.StripUntrustedDLPHeaders(journal.StripUntrustedJournalHeaders(sc.raw))))
 		sc.original = stripUntrustedSensitivityHeaders(antibec.StripUntrustedHeaders(dlp.StripUntrustedDLPHeaders(journal.StripUntrustedJournalHeaders(sc.original))))
 		raw = sc.original
 	}
-	if handled, err := s.applySessionPolicyGates(&sc, &raw, received); handled {
-		return err
-	}
-	return s.deliverAcceptedSession(raw, sc, avInfo, received)
+	return sc, raw, nil
 }
 
 func (s *session) applySessionPolicyGates(sc *scoring, raw *[]byte, received time.Time) (bool, error) {
@@ -838,6 +856,7 @@ func (s *session) deliverAcceptedSession(raw []byte, sc scoring, avInfo sieve.Vi
 	// without deferrals or hard rejections.
 	s.ingestReports(raw, received, sc)
 	s.journalSession(sc.original, received)
+	s.processVERPBounces(raw, received)
 	return nil
 }
 
@@ -1231,21 +1250,40 @@ func (s *session) queueRelay(raw []byte, received time.Time) error {
 		enqueue = s.spool.EnqueueForwardWithOptions
 	}
 	prio := s.transactionalQueuePriority(raw)
-	err := enqueueRelayTargetsEncrypted(s.from, s.relayTargets, raw, func(batch []relay.DSNRecipient, body []byte) error {
-		return enqueue(s.from, s.ret, s.envid, batch, body, received, relay.EnqueueOptions{RequireTLS: s.requireTLS, MTPriority: prio})
-	})
-	if err != nil {
-		traceRelayQueued(s.traceIDs, relayAddrs(s.relayTargets), s.requireTLS, s.authUser == "", err, received)
-		if strings.Contains(err.Error(), "required recipient encryption key") {
-			return &smtp.PermError{Message: "5.7.1 " + err.Error()}
+	verpRcpts, plainRcpts := splitVERPTargets(s.relayTargets, s.verpSources)
+	if len(plainRcpts) > 0 {
+		err := enqueueRelayTargetsEncrypted(s.from, plainRcpts, raw, func(batch []relay.DSNRecipient, body []byte) error {
+			return enqueue(s.from, s.ret, s.envid, batch, body, received, relay.EnqueueOptions{RequireTLS: s.requireTLS, MTPriority: prio})
+		})
+		if err != nil {
+			return s.handleQueueRelayError(err, received)
 		}
-		s.logger.Emit(logging.Event{Level: logging.LevelError, Subsystem: logging.MTA, Name: "relay.fail", User: s.authUser, RemoteAddr: s.remoteAddr, Fields: logging.Fields{"from": s.from, "recipients": len(s.relayTargets)}, Err: err.Error()})
-		// The spool is a local database; a write failure is transient, so defer.
-		return &smtp.TempError{Message: "4.3.0 could not queue the message, please retry later"}
+	}
+	for _, rcpt := range verpRcpts {
+		src := s.verpSources[strings.ToLower(strings.TrimSpace(rcpt.Addr))]
+		envFrom := s.from
+		if minted, ok := mintVERPAddress(directory.VERPSourceMList, src, rcpt.Addr, domainPart(src), s.from, received); ok {
+			envFrom = minted
+		}
+		err := enqueueRelayTargetsEncrypted(s.from, []relay.DSNRecipient{rcpt}, raw, func(batch []relay.DSNRecipient, body []byte) error {
+			return enqueue(envFrom, s.ret, s.envid, batch, body, received, relay.EnqueueOptions{RequireTLS: s.requireTLS, MTPriority: prio})
+		})
+		if err != nil {
+			return s.handleQueueRelayError(err, received)
+		}
 	}
 	traceRelayQueued(s.traceIDs, relayAddrs(s.relayTargets), s.requireTLS, s.authUser == "", nil, received)
 	s.logger.Emit(logging.Event{Level: logging.LevelInfo, Subsystem: logging.MTA, Name: "relay.queued", User: s.authUser, RemoteAddr: s.remoteAddr, Fields: logging.Fields{"from": s.from, "recipients": len(s.relayTargets)}})
 	return nil
+}
+
+func (s *session) handleQueueRelayError(err error, received time.Time) error {
+	traceRelayQueued(s.traceIDs, relayAddrs(s.relayTargets), s.requireTLS, s.authUser == "", err, received)
+	if strings.Contains(err.Error(), "required recipient encryption key") {
+		return &smtp.PermError{Message: "5.7.1 " + err.Error()}
+	}
+	s.logger.Emit(logging.Event{Level: logging.LevelError, Subsystem: logging.MTA, Name: "relay.fail", User: s.authUser, RemoteAddr: s.remoteAddr, Fields: logging.Fields{"from": s.from, "recipients": len(s.relayTargets)}, Err: err.Error()})
+	return &smtp.TempError{Message: "4.3.0 could not queue the message, please retry later"}
 }
 
 // queueForwards spools each forward group under its domain: the envelope sender
@@ -1257,13 +1295,34 @@ func (s *session) queueForwards(body []byte, received time.Time) error {
 		from := s.forwarding.ReversePath(s.from, g.domain, received)
 		sealed := s.forwarding.Seal(body, g.domain, received)
 		prio := ResolveOutboundPriority(s.from, s.authUser != "", s.mtPriority, s.mtPrioritySet, g.priority, body)
-		if err := s.spool.EnqueueForwardWithOptions(from, s.ret, s.envid, g.rcpts, sealed, received, relay.EnqueueOptions{RequireTLS: s.requireTLS, MTPriority: prio}); err != nil {
+		if err := s.enqueueForwardGroup(g, from, sealed, prio, received); err != nil {
 			traceRelayQueued(s.traceIDs, relayAddrs(g.rcpts), s.requireTLS, true, err, received)
 			s.logger.Emit(logging.Event{Level: logging.LevelError, Subsystem: logging.MTA, Name: "forward.fail", RemoteAddr: s.remoteAddr, Fields: logging.Fields{"from": s.from, "domain": g.domain, "recipients": len(g.rcpts)}, Err: err.Error()})
 			return &smtp.TempError{Message: "4.3.0 could not queue the message, please retry later"}
 		}
 		traceRelayQueued(s.traceIDs, relayAddrs(g.rcpts), s.requireTLS, true, nil, received)
 		s.logger.Emit(logging.Event{Level: logging.LevelInfo, Subsystem: logging.MTA, Name: "forward.queued", RemoteAddr: s.remoteAddr, Fields: logging.Fields{"from": s.from, "domain": g.domain, "recipients": len(g.rcpts)}})
+	}
+	return nil
+}
+
+func (s *session) enqueueForwardGroup(g forwardGroup, srsFrom string, sealed []byte, prio int, received time.Time) error {
+	opts := relay.EnqueueOptions{RequireTLS: s.requireTLS, MTPriority: prio}
+	verpRcpts, plainRcpts := splitVERPTargets(g.rcpts, s.verpSources)
+	if len(plainRcpts) > 0 {
+		if err := s.spool.EnqueueForwardWithOptions(srsFrom, s.ret, s.envid, plainRcpts, sealed, received, opts); err != nil {
+			return err
+		}
+	}
+	for _, rcpt := range verpRcpts {
+		src := s.verpSources[strings.ToLower(strings.TrimSpace(rcpt.Addr))]
+		envFrom := srsFrom
+		if minted, ok := mintVERPAddress(directory.VERPSourceMList, src, rcpt.Addr, g.domain, s.from, received); ok {
+			envFrom = minted
+		}
+		if err := s.spool.EnqueueForwardWithOptions(envFrom, s.ret, s.envid, []relay.DSNRecipient{rcpt}, sealed, received, opts); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -1286,6 +1345,8 @@ func (s *session) Reset() {
 	s.matrixDropped = false
 	s.matrixRelayPrio = nil
 	s.moderatedLists = nil
+	s.verpSources = nil
+	s.verpEnvelopes = nil
 }
 func (s *session) Logout() error { return nil }
 
@@ -1723,7 +1784,7 @@ func finishSubmissionDeliveryOpts(accounts directory.Accounts, spool *relay.Spoo
 		p := relay.ClampPriority(opts.priority)
 		prio = &p
 	}
-	unresolved, err := relayIfUnresolvedWithPriority(accounts, spool, envelope, leaves, localRaw, relayRaw, received, traceIDs, prio)
+	unresolved, err := relayIfUnresolvedWithVERP(accounts, spool, envelope, leaves, localRaw, relayRaw, received, traceIDs, prio, expandedFrom, opts)
 	if err != nil {
 		return deliverResult{unresolved: append(unresolved, refused...)}, err
 	}
@@ -1731,14 +1792,14 @@ func finishSubmissionDeliveryOpts(accounts directory.Accounts, spool *relay.Spoo
 	return deliverResult{unresolved: append(unresolved, refused...), localRaw: localRaw}, nil
 }
 
-func relayIfUnresolvedWithPriority(accounts directory.Accounts, spool *relay.Spool, envelope string, leaves []string, localRaw, relayRaw []byte, received time.Time, traceIDs map[string]string, rulePrio *int) ([]string, error) {
+func relayIfUnresolvedWithVERP(accounts directory.Accounts, spool *relay.Spool, envelope string, leaves []string, localRaw, relayRaw []byte, received time.Time, traceIDs map[string]string, rulePrio *int, expandedFrom map[string]string, opts submissionOpts) ([]string, error) {
 	unresolved, err := Deliver(accounts, envelope, leaves, localRaw, received)
 	traceDeliveredLeaves(traceIDs, leaves, unresolved, err, received)
 	if err != nil {
 		return unresolved, err
 	}
 	if spool != nil && len(unresolved) > 0 {
-		return relayUnresolvedWithPriority(accounts, spool, envelope, unresolved, relayRaw, received, traceIDs, rulePrio)
+		return relayUnresolvedWithVERP(accounts, spool, envelope, unresolved, relayRaw, received, traceIDs, rulePrio, expandedFrom, opts)
 	}
 	return unresolved, nil
 }
@@ -1796,6 +1857,11 @@ func outgoingCopies(accounts directory.Accounts, from string, raw []byte) (local
 
 func relayUnresolvedWithPriority(accounts directory.Accounts, spool *relay.Spool, from string,
 	unresolved []string, relayRaw []byte, received time.Time, traceIDs map[string]string, rulePrio *int) ([]string, error) {
+	return relayUnresolvedWithVERP(accounts, spool, from, unresolved, relayRaw, received, traceIDs, rulePrio, nil, submissionOpts{})
+}
+
+func relayUnresolvedWithVERP(accounts directory.Accounts, spool *relay.Spool, from string,
+	unresolved []string, relayRaw []byte, received time.Time, traceIDs map[string]string, rulePrio *int, expandedFrom map[string]string, opts submissionOpts) ([]string, error) {
 	var external, stuck []string
 	for _, rcpt := range unresolved {
 		if ext, err := isRelayable(accounts, rcpt); err == nil && ext {
@@ -1808,19 +1874,63 @@ func relayUnresolvedWithPriority(accounts directory.Accounts, spool *relay.Spool
 		return stuck, nil
 	}
 	prio := ResolveOutboundPriority(from, true, 0, false, rulePrio, relayRaw)
-	err := enqueueExternalEncrypted(from, external, relayRaw, func(batch []string, body []byte) error {
-		rcpts := make([]relay.DSNRecipient, len(batch))
-		for i := range batch {
-			rcpts[i] = relay.DSNRecipient{Addr: batch[i]}
-		}
-		return spool.EnqueueDSNWithOptions(from, "", "", rcpts, body, received, relay.EnqueueOptions{MTPriority: prio})
-	})
-	if err != nil {
+	if err := enqueueUnresolvedExternal(spool, from, external, relayRaw, received, prio, expandedFrom, opts); err != nil {
 		traceRelayQueued(traceIDs, external, false, false, err, received)
 		return stuck, err
 	}
 	traceRelayQueued(traceIDs, external, false, false, nil, received)
 	return stuck, nil
+}
+
+func enqueueUnresolvedExternal(spool *relay.Spool, from string, external []string, relayRaw []byte, received time.Time, prio int, expandedFrom map[string]string, opts submissionOpts) error {
+	verpAddrs, plainAddrs := splitSubmissionVERPAddrs(external, expandedFrom, opts)
+	if len(plainAddrs) > 0 {
+		err := enqueueExternalEncrypted(from, plainAddrs, relayRaw, func(batch []string, body []byte) error {
+			rcpts := make([]relay.DSNRecipient, len(batch))
+			for i := range batch {
+				rcpts[i] = relay.DSNRecipient{Addr: batch[i]}
+			}
+			return spool.EnqueueDSNWithOptions(from, "", "", rcpts, body, received, relay.EnqueueOptions{MTPriority: prio})
+		})
+		if err != nil {
+			return err
+		}
+	}
+	for _, item := range verpAddrs {
+		envFrom := from
+		if minted, ok := mintVERPAddress(item.sourceType, item.sourceAddr, item.rcpt, domainPart(item.sourceAddr), from, received); ok {
+			envFrom = minted
+		}
+		err := enqueueExternalEncrypted(from, []string{item.rcpt}, relayRaw, func(batch []string, body []byte) error {
+			rcpts := []relay.DSNRecipient{{Addr: batch[0]}}
+			return spool.EnqueueDSNWithOptions(envFrom, "", "", rcpts, body, received, relay.EnqueueOptions{MTPriority: prio})
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type verpTargetSpec struct {
+	rcpt       string
+	sourceType string
+	sourceAddr string
+}
+
+func splitSubmissionVERPAddrs(external []string, expandedFrom map[string]string, opts submissionOpts) (verpAddrs []verpTargetSpec, plainAddrs []string) {
+	for _, rcpt := range external {
+		if opts.verpSourceType != "" && opts.verpSourceAddr != "" {
+			verpAddrs = append(verpAddrs, verpTargetSpec{rcpt: rcpt, sourceType: opts.verpSourceType, sourceAddr: opts.verpSourceAddr})
+			continue
+		}
+		if src := expandedFrom[strings.ToLower(strings.TrimSpace(rcpt))]; src != "" {
+			verpAddrs = append(verpAddrs, verpTargetSpec{rcpt: rcpt, sourceType: directory.VERPSourceMList, sourceAddr: src})
+			continue
+		}
+		plainAddrs = append(plainAddrs, rcpt)
+	}
+	return verpAddrs, plainAddrs
 }
 
 // applyForwards consults each resolved recipient's mail-forward directive and splits

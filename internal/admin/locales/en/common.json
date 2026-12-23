@@ -75,6 +75,7 @@
     "spamTraps": "Spam traps & honeypot",
     "ipDefense": "IP defense & tarpit",
     "sensitivityLabels": "Sensitivity labels",
+    "verpBounce": "VERP bounce hygiene",
     "routingMatrix": "Routing matrix",
     "spamHistory": "Spam History",
     "senderAccess": "Sender allow/block",

@@ -91,17 +91,27 @@ func (d *SQLDirectory) ExpandMList(listAddr, from string) ([]string, MListResult
 	if err != nil || !found {
 		return nil, MListNone, err
 	}
+	return d.expandMListMembers(id, listType, listPriv, resolvedDomain, from, fromDomain)
+}
 
+func (d *SQLDirectory) expandMListMembers(id int64, listType, listPriv int, resolvedDomain, from, fromDomain string) ([]string, MListResult, error) {
 	chkIntl, res, err := d.checkPostingPrivilege(id, listPriv, resolvedDomain, from, fromDomain)
 	if err != nil || res != MListOK {
 		return nil, res, err
 	}
-
 	members, res, err := d.listMembers(id, listType, resolvedDomain)
 	if err != nil || res != MListOK {
 		return nil, res, err
 	}
-	return d.applyInternalOnly(members, from, chkIntl)
+	out, res, err := d.applyInternalOnly(members, from, chkIntl)
+	if err != nil || res != MListOK {
+		return nil, res, err
+	}
+	filtered, err := d.filterMutedVERPMembersByListID(id, out)
+	if err != nil {
+		return nil, MListNone, err
+	}
+	return filtered, MListOK, nil
 }
 
 // BrowseMListMembers returns a distribution list's direct members (normal

@@ -1,0 +1,111 @@
+{{define "verp_bounce.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head">
+<div><h1>{{t "verpBounce.title"}}</h1><p class="page-desc">{{t "verpBounce.desc"}}</p></div>
+</header>
+
+<div class="stack">
+{{template "notice" .Notice}}
+{{if .Error}}<p class="error">{{t .Error}}</p>{{end}}
+
+{{if .System}}
+<section class="card" id="verp-settings-panel">
+{{template "card-head" (dict "Icon" "settings" "Title" "verpBounce.settingsTitle" "Desc" "verpBounce.settingsDesc")}}
+<form class="form-grid cols-3" method="post" action="/admin/ui/verp-bounce/settings">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label class="check"><input type="checkbox" name="enabled" value="1"{{if .Settings.Enabled}} checked{{end}}> {{t "verpBounce.enabled"}}</label>
+<label class="check"><input type="checkbox" name="notify_list_owner" value="1"{{if .Settings.NotifyListOwner}} checked{{end}}> {{t "verpBounce.notifyOwner"}}</label>
+<label class="check"><input type="checkbox" name="suppress_mail_merge" value="1"{{if .Settings.SuppressMailMerge}} checked{{end}}> {{t "verpBounce.suppressMailMerge"}}</label>
+<label>{{t "verpBounce.threshold"}} <input type="number" name="hard_bounce_threshold" value="{{.Settings.HardBounceThreshold}}" min="1" max="50"></label>
+<label>{{t "verpBounce.windowDays"}} <input type="number" name="window_days" value="{{.Settings.WindowDays}}" min="1" max="365"></label>
+<label>{{t "verpBounce.tokenTTLDays"}} <input type="number" name="token_ttl_days" value="{{.Settings.TokenTTLDays}}" min="1" max="90"></label>
+<label>{{t "verpBounce.retentionDays"}} <input type="number" name="event_retention_days" value="{{.Settings.EventRetentionDays}}" min="1" max="3650"></label>
+<label>{{t "verpBounce.defaultAction"}}
+<select name="default_action">
+<option value="mute"{{if eq .Settings.DefaultAction "mute"}} selected{{end}}>mute</option>
+<option value="remove"{{if eq .Settings.DefaultAction "remove"}} selected{{end}}>remove</option>
+<option value="report_only"{{if eq .Settings.DefaultAction "report_only"}} selected{{end}}>report_only</option>
+</select>
+</label>
+<div class="form-actions"><button type="submit">{{t "verpBounce.saveSettings"}}</button></div>
+</form>
+<form method="post" action="/admin/ui/verp-bounce/prune" class="form-actions">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<button type="submit" class="secondary">{{t "verpBounce.prune"}}</button>
+</form>
+</section>
+{{end}}
+
+<section class="card" id="verp-members-panel">
+{{template "card-head" (dict "Icon" "users" "Title" "verpBounce.membersTitle" "Desc" "verpBounce.membersDesc")}}
+<div class="table-wrap"><table class="grid">
+<thead><tr>
+<th>{{t "verpBounce.colSource"}}</th>
+<th>{{t "verpBounce.colRecipient"}}</th>
+<th>{{t "verpBounce.colCount"}}</th>
+<th>{{t "verpBounce.colStatus"}}</th>
+<th>{{t "verpBounce.colState"}}</th>
+<th>{{t "verpBounce.colActions"}}</th>
+</tr></thead>
+<tbody>
+{{range .Members}}<tr>
+<td><code>{{.SourceType}}</code><div><small>{{.SourceAddr}}</small></div></td>
+<td>{{.Recipient}}</td>
+<td>{{.HardBounceCount}}</td>
+<td><code>{{.LastStatus}}</code><div><small>{{.LastReason}}</small></div></td>
+<td>{{if .Muted}}<span class="badge">{{t "verpBounce.muted"}}</span>{{else if .Removed}}<span class="badge">{{t "verpBounce.removed"}}</span>{{else}}<span class="badge">{{t "verpBounce.active"}}</span>{{end}}</td>
+<td class="actions">{{if $.System}}
+<form method="post" action="/admin/ui/verp-bounce/members/mute">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<input type="hidden" name="source_type" value="{{.SourceType}}">
+<input type="hidden" name="source_addr" value="{{.SourceAddr}}">
+<input type="hidden" name="recipient" value="{{.Recipient}}">
+<input type="hidden" name="muted" value="{{if .Muted}}0{{else}}1{{end}}">
+<button type="submit" class="secondary">{{if .Muted}}{{t "verpBounce.unmute"}}{{else}}{{t "verpBounce.mute"}}{{end}}</button>
+</form>
+<form method="post" action="/admin/ui/verp-bounce/members/reset">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<input type="hidden" name="source_type" value="{{.SourceType}}">
+<input type="hidden" name="source_addr" value="{{.SourceAddr}}">
+<input type="hidden" name="recipient" value="{{.Recipient}}">
+<button type="submit" class="secondary">{{t "verpBounce.reset"}}</button>
+</form>
+{{end}}</td>
+</tr>
+{{else}}<tr><td colspan="6" class="empty">{{t "verpBounce.noMembers"}}</td></tr>
+{{end}}
+</tbody>
+</table></div>
+</section>
+
+<section class="card" id="verp-events-panel">
+{{template "card-head" (dict "Icon" "history" "Title" "verpBounce.eventsTitle" "Desc" "verpBounce.eventsDesc")}}
+<div class="table-wrap"><table class="grid">
+<thead><tr>
+<th>{{t "verpBounce.colSource"}}</th>
+<th>{{t "verpBounce.colRecipient"}}</th>
+<th>{{t "verpBounce.colStatus"}}</th>
+<th>{{t "verpBounce.colKind"}}</th>
+<th>{{t "verpBounce.colAction"}}</th>
+<th>{{t "verpBounce.colDiag"}}</th>
+</tr></thead>
+<tbody>
+{{range .Events}}<tr>
+<td><code>{{.SourceType}}</code><div><small>{{.SourceAddr}}</small></div></td>
+<td>{{.Recipient}}</td>
+<td><code>{{.EnhancedStatus}}</code> ({{.SMTPCode}})</td>
+<td>{{if .IsHard}}{{t "verpBounce.hard"}}{{else}}{{t "verpBounce.soft"}}{{end}}</td>
+<td><code>{{.ActionTaken}}</code></td>
+<td><small>{{.Diagnostic}}</small></td>
+</tr>
+{{else}}<tr><td colspan="6" class="empty">{{t "verpBounce.noEvents"}}</td></tr>
+{{end}}
+</tbody>
+</table></div>
+</section>
+</div>
+</main>
+</div>
+{{template "foot" .}}{{end}}
