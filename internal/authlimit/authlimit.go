@@ -83,8 +83,12 @@ type attempt struct {
 // rebuilding and restarting the affected daemon.
 // attempt tracks failures against a single key.
 type authObserverFunc func(subsystem string, locked bool)
+type authDefenseObserverFunc func(subsystem, addr, account string)
 
-var globalAuthObserver atomic.Pointer[authObserverFunc]
+var (
+	globalAuthObserver atomic.Pointer[authObserverFunc]
+	globalDefenseHook  atomic.Pointer[authDefenseObserverFunc]
+)
 
 // SetGlobalObserver installs an optional callback invoked on login failures and lockouts.
 func SetGlobalObserver(fn func(subsystem string, locked bool)) {
@@ -94,6 +98,16 @@ func SetGlobalObserver(fn func(subsystem string, locked bool)) {
 	}
 	wrapped := authObserverFunc(fn)
 	globalAuthObserver.Store(&wrapped)
+}
+
+// SetDefenseObserver installs an optional callback receiving failed auth client addresses.
+func SetDefenseObserver(fn func(subsystem, addr, account string)) {
+	if fn == nil {
+		globalDefenseHook.Store(nil)
+		return
+	}
+	wrapped := authDefenseObserverFunc(fn)
+	globalDefenseHook.Store(&wrapped)
 }
 
 type Limiter struct {
@@ -200,6 +214,9 @@ func (l *Limiter) Fail(addr, account string) {
 	lockedAcct := l.failKey(accountKey(account), maxFails, "")
 	if p := globalAuthObserver.Load(); p != nil && *p != nil {
 		(*p)(l.subsystemName(), lockedIP || lockedAcct)
+	}
+	if d := globalDefenseHook.Load(); d != nil && *d != nil {
+		(*d)(l.subsystemName(), addr, account)
 	}
 }
 

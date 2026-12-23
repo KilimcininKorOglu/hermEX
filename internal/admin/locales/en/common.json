@@ -73,6 +73,7 @@
     "zap": "Zero-Hour Auto Purge",
     "antibec": "External Banner & Anti-BEC",
     "spamTraps": "Spam traps & honeypot",
+    "ipDefense": "IP defense & tarpit",
     "routingMatrix": "Routing matrix",
     "spamHistory": "Spam History",
     "senderAccess": "Sender allow/block",

@@ -129,7 +129,7 @@ func New(addr string, h http.Handler, tlsSrc TLSSource, logger *logging.Logger, 
 	// a panicking request is still logged with the 500 it answered rather than
 	// vanishing from the log the way net/http's own recovery leaves it.
 	handler := securityHeadersMiddleware(observability.HTTPMiddleware(string(subsystem), logMiddleware(compressMiddleware(
-		rateLimitMiddleware(recoverMiddleware(h, logger, subsystem), limiter, subsystem), logger, subsystem), logger, subsystem)))
+		ipDefenseMiddleware(rateLimitMiddleware(recoverMiddleware(h, logger, subsystem), limiter, subsystem), subsystem), logger, subsystem), logger, subsystem)))
 	if o.frontDoor {
 		handler = stripForwardedFor(handler, o.trustForwarded)
 	}

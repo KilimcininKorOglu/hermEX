@@ -23,6 +23,7 @@ import (
 	"hermex/internal/cluster"
 	"hermex/internal/connlimit"
 	"hermex/internal/directory"
+	"hermex/internal/ipdefense"
 	"hermex/internal/irm"
 	"hermex/internal/lifecycle"
 	"hermex/internal/logging"
@@ -198,6 +199,10 @@ func (e *ew) flush() {
 }
 
 func (s *Server) handle(conn net.Conn) {
+	if _, blocked := ipdefense.CheckBlocked("pop3", conn.RemoteAddr().String()); blocked {
+		s.writeBlockedAndClose(conn)
+		return
+	}
 	_, isTLS := conn.(*tls.Conn)
 	c := &pop3Session{
 		s:     s,
@@ -699,6 +704,19 @@ func writeDotStuffed(w *ew, data []byte) {
 	w.str(".\r\n")
 }
 
+func (s *Server) writeBlockedAndClose(conn net.Conn) {
+	remote := conn.RemoteAddr().String()
+	if err := conn.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		s.logRefusalFailed(remote, err)
+	}
+	if _, err := conn.Write([]byte("-ERR access temporarily blocked\r\n")); err != nil {
+		s.logRefusalFailed(remote, err)
+	}
+	if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+		s.logRefusalFailed(remote, err)
+	}
+}
+
 func (s *Server) verifyCredentials(w *ew, conn net.Conn, user, pass string) (string, bool) {
 	emit := func(level logging.Level, name string, f logging.Fields) {
 		s.Logger.Emit(logging.Event{Level: level, Subsystem: logging.POP3, Name: name, User: user, RemoteAddr: conn.RemoteAddr().String(), Fields: f})
@@ -714,7 +732,10 @@ func (s *Server) verifyCredentials(w *ew, conn net.Conn, user, pass string) (str
 		directory.RecordProtocolLogin(s.Auth, directory.LoginEventInput{Email: user, Protocol: "pop3", AuthMethod: "password", Outcome: directory.LoginOutcomeFailure, ClientIP: addr})
 		if s.Limiter != nil {
 			s.Limiter.Fail(addr, user)
+		} else {
+			ipdefense.RecordFailure(directory.IPDefenseKindAuthFail, "pop3", addr, user)
 		}
+		ipdefense.Tarpit("pop3", directory.IPDefenseKindAuthFail, addr)
 		emit(logging.LevelWarn, "auth.fail", nil)
 		errLine(w, "[AUTH] authentication failed")
 		return "", false

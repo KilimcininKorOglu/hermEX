@@ -19,6 +19,7 @@ import (
 	"hermex/internal/cluster"
 	"hermex/internal/connlimit"
 	"hermex/internal/directory"
+	"hermex/internal/ipdefense"
 	"hermex/internal/irm"
 	"hermex/internal/lifecycle"
 	"hermex/internal/logging"
@@ -245,6 +246,9 @@ func (c *conn) closeStore(event string, st *objectstore.Store) {
 }
 
 func (s *Server) handle(nc net.Conn) {
+	if s.rejectIfIPBlocked(nc) {
+		return
+	}
 	c := &conn{srv: s, bw: bufio.NewWriter(nc), state: stateNotAuth, nc: nc}
 	c.resetReader(nc)
 	if _, ok := nc.(*tls.Conn); ok {
@@ -261,7 +265,10 @@ func (s *Server) handle(nc net.Conn) {
 	c.event(logging.LevelInfo, "conn.accept", logging.Fields{"tls": c.isTLS})
 	c.untagged("OK [CAPABILITY %s] hermEX IMAP4rev1 ready", c.caps())
 	c.flush()
+	c.serveLoop()
+}
 
+func (c *conn) serveLoop() {
 	for c.state != stateLogout {
 		if c.notify != nil && c.rd.br.Buffered() == 0 {
 			if !c.waitForCommandOrNotify() {
@@ -733,6 +740,26 @@ func decodeSASLPlain(b64 string) (user, pass string, ok bool) {
 
 // finishAuth validates credentials and, on success, opens the user's store and
 // enters the authenticated state.
+func (s *Server) rejectIfIPBlocked(nc net.Conn) bool {
+	if _, blocked := ipdefense.CheckBlocked("imap", remoteHost(nc)); !blocked {
+		return false
+	}
+	s.writeBlockedAndClose(nc)
+	return true
+}
+
+func (s *Server) writeBlockedAndClose(nc net.Conn) {
+	if err := nc.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		s.logRefusalFailed(remoteHost(nc), err)
+	}
+	if _, err := nc.Write([]byte("* BYE hermEX: access temporarily blocked\r\n")); err != nil {
+		s.logRefusalFailed(remoteHost(nc), err)
+	}
+	if err := nc.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+		s.logRefusalFailed(remoteHost(nc), err)
+	}
+}
+
 func (c *conn) finishAuth(tag, user, pass string) {
 	// Throttle online guessing: a client that has piled up failed logins, or an
 	// account that has, is refused before the password is even checked, until the
@@ -749,7 +776,10 @@ func (c *conn) finishAuth(tag, user, pass string) {
 		directory.RecordProtocolLogin(c.srv.Auth, directory.LoginEventInput{Email: user, Protocol: "imap", AuthMethod: "password", Outcome: directory.LoginOutcomeFailure, ClientIP: host})
 		if c.srv.Limiter != nil {
 			c.srv.Limiter.Fail(host, user)
+		} else {
+			ipdefense.RecordFailure(directory.IPDefenseKindAuthFail, "imap", host, user)
 		}
+		ipdefense.Tarpit("imap", directory.IPDefenseKindAuthFail, host)
 		// Log the attempted login (an identifier, useful for spotting brute force);
 		// never the password.
 		c.srv.Logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.IMAP, Name: "auth.fail", User: user, RemoteAddr: host})

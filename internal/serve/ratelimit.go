@@ -7,8 +7,10 @@ import (
 
 	"hermex/internal/clientnet"
 	"hermex/internal/httplimit"
+	"hermex/internal/ipdefense"
 	"hermex/internal/logging"
 	"hermex/internal/observability"
+	"strings"
 )
 
 // clientKey is the client the limiter counts a request against (clientnet.Key):
@@ -42,6 +44,21 @@ func stripForwardedFor(h http.Handler, trust func(*http.Request) bool) http.Hand
 // authenticated user: this middleware runs before any handler has verified
 // credentials, so keying on a claimed identity would let anyone exhaust another
 // account's budget by sending requests in its name.
+func ipDefenseMiddleware(h http.Handler, subsystem logging.Subsystem) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		if p == "/healthz" || p == "/metrics" || strings.HasPrefix(p, "/_internal/cluster/") {
+			h.ServeHTTP(w, r)
+			return
+		}
+		if _, blocked := ipdefense.CheckBlocked(string(subsystem), ClientAddr(r)); blocked {
+			http.Error(w, "access temporarily blocked", http.StatusForbidden)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
 func rateLimitMiddleware(h http.Handler, limiter *httplimit.Limiter, subsystem logging.Subsystem) http.Handler {
 	if limiter == nil {
 		return h

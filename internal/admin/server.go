@@ -17,6 +17,7 @@ import (
 	"hermex/internal/directory"
 	"hermex/internal/easpolicy"
 	"hermex/internal/expgrants"
+	"hermex/internal/ipdefense"
 	"hermex/internal/ldapauth"
 	"hermex/internal/logging"
 	"hermex/internal/observability"
@@ -1891,6 +1892,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerSecurityCenterRoutes(mux)
 	s.registerOffboardingRoutes(mux)
 	s.registerMailboxAuditRoutes(mux)
+	s.registerIPDefenseRoutes(mux)
 	s.registerTransactionalRoutes(mux)
 	s.registerConditionalAccessRoutes(mux)
 	s.registerApprovalRoutes(mux)
@@ -1965,6 +1967,8 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		s.recordAdminLogin(r, req.Login, "password", directory.LoginOutcomeFailure)
 		s.limiter.Fail(addr, req.Login)
+		s.noteAdminUserEnum(addr, req.Login)
+		ipdefense.Tarpit("admin", directory.IPDefenseKindAuthFail, addr)
 		http.Error(w, "invalid credentials", http.StatusUnauthorized)
 		return
 	}
@@ -2006,6 +2010,12 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 // can sign in; the returned roles remain the legacy tier grants for the response.
 // ok is false alike for wrong credentials, an unknown user, and a non-admin; err
 // is set only for an infrastructure failure.
+func (s *Server) noteAdminUserEnum(addr, login string) {
+	if _, found, uErr := s.dir.UserID(login); uErr == nil && !found {
+		ipdefense.RecordFailure(directory.IPDefenseKindWebUserEnum, "admin", addr, login)
+	}
+}
+
 func (s *Server) authAdmin(login, password string) (uid int64, roles []directory.AdminRole, ok bool, err error) {
 	if _, authed := s.dir.Authenticate(login, password); !authed {
 		return 0, nil, false, nil

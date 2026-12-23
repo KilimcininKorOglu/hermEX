@@ -1,0 +1,172 @@
+{{define "ip_defense.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head">
+<div><h1>{{t "ipDefense.title"}}</h1><p class="page-desc">{{t "ipDefense.desc"}}</p></div>
+{{if .System}}
+<div class="page-actions">
+<form method="post" action="/admin/ui/ip-defense/prune">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<button type="submit" class="btn secondary">{{t "ipDefense.pruneBtn"}}</button>
+</form>
+</div>
+{{end}}
+</header>
+
+<div class="stack">
+{{template "notice" .Notice}}
+{{if .Error}}<p class="error">{{t .Error}}</p>{{end}}
+
+{{if .Stats}}
+<section class="stats">
+<article class="stat"><span class="num">{{.Stats.ActiveBans}}</span><span class="label">{{t "ipDefense.statActiveBans"}}</span></article>
+<article class="stat"><span class="num">{{.Stats.PermanentBans}}</span><span class="label">{{t "ipDefense.statPermanentBans"}}</span></article>
+<article class="stat"><span class="num">{{.Stats.AllowlistCount}}</span><span class="label">{{t "ipDefense.statAllowlist"}}</span></article>
+<article class="stat"><span class="num">{{.Stats.Fails24h}}</span><span class="label">{{t "ipDefense.statFails24h"}}</span></article>
+<article class="stat"><span class="num">{{.Stats.Bans24h}}</span><span class="label">{{t "ipDefense.statBans24h"}}</span></article>
+<article class="stat"><span class="num">{{.Stats.Blocks24h}}</span><span class="label">{{t "ipDefense.statBlocks24h"}}</span></article>
+</section>
+{{end}}
+
+{{if .System}}
+{{template "ip-defense-settings-panel" .}}
+{{end}}
+
+<section class="card">
+{{template "card-head" (dict "Icon" "ban" "Title" "ipDefense.bansTitle" "Desc" "ipDefense.bansDesc")}}
+{{if .System}}
+<form class="form-grid cols-3" method="post" action="/admin/ui/ip-defense/bans">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label>{{t "ipDefense.target"}} <input type="text" name="target" placeholder="203.0.113.10 / 198.51.100.0/24" required></label>
+<label>{{t "ipDefense.ttlSeconds"}} <input type="number" name="ttl_seconds" value="3600" min="30"></label>
+<label>{{t "ipDefense.reason"}} <input type="text" name="reason" placeholder="{{t "ipDefense.reasonPlaceholder"}}"></label>
+<label class="check"><input type="checkbox" name="permanent" value="1"> {{t "ipDefense.permanent"}}</label>
+<div class="form-actions"><button type="submit">{{t "ipDefense.addBan"}}</button></div>
+</form>
+{{end}}
+<div class="table-wrap"><table class="grid">
+<thead><tr>
+<th>{{t "ipDefense.colTarget"}}</th>
+<th>{{t "ipDefense.colSource"}}</th>
+<th>{{t "ipDefense.colLevel"}}</th>
+<th>{{t "ipDefense.colHits"}}</th>
+<th>{{t "ipDefense.colReason"}}</th>
+<th>{{t "ipDefense.colExpires"}}</th>
+<th>{{t "ipDefense.colActions"}}</th>
+</tr></thead>
+<tbody>
+{{range .Bans}}<tr>
+<td><code>{{.Target}}</code></td>
+<td><span class="badge">{{.Source}}</span></td>
+<td>{{.EscalationLevel}}</td>
+<td>{{.HitCount}}</td>
+<td>{{.Reason}}</td>
+<td>{{if .Permanent}}{{t "ipDefense.permanent"}}{{else}}{{.ExpiresAt}}{{end}}</td>
+<td>{{if $.System}}
+<form method="post" action="/admin/ui/ip-defense/bans/{{.ID}}/delete">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<button type="submit" class="btn secondary">{{t "ipDefense.unban"}}</button>
+</form>
+{{end}}</td>
+</tr>
+{{else}}<tr><td colspan="7" class="empty">{{t "ipDefense.noBans"}}</td></tr>
+{{end}}
+</tbody>
+</table></div>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "shield-check" "Title" "ipDefense.allowlistTitle" "Desc" "ipDefense.allowlistDesc")}}
+{{if .System}}
+<form class="form-grid cols-3" method="post" action="/admin/ui/ip-defense/allowlist">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label>{{t "ipDefense.target"}} <input type="text" name="target" placeholder="198.51.100.0/24" required></label>
+<label>{{t "ipDefense.note"}} <input type="text" name="note" placeholder="{{t "ipDefense.notePlaceholder"}}"></label>
+<div class="form-actions"><button type="submit">{{t "ipDefense.addAllow"}}</button></div>
+</form>
+{{end}}
+<div class="table-wrap"><table class="grid">
+<thead><tr>
+<th>{{t "ipDefense.colTarget"}}</th>
+<th>{{t "ipDefense.colNote"}}</th>
+<th>{{t "ipDefense.colBy"}}</th>
+<th>{{t "ipDefense.colActions"}}</th>
+</tr></thead>
+<tbody>
+{{range .Allowlist}}<tr>
+<td><code>{{.Target}}</code></td>
+<td>{{.Note}}</td>
+<td>{{.CreatedBy}}</td>
+<td>{{if $.System}}
+<form method="post" action="/admin/ui/ip-defense/allowlist/{{.ID}}/delete">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<button type="submit" class="btn secondary">{{t "ipDefense.remove"}}</button>
+</form>
+{{end}}</td>
+</tr>
+{{else}}<tr><td colspan="4" class="empty">{{t "ipDefense.noAllowlist"}}</td></tr>
+{{end}}
+</tbody>
+</table></div>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "history" "Title" "ipDefense.eventsTitle" "Desc" "ipDefense.eventsDesc")}}
+<div class="table-wrap"><table class="grid">
+<thead><tr>
+<th>{{t "ipDefense.colTime"}}</th>
+<th>{{t "ipDefense.colClient"}}</th>
+<th>{{t "ipDefense.colProtocol"}}</th>
+<th>{{t "ipDefense.colKind"}}</th>
+<th>{{t "ipDefense.colAction"}}</th>
+<th>{{t "ipDefense.colUser"}}</th>
+<th>{{t "ipDefense.colReason"}}</th>
+</tr></thead>
+<tbody>
+{{range .Events}}<tr>
+<td class="nowrap">{{template "when" .Time}}</td>
+<td><code>{{.ClientKey}}</code></td>
+<td><code>{{.Protocol}}</code></td>
+<td><code>{{.Kind}}</code></td>
+<td><span class="badge">{{.Action}}</span></td>
+<td>{{.TargetUser}}</td>
+<td>{{.Reason}}</td>
+</tr>
+{{else}}<tr><td colspan="7" class="empty">{{t "ipDefense.noEvents"}}</td></tr>
+{{end}}
+</tbody>
+</table></div>
+</section>
+</div>
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "ip-defense-settings-panel"}}<section class="card" id="ip-defense-settings-panel">
+{{template "card-head" (dict "Icon" "settings" "Title" "ipDefense.settingsTitle" "Desc" "ipDefense.settingsDesc")}}
+{{template "notice" .Notice}}
+<form class="form-grid cols-3" hx-post="/admin/ui/ip-defense/settings" hx-target="#ip-defense-settings-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label class="check full"><input type="checkbox" name="enabled" value="1"{{if .Settings.Enabled}} checked{{end}}> {{t "ipDefense.enabled"}}</label>
+<label>{{t "ipDefense.authFailThreshold"}} <input type="number" name="auth_fail_threshold" value="{{.Settings.AuthFailThreshold}}" min="1"></label>
+<label>{{t "ipDefense.rcptEnumThreshold"}} <input type="number" name="rcpt_enum_threshold" value="{{.Settings.RcptEnumThreshold}}" min="1"></label>
+<label>{{t "ipDefense.vrfyEnumThreshold"}} <input type="number" name="vrfy_enum_threshold" value="{{.Settings.VrfyEnumThreshold}}" min="1"></label>
+<label>{{t "ipDefense.webEnumThreshold"}} <input type="number" name="web_enum_threshold" value="{{.Settings.WebEnumThreshold}}" min="1"></label>
+<label>{{t "ipDefense.windowSeconds"}} <input type="number" name="window_seconds" value="{{.Settings.WindowSeconds}}" min="10"></label>
+<label>{{t "ipDefense.retentionDays"}} <input type="number" name="event_retention_days" value="{{.Settings.EventRetentionDays}}" min="1"></label>
+<label>{{t "ipDefense.banStep1"}} <input type="number" name="ban_step1_seconds" value="{{.Settings.BanStep1Seconds}}" min="30"></label>
+<label>{{t "ipDefense.banStep2"}} <input type="number" name="ban_step2_seconds" value="{{.Settings.BanStep2Seconds}}" min="30"></label>
+<label>{{t "ipDefense.banStep3"}} <input type="number" name="ban_step3_seconds" value="{{.Settings.BanStep3Seconds}}" min="30"></label>
+<label>{{t "ipDefense.escalationWindowHours"}} <input type="number" name="ban_escalation_window_hours" value="{{.Settings.BanEscalationWindowHours}}" min="1"></label>
+<label>{{t "ipDefense.tarpitBaseMS"}} <input type="number" name="tarpit_base_ms" value="{{.Settings.TarpitBaseMS}}" min="0"></label>
+<label>{{t "ipDefense.tarpitMaxMS"}} <input type="number" name="tarpit_max_ms" value="{{.Settings.TarpitMaxMS}}" min="0"></label>
+<label>{{t "ipDefense.tarpitMaxConcurrent"}} <input type="number" name="tarpit_max_concurrent" value="{{.Settings.TarpitMaxConcurrent}}" min="1"></label>
+<div class="checks full">
+<label class="check"><input type="checkbox" name="tarpit_enabled" value="1"{{if .Settings.TarpitEnabled}} checked{{end}}> {{t "ipDefense.tarpitEnabled"}}</label>
+<label class="check"><input type="checkbox" name="exempt_loopback" value="1"{{if .Settings.ExemptLoopback}} checked{{end}}> {{t "ipDefense.exemptLoopback"}}</label>
+<label class="check"><input type="checkbox" name="exempt_private" value="1"{{if .Settings.ExemptPrivate}} checked{{end}}> {{t "ipDefense.exemptPrivate"}}</label>
+</div>
+<div class="full"><button type="submit">{{t "ipDefense.saveSettings"}}</button></div>
+</form>
+</section>{{end}}

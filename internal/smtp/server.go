@@ -22,6 +22,7 @@ import (
 
 	"hermex/internal/connlimit"
 	"hermex/internal/directory"
+	"hermex/internal/ipdefense"
 	"hermex/internal/lifecycle"
 	"hermex/internal/logging"
 	"hermex/internal/netline"
@@ -279,6 +280,10 @@ var commandTable = map[string]func(*smtpConn, string) bool{
 
 func (s *Server) handle(conn net.Conn) {
 	remote := conn.RemoteAddr().String()
+	if _, blocked := ipdefense.CheckBlocked("smtp", remote); blocked {
+		s.rejectBlockedConn(conn, remote)
+		return
+	}
 	sess, err := s.Backend.NewSession(remote)
 	if err != nil {
 		s.Logger.Emit(logging.Event{
@@ -413,10 +418,26 @@ func (c *smtpConn) cmdEHLO(arg string) bool {
 	return true
 }
 
+func (s *Server) rejectBlockedConn(conn net.Conn, remote string) {
+	if err := conn.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		s.logRefusalFailed(remote, err)
+	}
+	w := &ew{out: bufio.NewWriter(conn)}
+	reply(w, 421, s.hostname()+" access temporarily blocked")
+	if w.err != nil {
+		s.logRefusalFailed(remote, w.err)
+	}
+	if cerr := conn.Close(); cerr != nil && !errors.Is(cerr, net.ErrClosed) {
+		s.logRefusalFailed(remote, cerr)
+	}
+}
+
 func (c *smtpConn) cmdAUTH(arg string) bool {
 	if c.srv.handleAuth(c.w, c.tp, arg, c.sess, c.tls, c.canAuth) {
 		c.authed = true
+		return true
 	}
+	ipdefense.Tarpit("smtp", directory.IPDefenseKindAuthFail, c.remote)
 	return true
 }
 
@@ -607,6 +628,7 @@ func (c *smtpConn) cmdRCPT(arg string) bool {
 		return true
 	}
 	if err := c.sess.Rcpt(addr, rcptDSN); err != nil {
+		c.noteRcptRejection(addr, err)
 		replySessionErr(c.w, err, c.logInternal)
 		return true
 	}
@@ -765,7 +787,21 @@ func (c *smtpConn) cmdQUIT(string) bool {
 // cmdVRFY answers RFC 5321 §3.5.1/§7.3: never confirm or deny a specific address
 // (that is user enumeration). The privacy-preserving 252 promises only to accept
 // and attempt delivery; a 250 or 550 would leak whether the mailbox exists.
-func (c *smtpConn) cmdVRFY(string) bool {
+func (c *smtpConn) noteRcptRejection(addr string, err error) {
+	pe, ok := errors.AsType[*PermError](err)
+	if !ok {
+		return
+	}
+	low := strings.ToLower(pe.Message)
+	if strings.Contains(low, "no such user") || strings.Contains(low, "relay denied") {
+		ipdefense.RecordFailure(directory.IPDefenseKindSMTPRcptEnum, "smtp", c.remote, addr)
+		ipdefense.Tarpit("smtp", directory.IPDefenseKindSMTPRcptEnum, c.remote)
+	}
+}
+
+func (c *smtpConn) cmdVRFY(arg string) bool {
+	ipdefense.RecordFailure(directory.IPDefenseKindSMTPEnum, "smtp", c.remote, strings.TrimSpace(arg))
+	ipdefense.Tarpit("smtp", directory.IPDefenseKindSMTPEnum, c.remote)
 	c.reply(252, "2.1.5 Cannot VRFY user, but will accept message and attempt delivery")
 	return true
 }
@@ -773,7 +809,9 @@ func (c *smtpConn) cmdVRFY(string) bool {
 // cmdEXPN answers RFC 5321 §3.5.2/§7.3: mailing-list expansion is disabled (an
 // address-harvesting vector); 502 marks it recognized but not implemented
 // (§4.2.4), not the 500 of an unknown command.
-func (c *smtpConn) cmdEXPN(string) bool {
+func (c *smtpConn) cmdEXPN(arg string) bool {
+	ipdefense.RecordFailure(directory.IPDefenseKindSMTPEnum, "smtp", c.remote, strings.TrimSpace(arg))
+	ipdefense.Tarpit("smtp", directory.IPDefenseKindSMTPEnum, c.remote)
 	c.reply(502, "5.5.1 EXPN not available")
 	return true
 }

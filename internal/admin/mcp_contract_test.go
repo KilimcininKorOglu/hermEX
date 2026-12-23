@@ -595,6 +595,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runApprovalToolContracts()
 	env.runOffboardingToolContracts()
 	env.runMailboxAuditToolContracts()
+	env.runIPDefenseToolContracts()
 
 	for i := range listRes.Tools {
 		tl := listRes.Tools[i]
@@ -4352,4 +4353,36 @@ func (e *contractEnv) runQuickStepAndCategoryToolContracts() {
 	if catRaw := e.callOK("list_user_categories", map[string]any{"email": "alice@contract.test"}); !strings.Contains(catRaw, "Contract Cat") {
 		e.t.Fatalf("list_user_categories missing item: %s", catRaw)
 	}
+}
+
+func (e *contractEnv) runIPDefenseToolContracts() {
+	e.t.Helper()
+	if raw := e.callOK("show_ip_defense_settings", nil); !strings.Contains(raw, "auth_fail_threshold") {
+		e.t.Fatalf("show_ip_defense_settings unexpected: %s", raw)
+	}
+	e.callOK("set_ip_defense_settings", map[string]any{"auth_fail_threshold": 12, "tarpit_enabled": true})
+	if raw := e.callOK("get_ip_defense_stats", nil); !strings.Contains(raw, "active_bans") {
+		e.t.Fatalf("get_ip_defense_stats unexpected: %s", raw)
+	}
+	banID := unmarshalJSONID(e.t, e.callOK("ban_ip", map[string]any{"target": "203.0.113.0/24", "ttl_seconds": 300, "reason": "contract"}), "ban_ip")
+	if raw := e.callOK("list_ip_bans", map[string]any{"include_expired": true}); !strings.Contains(raw, "203.0.113.0/24") {
+		e.t.Fatalf("list_ip_bans missing CIDR: %s", raw)
+	}
+	if raw := e.callOK("test_ip_defense", map[string]any{"ip": "203.0.113.42", "kind": "auth_fail"}); !strings.Contains(raw, `"blocked":true`) {
+		e.t.Fatalf("test_ip_defense expected blocked: %s", raw)
+	}
+	allowID := unmarshalJSONID(e.t, e.callOK("add_ip_allowlist", map[string]any{"target": "203.0.113.42", "note": "contract"}), "add_ip_allowlist")
+	if raw := e.callOK("list_ip_allowlist", nil); !strings.Contains(raw, "203.0.113.42") {
+		e.t.Fatalf("list_ip_allowlist missing entry: %s", raw)
+	}
+	if raw := e.callOK("test_ip_defense", map[string]any{"ip": "203.0.113.42"}); !strings.Contains(raw, `"exempt":true`) {
+		e.t.Fatalf("test_ip_defense expected allowlist override: %s", raw)
+	}
+	e.callOK("delete_ip_allowlist", map[string]any{"id": allowID})
+	e.callOK("unban_ip", map[string]any{"id": banID})
+	if raw := e.callOK("list_ip_defense_events", map[string]any{"limit": 10}); !strings.Contains(raw, "events") {
+		e.t.Fatalf("list_ip_defense_events unexpected: %s", raw)
+	}
+	e.callOK("prune_ip_defense", nil)
+	e.callOK("set_ip_defense_settings", map[string]any{"auth_fail_threshold": 15, "tarpit_enabled": true})
 }

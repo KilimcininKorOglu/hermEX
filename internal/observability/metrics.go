@@ -77,6 +77,11 @@ type metricSet struct {
 	spamTrapBayes         *prometheus.CounterVec
 	spamTrapBlocks        *prometheus.CounterVec
 	routingMatrixMatches  *prometheus.CounterVec
+	ipDefenseFails        *prometheus.CounterVec
+	ipDefenseBans         *prometheus.CounterVec
+	ipDefenseBlocks       *prometheus.CounterVec
+	ipDefenseTarpits      *prometheus.CounterVec
+	ipDefenseActiveBans   prometheus.Gauge
 }
 
 func initRegistry() (*prometheus.Registry, *metricSet) {
@@ -298,6 +303,26 @@ func newMetricSet(r *prometheus.Registry) *metricSet {
 			Name: "hermex_routing_matrix_matches_total",
 			Help: "Total recipient routing matrix rule matches grouped by target type and action.",
 		}, []string{"target_type", "action"}),
+		ipDefenseFails: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "hermex_ip_defense_failures_total",
+			Help: "Total IP defense failure events grouped by protocol and kind.",
+		}, []string{"protocol", "kind"}),
+		ipDefenseBans: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "hermex_ip_defense_bans_total",
+			Help: "Total automatic IP/CIDR bans grouped by protocol and kind.",
+		}, []string{"protocol", "kind"}),
+		ipDefenseBlocks: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "hermex_ip_defense_blocks_total",
+			Help: "Total blocked connections or requests from banned IPs grouped by protocol.",
+		}, []string{"protocol"}),
+		ipDefenseTarpits: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "hermex_ip_defense_tarpits_total",
+			Help: "Total tarpit delays applied grouped by protocol and kind.",
+		}, []string{"protocol", "kind"}),
+		ipDefenseActiveBans: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "hermex_ip_defense_active_bans",
+			Help: "Current number of active IP/CIDR bans in the local snapshot.",
+		}),
 	}
 	registerMetricSet(r, ms)
 	return ms
@@ -320,6 +345,7 @@ func registerMetricSet(r *prometheus.Registry, ms *metricSet) {
 		ms.smimeEnrollmentsTotal, ms.gatewayEncryptTotal, ms.smimeExpiringCerts,
 		ms.relayLaneDeliveries, ms.relayLaneQueueDepth,
 		ms.spamTrapHits, ms.spamTrapBayes, ms.spamTrapBlocks, ms.routingMatrixMatches,
+		ms.ipDefenseFails, ms.ipDefenseBans, ms.ipDefenseBlocks, ms.ipDefenseTarpits, ms.ipDefenseActiveBans,
 	)
 }
 
@@ -662,4 +688,21 @@ func RecordSpamTrapBlock(kind string) {
 func RecordRoutingMatrixMatch(targetType, action string) {
 	_, ms := initRegistry()
 	ms.routingMatrixMatches.WithLabelValues(nonEmptyLabel(targetType), nonEmptyLabel(action)).Inc()
+}
+
+// RecordIPDefenseEvent updates Prometheus metrics for IP defense callbacks.
+func RecordIPDefenseEvent(event, protocol, kind string, activeBans int64) {
+	_, ms := initRegistry()
+	switch event {
+	case "fail":
+		ms.ipDefenseFails.WithLabelValues(nonEmptyLabel(protocol), nonEmptyLabel(kind)).Inc()
+	case "ban":
+		ms.ipDefenseBans.WithLabelValues(nonEmptyLabel(protocol), nonEmptyLabel(kind)).Inc()
+	case "block":
+		ms.ipDefenseBlocks.WithLabelValues(nonEmptyLabel(protocol)).Inc()
+	case "tarpit":
+		ms.ipDefenseTarpits.WithLabelValues(nonEmptyLabel(protocol), nonEmptyLabel(kind)).Inc()
+	case "snapshot":
+		ms.ipDefenseActiveBans.Set(float64(activeBans))
+	}
 }

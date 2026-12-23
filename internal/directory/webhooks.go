@@ -50,6 +50,8 @@ const (
 	WebhookEventBECDetected                  = "security.bec.detected"
 	WebhookEventSecuritySpamTrapHit          = "security.spam_trap.hit"
 	WebhookEventSecuritySpamTrapBlocked      = "security.spam_trap.blocked"
+	WebhookEventSecurityIPBanned             = "security.ip.banned"
+	WebhookEventSecurityIPUnbanned           = "security.ip.unbanned"
 	WebhookEventDirectoryUserCreated         = "directory.user.created"
 	WebhookEventDirectoryUserUpdated         = "directory.user.updated"
 	WebhookEventDirectoryUserDeleted         = "directory.user.deleted"
@@ -99,6 +101,8 @@ func AllWebhookEventTypes() []string {
 		WebhookEventBECDetected,
 		WebhookEventSecuritySpamTrapHit,
 		WebhookEventSecuritySpamTrapBlocked,
+		WebhookEventSecurityIPBanned,
+		WebhookEventSecurityIPUnbanned,
 		WebhookEventDirectoryUserCreated,
 		WebhookEventDirectoryUserUpdated,
 		WebhookEventDirectoryUserDeleted,

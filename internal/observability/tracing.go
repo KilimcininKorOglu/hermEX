@@ -28,6 +28,7 @@ import (
 	"hermex/internal/authlimit"
 	"hermex/internal/buildinfo"
 	"hermex/internal/directory"
+	"hermex/internal/ipdefense"
 	"hermex/internal/logging"
 	"hermex/internal/ssrfguard"
 )
@@ -291,8 +292,16 @@ func StartDaemon(ctx context.Context, service string, src SettingsSource, logger
 			RecordAuthLockout(sub)
 		}
 	})
+	authlimit.SetDefenseObserver(func(sub, addr, account string) {
+		ipdefense.RecordFailure(directory.IPDefenseKindAuthFail, sub, addr, account)
+	})
+	ipdefense.SetObserver(RecordIPDefenseEvent)
 	if src == nil {
 		return func() {}
+	}
+	stopDefense := func() {}
+	if store, ok := src.(ipdefense.Store); ok {
+		stopDefense = ipdefense.StartDaemon(ctx, service, store, logger)
 	}
 	applySettingsOnce(ctx, service, src, logger)
 	go runMaintenanceLoop(ctx, service, src, logger)
@@ -301,6 +310,7 @@ func StartDaemon(ctx context.Context, service string, src SettingsSource, logger
 		stopFlush = StartTLSObservatoryFlusher(ctx, store, logger)
 	}
 	return func() {
+		stopDefense()
 		stopFlush()
 		if err := globalTracer.Shutdown(context.Background()); err != nil && logger != nil {
 			logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.Subsystem(service), Name: "observability.shutdown_fail", Err: err.Error()})

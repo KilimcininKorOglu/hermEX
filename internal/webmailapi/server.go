@@ -12,6 +12,7 @@ import (
 	"hermex/internal/authlimit"
 	"hermex/internal/directory"
 	"hermex/internal/federation"
+	"hermex/internal/ipdefense"
 	"hermex/internal/logging"
 	"hermex/internal/mailprivacy"
 	"hermex/internal/mapi"
@@ -864,6 +865,8 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		s.recordWebmailLogin(r, req.Email, "password", directory.LoginOutcomeFailure)
 		s.limiter.Fail(addr, req.Email)
+		s.noteWebUserEnum(addr, req.Email)
+		ipdefense.Tarpit("webmail", directory.IPDefenseKindAuthFail, addr)
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid credentials"})
 		return
 	}
@@ -875,6 +878,18 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	// barred account leaves nothing behind. 403 rather than 401: the identity is
 	// established, the authorization is not.
 	s.finishWebmailPasswordLogin(w, r, addr, loginUser, mbox)
+}
+
+func (s *Server) noteWebUserEnum(addr, email string) {
+	lookup, ok := s.auth.(interface {
+		UserID(string) (int64, bool, error)
+	})
+	if !ok {
+		return
+	}
+	if _, found, err := lookup.UserID(email); err == nil && !found {
+		ipdefense.RecordFailure(directory.IPDefenseKindWebUserEnum, "webmail", addr, email)
+	}
 }
 
 func (s *Server) finishWebmailPasswordLogin(w http.ResponseWriter, r *http.Request, addr, loginUser, mbox string) {

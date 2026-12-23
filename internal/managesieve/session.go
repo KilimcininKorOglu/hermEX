@@ -10,9 +10,11 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"time"
 
 	"hermex/internal/cluster"
 	"hermex/internal/directory"
+	"hermex/internal/ipdefense"
 	"hermex/internal/logging"
 	"hermex/internal/objectstore"
 	"hermex/internal/observability"
@@ -41,6 +43,10 @@ type conn struct {
 }
 
 func (s *Server) handle(nc net.Conn) {
+	if _, blocked := ipdefense.CheckBlocked("sieve", remoteAddrStr(nc)); blocked {
+		s.writeBlockedAndClose(nc)
+		return
+	}
 	c := &conn{
 		srv:   s,
 		nc:    nc,
@@ -429,10 +435,26 @@ func (c *conn) checkAuthAllowed(user string) bool {
 	return true
 }
 
-func (c *conn) recordAuthFailure(user string) {
-	if c.srv.Limiter != nil {
-		c.srv.Limiter.Fail(remoteAddrStr(c.nc), user)
+func (s *Server) writeBlockedAndClose(nc net.Conn) {
+	if err := nc.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		s.Logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.Sieve, Name: "conn.block_fail", RemoteAddr: remoteAddrStr(nc), Err: err.Error()})
 	}
+	if _, err := nc.Write([]byte("BYE \"Access temporarily blocked\"\r\n")); err != nil {
+		s.Logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.Sieve, Name: "conn.block_fail", RemoteAddr: remoteAddrStr(nc), Err: err.Error()})
+	}
+	if err := nc.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+		s.Logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.Sieve, Name: "conn.block_fail", RemoteAddr: remoteAddrStr(nc), Err: err.Error()})
+	}
+}
+
+func (c *conn) recordAuthFailure(user string) {
+	addr := remoteAddrStr(c.nc)
+	if c.srv.Limiter != nil {
+		c.srv.Limiter.Fail(addr, user)
+	} else {
+		ipdefense.RecordFailure(directory.IPDefenseKindAuthFail, "sieve", addr, user)
+	}
+	ipdefense.Tarpit("sieve", directory.IPDefenseKindAuthFail, addr)
 }
 
 func (c *conn) recordAuthSuccess(user string) {
