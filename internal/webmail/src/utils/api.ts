@@ -216,6 +216,7 @@ export interface Mail {
   structuredCards?: MailStructuredCards // Extracted schema.org JSON-LD / Microdata summary cards
   voting?: MailVotingInfo // Exchange voting buttons (PidLidVerbStream) metadata and summary
   irm?: MailIRM // Effective Information Rights Management license and watermark metadata
+  sensitivityLabel?: MailSensitivity // Enterprise sensitivity label and watermark metadata
   external?: boolean
   becAlert?: string
   becReason?: string
@@ -800,6 +801,8 @@ interface SendMailRequest {
   votingOptions?: string[]
   votingSendBehavior?: 'auto' | 'prompt'
   irmTemplateId?: string
+  sensitivityLabelId?: string
+  attachmentLabels?: string[]
   sourceMessageId?: string
   responseAction?: 'reply' | 'reply_all' | 'forward'
 }
@@ -825,6 +828,41 @@ export interface MailIRM {
   watermarkEnabled: boolean
   watermarkText?: string
   watermarkOpacity: number
+}
+
+export interface MailSensitivity {
+  labelId: string
+  name: string
+  description?: string
+  level: number
+  color: string
+  externalPolicy: string
+  autoEncryptMode: string
+  watermarkEnabled: boolean
+  watermarkText?: string
+  watermarkOpacity: number
+}
+
+export interface SensitivityLabelItem {
+  labelId: string
+  name: string
+  description?: string
+  level: number
+  color: string
+  mapiSensitivity: number
+  irmTemplateId?: string
+  autoEncryptMode: string
+  watermarkEnabled: boolean
+  externalPolicy: string
+  isBuiltin?: boolean
+}
+
+export interface SensitivityLabelsResponse {
+  enabled: boolean
+  requireLabel: boolean
+  defaultLabelId?: string
+  autoEncryptEnabled: boolean
+  labels: SensitivityLabelItem[]
 }
 
 export interface IRMTemplateItem {
@@ -902,6 +940,7 @@ export interface CalendarEvent {
   reminderMinutes?: number // reminder lead time in minutes (VALARM); absent/0 = none
   busyStatus?: number // PidLidBusyStatus: 0=free, 1=tentative, 2=busy, 3=oof, 4=working elsewhere
   sensitivity?: number // PR_SENSITIVITY: 0=normal, 2=private, 3=confidential
+  sensitivityLabelId?: string // Enterprise sensitivity label UUID
   categories?: string[] // PidNameKeywords, the shared category list
   tracking?: { email: string; response: number }[] // per-attendee PidLidResponseStatus: 0=none, 2=tentative, 3=accepted, 4=declined
   // Set on the rows a windowed listing expands a series into: the instance's
@@ -2855,6 +2894,10 @@ class API {
 
   async getIRMTemplates(): Promise<IRMTemplatesResponse> {
     return this.get<IRMTemplatesResponse>('/irm/templates')
+  }
+
+  async getSensitivityLabels(): Promise<SensitivityLabelsResponse> {
+    return this.get<SensitivityLabelsResponse>('/sensitivity-labels')
   }
 
   async getConversationAttachments(id: string): Promise<ConversationAttachmentsResponse> {
@@ -4929,6 +4972,7 @@ export interface DocumentPreviewResult {
   contacts?: DocumentPreviewVCFContact[]
   onlyoffice?: DocumentPreviewOnlyOffice
   irm?: MailIRM
+  sensitivityLabel?: MailSensitivity
 }
 
 export interface GalleryAttachmentItem {

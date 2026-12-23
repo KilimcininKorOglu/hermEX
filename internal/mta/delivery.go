@@ -776,8 +776,8 @@ func (s *session) Data(r io.Reader) error {
 		return &smtp.PermError{Message: "5.7.1 message rejected due to DMARC policy"}
 	}
 	if s.authUser == "" {
-		sc.raw = antibec.StripUntrustedHeaders(dlp.StripUntrustedDLPHeaders(journal.StripUntrustedJournalHeaders(sc.raw)))
-		sc.original = antibec.StripUntrustedHeaders(dlp.StripUntrustedDLPHeaders(journal.StripUntrustedJournalHeaders(sc.original)))
+		sc.raw = stripUntrustedSensitivityHeaders(antibec.StripUntrustedHeaders(dlp.StripUntrustedDLPHeaders(journal.StripUntrustedJournalHeaders(sc.raw))))
+		sc.original = stripUntrustedSensitivityHeaders(antibec.StripUntrustedHeaders(dlp.StripUntrustedDLPHeaders(journal.StripUntrustedJournalHeaders(sc.original))))
 		raw = sc.original
 	}
 	if handled, err := s.applySessionPolicyGates(&sc, &raw, received); handled {
@@ -1643,6 +1643,9 @@ func deliverAndRelayWithOptions(accounts directory.Accounts, spool *relay.Spool,
 	leaves, dests := applyForwardsWithLineage(accounts, leaves, forwardedFrom)
 	leaves = append(leaves, dests...)
 	leaves = applyWorkspaceCopiesWithLineage(accounts, from, leaves, forwardedFrom)
+	if err := checkSubmissionRequireLabel(raw); err != nil {
+		return deliverResult{unresolved: append(leaves, refused...)}, err
+	}
 	nextRaw, dlpHandled, dlpErr := applySubmissionDLPWithTrace(accounts, spool, from, from, leaves, raw, received, opts.dlp, traceIDs)
 	if dlpErr != nil {
 		return deliverResult{unresolved: append(leaves, refused...)}, dlpErr
@@ -1660,6 +1663,13 @@ func finishSubmissionDeliveryOpts(accounts directory.Accounts, spool *relay.Spoo
 	mxPlan := applySubmissionRoutingMatrix(accounts, from, leaves, raw, received)
 	leaves = mxPlan.kept
 	refused = append(refused, mxPlan.refused...)
+	for _, rcpt := range leaves {
+		upd, sErr := applySensitivityForRuleItem(accounts, from, rcpt, "", false, raw, received)
+		if sErr != nil {
+			return deliverResult{unresolved: append(leaves, refused...)}, sErr
+		}
+		raw = upd
+	}
 	leaves = applySubmissionInboundRoutes(accounts, from, leaves, raw, received)
 	localRaw, relayRaw := outgoingCopies(accounts, from, raw)
 	localRaw, relayRaw, sigErr := applySubmissionCentralSignatures(accounts, from, leaves, localRaw, relayRaw, received)

@@ -53,7 +53,7 @@ import {
 } from "@/components/ui/dialog"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
-import api, { SenderIdentity, DiagnosticEntry, Contact as ContactType, MailAttachment, SignatureEntry, TemplateEntry, Mail as MailMessage, CalendarEvent, Task, Note, type CentralSignaturePreview, type DLPCheckResult, type IRMTemplateItem, type SendMailResponse } from "@/utils/api"
+import api, { SenderIdentity, DiagnosticEntry, Contact as ContactType, MailAttachment, SignatureEntry, TemplateEntry, Mail as MailMessage, CalendarEvent, Task, Note, type CentralSignaturePreview, type DLPCheckResult, type IRMTemplateItem, type SensitivityLabelItem, type SendMailResponse } from "@/utils/api"
 import { MailTipsBanner, useMailTips } from "@/components/mail-tips-banner"
 import { sanitizeHTML } from "@/utils/sanitize"
 import { canProceedWithDLP, needsDLPPrompt, summarizeDLPMatches } from "@/utils/dlpCheck"
@@ -109,6 +109,7 @@ interface Attachment {
   name: string
   size: number
   file?: File
+  labelId?: string
 }
 
 type RichTextHandle = { getHTML: () => string; setHTML: (html: string) => void }
@@ -547,8 +548,10 @@ function useAttachments() {
   }, [attachFiles])
 
   const remove = (id: string) => setAttachments((prev) => prev.filter((a) => a.id !== id))
+  const setLabel = (id: string, labelId: string) =>
+    setAttachments((prev) => prev.map((a) => (a.id === id ? { ...a, labelId: labelId || undefined } : a)))
 
-  return { attachments, add, attachFiles, remove }
+  return { attachments, add, attachFiles, remove, setLabel }
 }
 
 type Attachments = ReturnType<typeof useAttachments>
@@ -682,6 +685,10 @@ function useMailOptions() {
   const [irmTemplateId, setIrmTemplateId] = useState("")
   const [irmTemplates, setIrmTemplates] = useState<IRMTemplateItem[]>([])
   const [irmEnabled, setIrmEnabled] = useState(false)
+  const [sensitivityLabelId, setSensitivityLabelId] = useState("")
+  const [sensitivityLabels, setSensitivityLabels] = useState<SensitivityLabelItem[]>([])
+  const [sensitivityEnabled, setSensitivityEnabled] = useState(false)
+  const [sensitivityRequired, setSensitivityRequired] = useState(false)
   const [searchParams] = useSearchParams()
   const sourceMessageId = searchParams.get("sourceMessageId") ?? undefined
   const rawRespAction = searchParams.get("responseAction")
@@ -702,7 +709,8 @@ function useMailOptions() {
       api.getSMIMECertificate().catch(() => ({ hasKeys: false as const })),
       api.getOpenPGPKey().catch(() => ({ hasKeys: false as const })),
       api.getIRMTemplates().catch(() => ({ enabled: false, watermarkEnabled: false, templates: [] })),
-    ]).then(([sm, pgp, irmResp]) => {
+      api.getSensitivityLabels().catch(() => ({ enabled: false, requireLabel: false, defaultLabelId: "", autoEncryptEnabled: false, labels: [] })),
+    ]).then(([sm, pgp, irmResp, sensResp]) => {
       if (!alive) return
       const s = !("hasKeys" in sm)
       const p = !("hasKeys" in pgp)
@@ -710,6 +718,10 @@ function useMailOptions() {
       setHasOpenPGP(p)
       setIrmEnabled(irmResp.enabled)
       setIrmTemplates(irmResp.templates)
+      setSensitivityEnabled(sensResp.enabled)
+      setSensitivityRequired(sensResp.requireLabel)
+      setSensitivityLabels(sensResp.labels)
+      if (sensResp.defaultLabelId) setSensitivityLabelId(sensResp.defaultLabelId)
       if (p && !s) setProtocol("openpgp")
     })
     return () => {
@@ -722,6 +734,7 @@ function useMailOptions() {
     readReceipt, setReadReceipt, deliveryReceipt, setDeliveryReceipt,
     votingOptions, setVotingOptions, votingSendBehavior, setVotingSendBehavior,
     irmTemplateId, setIrmTemplateId, irmTemplates, irmEnabled,
+    sensitivityLabelId, setSensitivityLabelId, sensitivityLabels, sensitivityEnabled, sensitivityRequired,
     sourceMessageId, responseAction,
     sign, setSign, encrypt, setEncrypt,
     protocol, setProtocol, attachPublicKey, setAttachPublicKey,
@@ -870,6 +883,11 @@ async function sendPayload(s: ComposeState, senderEmail: string, sendAt: string 
     votingOptions: o.votingOptions.length >= 2 ? o.votingOptions : undefined,
     votingSendBehavior: o.votingOptions.length >= 2 ? o.votingSendBehavior : undefined,
     irmTemplateId: o.irmTemplateId || undefined,
+    sensitivityLabelId: o.sensitivityLabelId || undefined,
+    attachmentLabels: (() => {
+      const labels = s.attachments.map((a) => a.labelId).filter((v): v is string => Boolean(v))
+      return labels.length > 0 ? labels : undefined
+    })(),
     sourceMessageId: o.sourceMessageId,
     responseAction: o.responseAction,
     sendAt,
@@ -1329,7 +1347,7 @@ export function ComposePage() {
         </div>
       )}
 
-      {attachments.attachments.length > 0 && <AttachmentBar attachments={attachments} />}
+      {attachments.attachments.length > 0 && <AttachmentBar attachments={attachments} options={options} />}
 
       <div className="flex items-center justify-between border-t px-4 py-2">
         <ComposeFooterActions attachments={attachments} pickers={pickers} options={options} sender={sender} />
@@ -1806,7 +1824,8 @@ function FormatBar({ richTextMode, onFormat }: { richTextMode: boolean; onFormat
   )
 }
 
-function AttachmentBar({ attachments }: { attachments: Attachments }) {
+function AttachmentBar({ attachments, options }: { attachments: Attachments; options: MailOptions }) {
+  const { t } = useI18n()
   return (
     <div className="border-t px-4 py-2 bg-muted/30">
       <div className="flex flex-wrap gap-2">
@@ -1815,6 +1834,21 @@ function AttachmentBar({ attachments }: { attachments: Attachments }) {
             <Paperclip className="h-4 w-4 text-muted-foreground" />
             <span className="text-sm">{att.name}</span>
             <span className="text-xs text-muted-foreground">({formatSize(att.size)})</span>
+            {options.sensitivityEnabled && options.sensitivityLabels.length > 0 && (
+              <select
+                value={att.labelId ?? ""}
+                onChange={(e) => attachments.setLabel(att.id, e.target.value)}
+                className="rounded border bg-background px-1.5 py-0.5 text-xs"
+                aria-label={t("sensitivity.composeTitle")}
+              >
+                <option value="">{t("sensitivity.noneOption")}</option>
+                {options.sensitivityLabels.map((lbl) => (
+                  <option key={lbl.labelId} value={lbl.labelId}>
+                    {lbl.name}
+                  </option>
+                ))}
+              </select>
+            )}
             <button onClick={() => attachments.remove(att.id)} className="ml-1 rounded-full hover:bg-muted p-0.5">
               <X className="h-3 w-3" />
             </button>
@@ -2214,6 +2248,27 @@ function MailOptionsDialog({ options }: { options: MailOptions }) {
               {t("compose.requestDeliveryReceipt")}
             </label>
           </div>
+          {options.sensitivityEnabled && options.sensitivityLabels.length > 0 && (
+            <div>
+              <p className="mb-2 text-sm font-medium">
+                {t("sensitivity.composeTitle")}
+                {options.sensitivityRequired ? ` (${t("sensitivity.required")})` : ""}
+              </p>
+              <select
+                value={options.sensitivityLabelId}
+                onChange={(e) => options.setSensitivityLabelId(e.target.value)}
+                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                aria-label={t("sensitivity.composeTitle")}
+              >
+                {!options.sensitivityRequired && <option value="">{t("sensitivity.noneOption")}</option>}
+                {options.sensitivityLabels.map((lbl) => (
+                  <option key={lbl.labelId} value={lbl.labelId}>
+                    {lbl.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           {options.irmEnabled && options.irmTemplates.length > 0 && (
             <div>
               <p className="mb-2 text-sm font-medium">{t("irm.composeTitle")}</p>

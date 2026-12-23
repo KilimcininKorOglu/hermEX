@@ -12,6 +12,7 @@ import (
 	"hermex/internal/dlp"
 	"hermex/internal/logging"
 	"hermex/internal/relay"
+	"hermex/internal/sensitivity"
 	"hermex/internal/smtp"
 	"hermex/internal/transportrule"
 )
@@ -144,6 +145,12 @@ func applySubmissionDLPWithTrace(accounts directory.Accounts, spool *relay.Spool
 		return raw, false, nil
 	}
 	traceDLPResult(traceIDs, evalRes, evalRes.Decision, recipients, received)
+	updRaw, sErr := applyDLPSensitivityActions(accounts, from, recipients, evalRes, raw, received)
+	if sErr != nil {
+		recordDLPMatches(cfg, evalRes, from, recipients, subj, "", received)
+		return raw, true, sErr
+	}
+	raw = updRaw
 	reason := strings.TrimSpace(opts.OverrideReason)
 	switch evalRes.Decision {
 	case directory.DLPActionBlock:
@@ -161,6 +168,38 @@ func applySubmissionDLPWithTrace(accounts directory.Accounts, spool *relay.Spool
 	default:
 		return raw, false, nil
 	}
+}
+
+func applyDLPSensitivityActions(accounts directory.Accounts, from string, recipients []string, evalRes dlp.EvalResult, raw []byte, received time.Time) ([]byte, error) {
+	if evalRes.ApplySensitivityLabel == "" && !evalRes.RequireEncryption {
+		return raw, nil
+	}
+	out := raw
+	for _, rcpt := range recipients {
+		upd, err := applySensitivityForRuleItem(accounts, from, rcpt, evalRes.ApplySensitivityLabel, evalRes.RequireEncryption, raw, received)
+		if err != nil {
+			return raw, err
+		}
+		if len(recipients) == 1 {
+			out = upd
+		}
+	}
+	if len(recipients) > 1 && evalRes.ApplySensitivityLabel != "" {
+		return stampLabelOnly(evalRes.ApplySensitivityLabel, raw, received), nil
+	}
+	return out, nil
+}
+
+func stampLabelOnly(labelID string, raw []byte, received time.Time) []byte {
+	cfg := sensitivityCtx.Load()
+	if cfg == nil || cfg.prov == nil {
+		return raw
+	}
+	lbl, ok, err := cfg.prov.GetSensitivityLabelByUUID(labelID)
+	if err != nil || !ok || !lbl.Enabled {
+		return raw
+	}
+	return sensitivity.StampMIMEHeaders(raw, lbl, received)
 }
 
 func handleDLPModerate(cfg *dlpConfig, accounts directory.Accounts, spool *relay.Spool, evalRes dlp.EvalResult, primary dlp.MatchedRule, from, authUser string, recipients []string, subj string, raw []byte, when time.Time) ([]byte, bool, error) {

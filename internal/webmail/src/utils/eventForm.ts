@@ -19,6 +19,7 @@ export interface EventForm {
   reminder: string // "" = none, else a minute offset ("15", "30", "60", ...)
   busyStatus: string // "" = default (busy), else "0".."4" (free/tentative/busy/oof/working elsewhere)
   sensitivity: string // "" = normal, else "2" (private) or "3" (confidential)
+  sensitivityLabelId: string // "" = none, else enterprise sensitivity label UUID
   categories: string[] // selected category names
   sendInvite: boolean // email a METHOD:REQUEST invite to attendees on save
 }
@@ -43,6 +44,7 @@ export function emptyEventForm(): EventForm {
     reminder: "",
     busyStatus: "",
     sensitivity: "",
+    sensitivityLabelId: "",
     categories: [],
     sendInvite: false,
   }
@@ -123,6 +125,7 @@ export function eventFormOf(ev: CalendarEvent): EventForm {
     // stored outside them is left unset so the server keeps it.
     busyStatus: numberText(ev.busyStatus, (n) => n >= 0 && n <= 4),
     sensitivity: numberText(ev.sensitivity, (n) => n > 0),
+    sensitivityLabelId: ev.sensitivityLabelId ?? "",
     categories: ev.categories ?? [],
     sendInvite: false,
   }
@@ -204,6 +207,7 @@ export function movedEventPayload(ev: CalendarEvent, start: Date, end: Date): Ev
     reminderMinutes: ev.reminderMinutes,
     busyStatus: ev.busyStatus,
     sensitivity: ev.sensitivity,
+    sensitivityLabelId: ev.sensitivityLabelId,
     categories: ev.categories,
     timezone: ev.timezone,
   }
@@ -229,6 +233,7 @@ export function eventPayload(form: EventForm, fallbackTimezone: string): EventPa
     reminderMinutes: numberOrUndefined(form.reminder),
     busyStatus: numberOrUndefined(form.busyStatus),
     sensitivity: numberOrUndefined(form.sensitivity),
+    sensitivityLabelId: form.sensitivityLabelId || undefined,
     categories: listOrUndefined(form.categories),
     sendInvite: form.sendInvite || undefined,
     timezone: form.allDay ? undefined : tz,

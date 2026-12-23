@@ -32,6 +32,117 @@ var mappedHeaders = map[string]bool{
 	"disposition-notification-to": true,
 	"x-hermex-irm-template":       true, "x-hermex-irm-owner": true,
 	"x-hermex-irm-expires": true, "x-hermex-irm-policy": true,
+	"x-hermex-sensitivity-label": true, "x-hermex-sensitivity-name": true,
+	"x-hermex-sensitivity-level": true, "x-hermex-sensitivity-warning": true,
+}
+
+var canonicalSensitivityHeaders = []struct {
+	header string
+	prop   string
+}{
+	{"X-Hermex-Sensitivity-Label", "HermexSensitivityLabelID"},
+	{"X-Hermex-Sensitivity-Name", "HermexSensitivityLabelName"},
+	{"X-Hermex-Sensitivity-Level", "HermexSensitivityLevel"},
+}
+
+func promoteSensitivityHeaders(hdr textproto.MIMEHeader, msg *Message, opt Options) error {
+	if opt.Resolver == nil {
+		return nil
+	}
+	valsByProp := collectSensitivityHeaderValues(hdr)
+	if len(valsByProp) == 0 {
+		return nil
+	}
+	var names []mapi.PropertyName
+	var vals []string
+	for _, spec := range canonicalSensitivityHeaders {
+		if v := valsByProp[spec.prop]; v != "" {
+			names = append(names, mapi.PropertyName{Kind: mapi.MnidString, GUID: mapi.PsPublicStrings, Name: spec.prop})
+			vals = append(vals, v)
+		}
+	}
+	ids, err := opt.Resolver(true, names)
+	if err != nil {
+		return err
+	}
+	for i, id := range ids {
+		if id != 0 {
+			msg.Props.Set(mapi.MakeTag(id, mapi.PtUnicode), vals[i])
+		}
+	}
+	return nil
+}
+
+func collectSensitivityHeaderValues(hdr textproto.MIMEHeader) map[string]string {
+	out := map[string]string{}
+	for _, spec := range canonicalSensitivityHeaders {
+		if v := strings.TrimSpace(hdr.Get(spec.header)); v != "" {
+			out[spec.prop] = v
+		}
+	}
+	if out["HermexSensitivityLabelID"] == "" {
+		extractMSIPIntoMap(hdr, out)
+	}
+	return out
+}
+
+func extractMSIPIntoMap(hdr textproto.MIMEHeader, out map[string]string) {
+	for k, vals := range hdr {
+		if !strings.HasPrefix(strings.ToLower(k), "msip_label_") || len(vals) == 0 {
+			continue
+		}
+		guid, suffix, ok := strings.Cut(k[len("msip_label_"):], "_")
+		if !ok || guid == "" {
+			continue
+		}
+		if strings.EqualFold(suffix, "Enabled") && strings.EqualFold(strings.TrimSpace(vals[0]), "true") {
+			out["HermexSensitivityLabelID"] = strings.ToLower(strings.TrimSpace(guid))
+		}
+		if strings.EqualFold(suffix, "Name") && out["HermexSensitivityLabelName"] == "" {
+			out["HermexSensitivityLabelName"] = strings.TrimSpace(vals[0])
+		}
+	}
+}
+
+func sensitivityHeaderFields(props mapi.PropertyValues, opt Options) ([]headerField, error) {
+	if opt.PropName == nil {
+		return nil, nil
+	}
+	propToHeader := make(map[string]string, len(canonicalSensitivityHeaders))
+	for _, spec := range canonicalSensitivityHeaders {
+		propToHeader[spec.prop] = spec.header
+	}
+	vals := map[string]string{}
+	for _, pv := range props {
+		value, ok := namedStringValue(pv)
+		if !ok {
+			continue
+		}
+		hdrName, mapped, err := lookupIRMHeaderName(opt, pv.Tag.ID(), propToHeader)
+		if err != nil {
+			return nil, err
+		}
+		if mapped && vals[hdrName] == "" {
+			vals[hdrName] = value
+		}
+	}
+	return buildSensitivityHeaderFields(vals), nil
+}
+
+func buildSensitivityHeaderFields(vals map[string]string) []headerField {
+	var out []headerField
+	for _, spec := range canonicalSensitivityHeaders {
+		if v := vals[spec.header]; v != "" {
+			out = append(out, headerField{name: spec.header, value: v})
+		}
+	}
+	if id := vals["X-Hermex-Sensitivity-Label"]; id != "" {
+		out = append(out, headerField{name: "MSIP_Label_" + id + "_Enabled", value: "true"})
+		if name := vals["X-Hermex-Sensitivity-Name"]; name != "" {
+			out = append(out, headerField{name: "MSIP_Label_" + id + "_Name", value: name})
+		}
+	}
+	return out
 }
 
 // canonicalIRMHeaders maps IRM MIME header names to their PS_PUBLIC_STRINGS

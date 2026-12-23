@@ -161,6 +161,15 @@
     "badgeNoCopy": "Kopyalama / Çıkarma Kapalı",
     "badgeNoExport": "Dışa Aktarma Kapalı"
   },
+  "sensitivity": {
+    "composeTitle": "Duyarlılık etiketi",
+    "noneOption": "Etiket yok",
+    "required": "Zorunlu",
+    "bannerTitle": "Sınıflandırma",
+    "externalWarn": "Dış gönderim uyarısı",
+    "externalBlock": "Yalnızca kurum içi",
+    "autoEncrypt": "Otomatik şifreleme"
+  },
   "voting": {
     "composeTitle": "Oylama butonları",
     "clear": "Temizle",

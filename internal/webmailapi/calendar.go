@@ -12,6 +12,7 @@ import (
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
 	"hermex/internal/oxcical"
+	"hermex/internal/sensitivity"
 )
 
 // eventJSON is the SPA's CalendarEvent shape (subset honored). CalendarID names
@@ -25,25 +26,26 @@ import (
 // uses cannot express all four values (oof has no iCal mapping), so the SPA's
 // choice is authoritative, not the iCal-derived default.
 type eventJSON struct {
-	UID               string               `json:"uid"`
-	CalendarID        string               `json:"calendarId,omitempty"`
-	Summary           string               `json:"summary"`
-	Description       string               `json:"description,omitempty"`
-	Location          string               `json:"location,omitempty"`
-	Start             string               `json:"start"`
-	End               string               `json:"end,omitempty"`
-	AllDay            bool                 `json:"allDay,omitempty"`
-	ReminderMinutes   *int                 `json:"reminderMinutes,omitempty"`
-	BusyStatus        *int                 `json:"busyStatus,omitempty"`
-	Sensitivity       *int                 `json:"sensitivity,omitempty"`       // PR_SENSITIVITY: 0=normal, 2=private, 3=confidential (round-trips via iCal CLASS)
-	Categories        []string             `json:"categories,omitempty"`        // PidNameKeywords, the shared category list (store GetCategories/SetCategories)
-	Attendees         []string             `json:"attendees,omitempty"`         // smtp addresses; emitted as ATTENDEE so oxcical stores them as recipients
-	OptionalAttendees []string             `json:"optionalAttendees,omitempty"` // optional attendees (ROLE=OPT-PARTICIPANT); required default for Attendees
-	SendInvite        bool                 `json:"sendInvite,omitempty"`        // when true on create, email a METHOD:REQUEST iTIP invite to the attendees
-	Tracking          []attendeeStatusJSON `json:"tracking,omitempty"`          // per-attendee response status (the organizer's TrackingTab), read from the recipients' PidLidResponseStatus
-	Recurrence        string               `json:"recurrence,omitempty"`        // the RRULE value, e.g. "FREQ=WEEKLY"
-	Timezone          string               `json:"timezone,omitempty"`          // IANA zone a timed event's wall clock is kept in
-	ExDates           []string             `json:"exDates,omitempty"`           // RFC3339 or YYYY-MM-DD excluded occurrences (EXDATE)
+	UID                string               `json:"uid"`
+	CalendarID         string               `json:"calendarId,omitempty"`
+	Summary            string               `json:"summary"`
+	Description        string               `json:"description,omitempty"`
+	Location           string               `json:"location,omitempty"`
+	Start              string               `json:"start"`
+	End                string               `json:"end,omitempty"`
+	AllDay             bool                 `json:"allDay,omitempty"`
+	ReminderMinutes    *int                 `json:"reminderMinutes,omitempty"`
+	BusyStatus         *int                 `json:"busyStatus,omitempty"`
+	Sensitivity        *int                 `json:"sensitivity,omitempty"`        // PR_SENSITIVITY: 0=normal, 2=private, 3=confidential (round-trips via iCal CLASS)
+	SensitivityLabelID string               `json:"sensitivityLabelId,omitempty"` // HermexSensitivityLabelID named property
+	Categories         []string             `json:"categories,omitempty"`         // PidNameKeywords, the shared category list (store GetCategories/SetCategories)
+	Attendees          []string             `json:"attendees,omitempty"`          // smtp addresses; emitted as ATTENDEE so oxcical stores them as recipients
+	OptionalAttendees  []string             `json:"optionalAttendees,omitempty"`  // optional attendees (ROLE=OPT-PARTICIPANT); required default for Attendees
+	SendInvite         bool                 `json:"sendInvite,omitempty"`         // when true on create, email a METHOD:REQUEST iTIP invite to the attendees
+	Tracking           []attendeeStatusJSON `json:"tracking,omitempty"`           // per-attendee response status (the organizer's TrackingTab), read from the recipients' PidLidResponseStatus
+	Recurrence         string               `json:"recurrence,omitempty"`         // the RRULE value, e.g. "FREQ=WEEKLY"
+	Timezone           string               `json:"timezone,omitempty"`           // IANA zone a timed event's wall clock is kept in
+	ExDates            []string             `json:"exDates,omitempty"`            // RFC3339 or YYYY-MM-DD excluded occurrences (EXDATE)
 	// Occurrence, SeriesStart and SeriesEnd are set on the rows a windowed listing
 	// expands a series into: Occurrence is the instance's generated instant (its
 	// RECURRENCE-ID), and SeriesStart and SeriesEnd are the series' own first span,
@@ -616,6 +618,7 @@ func (sc *eventScan) event(id int64, calendarID string) (eventJSON, []byte, bool
 	e.Canceled = sc.stateTag != 0 && flags&asfCanceled != 0
 	// Categories are the shared PidNameKeywords list, read directly.
 	e.Categories = storedCategories(sc.st, id)
+	e.SensitivityLabelID = sensitivity.ReadItemLabel(sc.st, id).LabelUUID
 	e.ETag, e.ChangeKey = itemETagFields(sc.st, id)
 	sc.addAttendees(&e, id)
 	return e, ics, true
@@ -734,6 +737,8 @@ func (s *Server) handleCreateEvent(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not save event"})
 		return
 	}
+	s.applyCalendarEventSensitivity(st, id, in.SensitivityLabelID)
+	in.SensitivityLabelID = sensitivity.ReadItemLabel(st, id).LabelUUID
 	// The invitation goes out after the meeting is stored and is best-effort: a
 	// delivery failure leaves the event saved.
 	switch {
@@ -779,6 +784,8 @@ func (s *Server) handleUpdateEvent(w http.ResponseWriter, r *http.Request) {
 		writeEventUpdateError(w, st, id, in, err)
 		return
 	}
+	s.applyCalendarEventSensitivity(st, id, in.SensitivityLabelID)
+	in.SensitivityLabelID = sensitivity.ReadItemLabel(st, id).LabelUUID
 	// An organizer editing a meeting can resend it so the attendees' clients update
 	// the meeting they hold. Best-effort like the create path.
 	if in.SendInvite && organizes {
@@ -787,6 +794,27 @@ func (s *Server) handleUpdateEvent(w http.ResponseWriter, r *http.Request) {
 	in.UID = strconv.FormatInt(id, 10)
 	in.ETag, in.ChangeKey = stampETagHeader(w, st, id)
 	writeJSON(w, http.StatusOK, in)
+}
+
+func (s *Server) applyCalendarEventSensitivity(st *objectstore.Store, itemID int64, labelID string) {
+	clean := strings.TrimSpace(labelID)
+	if clean == "" {
+		if err := sensitivity.ClearItemLabel(st, itemID); err != nil {
+			st.LogSwallowedError("calendar.sensitivity_clear", err)
+		}
+		return
+	}
+	prov := s.sensitivityProvider()
+	if prov == nil {
+		return
+	}
+	lbl, ok, err := prov.GetSensitivityLabelByUUID(clean)
+	if err != nil || !ok || !lbl.Enabled {
+		return
+	}
+	if err := sensitivity.SetItemLabel(st, itemID, lbl); err != nil {
+		st.LogSwallowedError("calendar.sensitivity_set", err)
+	}
 }
 
 func writeEventUpdateError(w http.ResponseWriter, st *objectstore.Store, id int64, in eventJSON, err error) {

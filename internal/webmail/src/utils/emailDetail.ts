@@ -1,4 +1,4 @@
-import type { AttachmentInfo, Mail, MailAuth, MailIRM, MailPrivacyInfo, MailStructuredCards, MailUnsubscribeInfo, MailVotingInfo, MeetingInvite, MeetingResponse, RsvpOptions } from "@/utils/api"
+import type { AttachmentInfo, Mail, MailAuth, MailIRM, MailPrivacyInfo, MailSensitivity, MailStructuredCards, MailUnsubscribeInfo, MailVotingInfo, MeetingInvite, MeetingResponse, RsvpOptions } from "@/utils/api"
 import { zonedInputFromISO, zonedInputToISO } from "@/utils/date"
 
 // EmailDetail is the reading view's model of one message.
@@ -46,6 +46,7 @@ export interface EmailDetail {
   structuredCards?: MailStructuredCards
   voting?: MailVotingInfo
   irm?: MailIRM
+  sensitivityLabel?: MailSensitivity
   external?: boolean
   becAlert?: string
   becReason?: string
@@ -124,6 +125,7 @@ export function emailDetailOf(result: Mail, view: BodyView): EmailDetail {
     ...(result.structuredCards ? { structuredCards: result.structuredCards } : {}),
     ...(result.voting ? { voting: result.voting } : {}),
     ...(result.irm ? { irm: result.irm } : {}),
+    ...(result.sensitivityLabel ? { sensitivityLabel: result.sensitivityLabel } : {}),
     ...(result.external ? { external: true } : {}),
     ...(result.becAlert ? { becAlert: result.becAlert } : {}),
     ...(result.becReason ? { becReason: result.becReason } : {}),

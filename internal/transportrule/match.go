@@ -2,6 +2,7 @@ package transportrule
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -52,7 +53,8 @@ func hasContentConditions(c directory.TransportRuleConditions) bool {
 
 func hasAttachmentOrSizeConditions(c directory.TransportRuleConditions) bool {
 	return len(c.AttachmentExtensions) > 0 || len(c.AttachmentTypes) > 0 ||
-		c.AttachmentNameRegex != "" || c.MinSizeBytes > 0 || c.MaxSizeBytes > 0
+		c.AttachmentNameRegex != "" || c.MinSizeBytes > 0 || c.MaxSizeBytes > 0 ||
+		c.MinSensitivityLevel != nil || len(c.SensitivityLabels) > 0
 }
 
 // MatchesConditions evaluates all non-empty predicates in c using logical AND.
@@ -71,7 +73,37 @@ func MatchesConditions(c directory.TransportRuleConditions, msg ExtractedMessage
 	if !matchAttachmentPredicates(c, msg.Attachments) {
 		return false
 	}
+	if !matchSensitivityPredicates(c, msg) {
+		return false
+	}
 	return matchSizePredicates(c.MinSizeBytes, c.MaxSizeBytes, msg.RawSize)
+}
+
+func matchSensitivityPredicates(c directory.TransportRuleConditions, msg ExtractedMessage) bool {
+	if c.MinSensitivityLevel != nil {
+		lvlStr := strings.TrimSpace(msg.Headers.Get("X-Hermex-Sensitivity-Level"))
+		lvl, err := strconv.Atoi(lvlStr)
+		if err != nil || lvl < *c.MinSensitivityLevel {
+			return false
+		}
+	}
+	if len(c.SensitivityLabels) > 0 {
+		lbl := strings.TrimSpace(msg.Headers.Get("X-Hermex-Sensitivity-Label"))
+		if lbl == "" {
+			return false
+		}
+		matched := false
+		for i := range c.SensitivityLabels {
+			if strings.EqualFold(strings.TrimSpace(c.SensitivityLabels[i]), lbl) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
+	}
+	return true
 }
 
 func matchParticipantPredicates(c directory.TransportRuleConditions, sender, recipient string) bool {

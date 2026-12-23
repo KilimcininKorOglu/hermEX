@@ -189,6 +189,7 @@ func (d *mtaDaemon) wireDelivery() {
 	mta.EnableCentralSignatures(d.dir, d.logger)
 	mta.EnableJournaling(d.dir, d.cfg.Hostname, d.logger)
 	mta.EnableDLP(d.dir, d.cfg.ModerationPath, d.cfg.Hostname, d.logger)
+	mta.EnableSensitivity(d.dir, d.logger)
 	mta.EnableAntiBEC(d.dir, d.logger)
 	mta.EnablePriorityLanes(d.dir, d.logger)
 	mta.EnableMessageTrace(d.dir, d.cfg.NodeIDValue(), "smtp", d.logger)

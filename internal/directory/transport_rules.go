@@ -70,6 +70,8 @@ type TransportRuleConditions struct {
 	AttachmentNameRegex  string        `json:"attachment_name_regex,omitempty" yaml:"attachment_name_regex,omitempty"`
 	MinSizeBytes         int64         `json:"min_size_bytes,omitempty" yaml:"min_size_bytes,omitempty"`
 	MaxSizeBytes         int64         `json:"max_size_bytes,omitempty" yaml:"max_size_bytes,omitempty"`
+	MinSensitivityLevel  *int          `json:"min_sensitivity_level,omitempty" yaml:"min_sensitivity_level,omitempty"`
+	SensitivityLabels    []string      `json:"sensitivity_labels,omitempty" yaml:"sensitivity_labels,omitempty"`
 }
 
 // HeaderOp adds a header field to matched messages per RFC 5293.
@@ -96,18 +98,20 @@ type AppliedDisclaimer struct {
 
 // TransportRuleActions defines the enforcement actions applied when a rule matches.
 type TransportRuleActions struct {
-	Block            bool          `json:"block,omitempty" yaml:"block,omitempty"`
-	RejectReason     string        `json:"reject_reason,omitempty" yaml:"reject_reason,omitempty"`
-	Drop             bool          `json:"drop,omitempty" yaml:"drop,omitempty"`
-	RedirectTo       []string      `json:"redirect_to,omitempty" yaml:"redirect_to,omitempty"`
-	BccTo            []string      `json:"bcc_to,omitempty" yaml:"bcc_to,omitempty"`
-	AddHeaders       []HeaderOp    `json:"add_headers,omitempty" yaml:"add_headers,omitempty"`
-	Disclaimer       *DisclaimerOp `json:"disclaimer,omitempty" yaml:"disclaimer,omitempty"`
-	Moderate         bool          `json:"moderate,omitempty" yaml:"moderate,omitempty"`
-	Moderators       []string      `json:"moderators,omitempty" yaml:"moderators,omitempty"`
-	ExpireHours      *int          `json:"expire_hours,omitempty" yaml:"expire_hours,omitempty"`
-	SetMTPriority    *int          `json:"set_mt_priority,omitempty" yaml:"set_mt_priority,omitempty"`
-	ApplyIRMTemplate string        `json:"apply_irm_template,omitempty" yaml:"apply_irm_template,omitempty"`
+	Block                 bool          `json:"block,omitempty" yaml:"block,omitempty"`
+	RejectReason          string        `json:"reject_reason,omitempty" yaml:"reject_reason,omitempty"`
+	Drop                  bool          `json:"drop,omitempty" yaml:"drop,omitempty"`
+	RedirectTo            []string      `json:"redirect_to,omitempty" yaml:"redirect_to,omitempty"`
+	BccTo                 []string      `json:"bcc_to,omitempty" yaml:"bcc_to,omitempty"`
+	AddHeaders            []HeaderOp    `json:"add_headers,omitempty" yaml:"add_headers,omitempty"`
+	Disclaimer            *DisclaimerOp `json:"disclaimer,omitempty" yaml:"disclaimer,omitempty"`
+	Moderate              bool          `json:"moderate,omitempty" yaml:"moderate,omitempty"`
+	Moderators            []string      `json:"moderators,omitempty" yaml:"moderators,omitempty"`
+	ExpireHours           *int          `json:"expire_hours,omitempty" yaml:"expire_hours,omitempty"`
+	SetMTPriority         *int          `json:"set_mt_priority,omitempty" yaml:"set_mt_priority,omitempty"`
+	ApplyIRMTemplate      string        `json:"apply_irm_template,omitempty" yaml:"apply_irm_template,omitempty"`
+	ApplySensitivityLabel string        `json:"apply_sensitivity_label,omitempty" yaml:"apply_sensitivity_label,omitempty"`
+	RequireEncryption     bool          `json:"require_encryption,omitempty" yaml:"require_encryption,omitempty"`
 }
 
 // TransportRule is one persisted mail flow rule.
@@ -312,6 +316,9 @@ func validateRuleConditions(label string, c TransportRuleConditions) error {
 		if err := validateHeaderMatch(label, c.Headers[i]); err != nil {
 			return err
 		}
+	}
+	if c.MinSensitivityLevel != nil && (*c.MinSensitivityLevel < 0 || *c.MinSensitivityLevel > 10) {
+		return fmt.Errorf("directory: %s min_sensitivity_level must be between 0 and 10", label)
 	}
 	return validateSizeBounds(label, c.MinSizeBytes, c.MaxSizeBytes)
 }

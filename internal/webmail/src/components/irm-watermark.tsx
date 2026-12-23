@@ -1,7 +1,7 @@
 import { ShieldAlert, ShieldCheck, Lock } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { useI18n } from "@/hooks/useI18n"
-import type { MailIRM } from "@/utils/api"
+import type { MailIRM, MailSensitivity } from "@/utils/api"
 
 function escapeXML(input: string): string {
   return input
@@ -117,5 +117,50 @@ export function IrmProtectionBanner({ irm }: ProtectionBannerProps) {
         </div>
       )}
     </div>
+  )
+}
+
+export function SensitivityBanner({ label }: { label: MailSensitivity }) {
+  const { t } = useI18n()
+  return (
+    <div
+      data-testid="sensitivity-label-banner"
+      className="mb-4 flex flex-wrap items-center gap-2 rounded-md border px-3 py-2 text-sm"
+      style={{ borderColor: label.color }}
+    >
+      <ShieldCheck className="h-4 w-4 shrink-0" style={{ color: label.color }} />
+      <span className="font-medium">{t("sensitivity.bannerTitle")}:</span>
+      <Badge variant="outline" style={{ borderColor: label.color, color: label.color }}>
+        {label.name}
+      </Badge>
+      {label.externalPolicy === "warn" && (
+        <Badge variant="secondary" className="text-xs">{t("sensitivity.externalWarn")}</Badge>
+      )}
+      {label.externalPolicy === "block" && (
+        <Badge variant="secondary" className="text-xs">{t("sensitivity.externalBlock")}</Badge>
+      )}
+      {label.autoEncryptMode !== "none" && (
+        <Badge variant="secondary" className="text-xs">{t("sensitivity.autoEncrypt")}</Badge>
+      )}
+    </div>
+  )
+}
+
+export function SensitivityWatermarkOverlay({ label }: { label?: MailSensitivity | null }) {
+  if (!label?.watermarkEnabled || !label.watermarkText) {
+    return null
+  }
+  const bg = buildWatermarkSVGDataURL(label.watermarkText, label.watermarkOpacity)
+  return (
+    <div
+      aria-hidden="true"
+      data-testid="sensitivity-watermark-overlay"
+      className="pointer-events-none absolute inset-0 z-10 select-none print:block"
+      style={{
+        backgroundImage: bg,
+        backgroundRepeat: "repeat",
+        backgroundSize: "320px 180px",
+      }}
+    />
   )
 }

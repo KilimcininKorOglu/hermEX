@@ -166,6 +166,11 @@ func (s *Server) handleAttachment(w http.ResponseWriter, r *http.Request) {
 	}
 	filename := safeAttachmentName(found.Filename(), "attachment")
 	served := servedAttachmentType(found.Type+"/"+found.Subtype, body)
+	viewer := ""
+	if c, hasSess := s.session(r); hasSess {
+		viewer = c.Email
+	}
+	s.applyAttachmentSensitivityHeaders(w, st, fid, uid, raw, viewer)
 	w.Header().Set("Content-Type", served)
 	w.Header().Set("Content-Disposition", attachmentDisposition(served, r.URL.Query().Get("disposition"), filename))
 	// #nosec G705 -- servedAttachmentType serves anything but a sniffer-confirmed PDF or image as opaque octet-stream, the daemon stamps X-Content-Type-Options: nosniff, and the Content-Type is set explicitly, so the bytes are never interpreted as a document

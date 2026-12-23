@@ -162,7 +162,7 @@ func (s *Server) serveAttachmentPreviewResult(w http.ResponseWriter, r *http.Req
 		writeJSON(w, http.StatusForbidden, map[string]any{"error": res.Reason, "kind": res.Kind, "previewable": false})
 		return
 	}
-	s.writePreviewWithIRM(w, r, mb, mailID, index, filename, body, settings, res, lic, hasIRM)
+	s.writePreviewWithIRM(w, r, mb, mailID, index, filename, body, settings, res, lic, hasIRM, fid, uid, raw)
 }
 
 func (s *Server) resolvePreviewIRM(w http.ResponseWriter, r *http.Request, mb *mailboxCtx, fid int64, uid uint32, raw []byte) (irm.License, bool, bool) {
@@ -182,20 +182,33 @@ func (s *Server) resolvePreviewIRM(w http.ResponseWriter, r *http.Request, mb *m
 	return lic, hasIRM, false
 }
 
-func (s *Server) writePreviewWithIRM(w http.ResponseWriter, r *http.Request, mb *mailboxCtx, mailID string, index int, filename string, body []byte, settings directory.DocumentPreviewSettings, res docpreview.Result, lic irm.License, hasIRM bool) {
+func (s *Server) writePreviewWithIRM(w http.ResponseWriter, r *http.Request, mb *mailboxCtx, mailID string, index int, filename string, body []byte, settings directory.DocumentPreviewSettings, res docpreview.Result, lic irm.License, hasIRM bool, fid int64, uid uint32, raw []byte) {
 	if res.Previewable && settings.OnlyOfficeEnabled && settings.OnlyOfficeURL != "" {
 		res.OnlyOffice = s.maybeBuildOnlyOfficeConfig(r, mb, mailID, index, filename, res.Kind, body, settings)
 	}
-	if !hasIRM {
+	viewer := mb.user
+	if c, hasSess := s.session(r); hasSess {
+		viewer = c.Email
+	}
+	sensEff, hasSens := s.applyAttachmentSensitivityHeaders(w, mb.st, fid, uid, raw, viewer)
+	if !hasIRM && !hasSens {
 		writeJSON(w, http.StatusOK, res)
 		return
 	}
-	writeJSON(w, http.StatusOK, previewWithIRMJSON{Result: res, IRM: licenseToJSON(lic)})
+	out := previewWithIRMJSON{Result: res}
+	if hasIRM {
+		out.IRM = licenseToJSON(lic)
+	}
+	if hasSens {
+		out.SensitivityLabel = effectiveToJSON(sensEff)
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 type previewWithIRMJSON struct {
 	docpreview.Result
-	IRM *mailIRMJSON `json:"irm,omitempty"`
+	IRM              *mailIRMJSON         `json:"irm,omitempty"`
+	SensitivityLabel *mailSensitivityJSON `json:"sensitivityLabel,omitempty"`
 }
 
 func (s *Server) docPreviewBaseOrigin(r *http.Request) string {

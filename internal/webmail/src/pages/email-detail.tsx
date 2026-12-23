@@ -54,7 +54,7 @@ import { DocumentPreviewModal, type PreviewableAttachmentRef } from "@/component
 import { AttachmentGalleryDrawer } from "@/components/attachment-gallery-drawer"
 import { StructuredCards } from "@/components/structured-cards"
 import { VotingBanner } from "@/components/voting-banner"
-import { IrmProtectionBanner, IrmWatermarkOverlay } from "@/components/irm-watermark"
+import { IrmProtectionBanner, IrmWatermarkOverlay, SensitivityBanner, SensitivityWatermarkOverlay } from "@/components/irm-watermark"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
@@ -1079,6 +1079,7 @@ export function EmailDetailPage({ id: propId, embedded }: { id?: string; embedde
         <Separator className="my-6" />
         <div className="relative px-6 pb-6">
           {irm?.protected && <IrmProtectionBanner irm={irm} />}
+          {email.sensitivityLabel && <SensitivityBanner label={email.sensitivityLabel} />}
           <ReceiptPrompt email={email} onAnswered={() => setEmail((e) => e && { ...e, receiptRequested: false })} />
           <SecurityWarningBanners email={email} />
           <PrivacyProtectionBanner email={email} />
@@ -1095,6 +1096,7 @@ export function EmailDetailPage({ id: propId, embedded }: { id?: string; embedde
             <MessageBody content={email.content} showImages={message.showImages} onShowImages={() => message.setShowImages(true)} />
           )}
           <IrmWatermarkOverlay irm={irm} />
+          {!irm?.watermarkEnabled && <SensitivityWatermarkOverlay label={email.sensitivityLabel} />}
         </div>
         {!irmExpired && !irmBlockExport && email.attachments.length > 0 && (
           <AttachmentList

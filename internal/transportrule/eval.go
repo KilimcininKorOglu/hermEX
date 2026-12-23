@@ -31,14 +31,16 @@ type EvalInput struct {
 // DeliveryItem describes one permitted or redirected delivery target together
 // with the accumulated add_header, disclaimer, and priority operations for that recipient copy.
 type DeliveryItem struct {
-	Target        string
-	OrigRecipient string
-	IsRedirect    bool
-	IsBCC         bool
-	AddHeaders    []directory.HeaderOp
-	Disclaimers   []directory.AppliedDisclaimer
-	MTPriority    *int
-	IRMTemplateID string
+	Target             string
+	OrigRecipient      string
+	IsRedirect         bool
+	IsBCC              bool
+	AddHeaders         []directory.HeaderOp
+	Disclaimers        []directory.AppliedDisclaimer
+	MTPriority         *int
+	IRMTemplateID      string
+	SensitivityLabelID string
+	RequireEncryption  bool
 }
 
 // BlockedItem describes a recipient rejected by a block rule.
@@ -187,18 +189,20 @@ func (c *evalCtx) ruleAppliesToDirection(ruleDir, actualDir string) bool {
 }
 
 type recipientState struct {
-	origTarget    string
-	activeTarget  string
-	replaced      bool
-	terminated    bool
-	headers       []directory.HeaderOp
-	disclaimers   []directory.AppliedDisclaimer
-	mtPriority    *int
-	irmTemplateID string
-	bccs          []string
-	blocked       *BlockedItem
-	dropped       *DroppedItem
-	moderatedRule *directory.TransportRule
+	origTarget         string
+	activeTarget       string
+	replaced           bool
+	terminated         bool
+	headers            []directory.HeaderOp
+	disclaimers        []directory.AppliedDisclaimer
+	mtPriority         *int
+	irmTemplateID      string
+	sensitivityLabelID string
+	requireEncryption  bool
+	bccs               []string
+	blocked            *BlockedItem
+	dropped            *DroppedItem
+	moderatedRule      *directory.TransportRule
 }
 
 func (c *evalCtx) evalRecipient(rules []directory.TransportRule, rcpt string, res *EvalResult) error {
@@ -256,6 +260,12 @@ func applyRuleToState(r directory.TransportRule, st *recipientState) {
 	if tplID := strings.TrimSpace(r.Actions.ApplyIRMTemplate); tplID != "" {
 		st.irmTemplateID = tplID
 	}
+	if lblID := strings.TrimSpace(r.Actions.ApplySensitivityLabel); lblID != "" {
+		st.sensitivityLabelID = lblID
+	}
+	if r.Actions.RequireEncryption {
+		st.requireEncryption = true
+	}
 	st.bccs = append(st.bccs, r.Actions.BccTo...)
 	if len(r.Actions.RedirectTo) > 0 {
 		st.activeTarget = r.Actions.RedirectTo[0]
@@ -297,13 +307,15 @@ func (c *evalCtx) appendExtraTargets(st *recipientState, res *EvalResult) {
 		}
 		c.emittedExtra[strings.ToLower(addr)] = true
 		res.Deliveries = append(res.Deliveries, DeliveryItem{
-			Target:        addr,
-			OrigRecipient: st.origTarget,
-			IsBCC:         true,
-			AddHeaders:    cloneHeaderOps(st.headers),
-			Disclaimers:   cloneDisclaimers(st.disclaimers),
-			MTPriority:    cloneIntPtr(st.mtPriority),
-			IRMTemplateID: st.irmTemplateID,
+			Target:             addr,
+			OrigRecipient:      st.origTarget,
+			IsBCC:              true,
+			AddHeaders:         cloneHeaderOps(st.headers),
+			Disclaimers:        cloneDisclaimers(st.disclaimers),
+			MTPriority:         cloneIntPtr(st.mtPriority),
+			IRMTemplateID:      st.irmTemplateID,
+			SensitivityLabelID: st.sensitivityLabelID,
+			RequireEncryption:  st.requireEncryption,
 		})
 	}
 }
@@ -333,23 +345,27 @@ func (c *evalCtx) finalizePrimaryRecipient(st *recipientState, rcptDom domainMet
 	case st.replaced:
 		if c.canRedirectPrimary(st.activeTarget) {
 			res.Deliveries = append(res.Deliveries, DeliveryItem{
-				Target:        st.activeTarget,
-				OrigRecipient: st.origTarget,
-				IsRedirect:    true,
-				AddHeaders:    cloneHeaderOps(st.headers),
-				Disclaimers:   cloneDisclaimers(st.disclaimers),
-				MTPriority:    cloneIntPtr(st.mtPriority),
-				IRMTemplateID: st.irmTemplateID,
+				Target:             st.activeTarget,
+				OrigRecipient:      st.origTarget,
+				IsRedirect:         true,
+				AddHeaders:         cloneHeaderOps(st.headers),
+				Disclaimers:        cloneDisclaimers(st.disclaimers),
+				MTPriority:         cloneIntPtr(st.mtPriority),
+				IRMTemplateID:      st.irmTemplateID,
+				SensitivityLabelID: st.sensitivityLabelID,
+				RequireEncryption:  st.requireEncryption,
 			})
 		}
 	default:
 		res.Deliveries = append(res.Deliveries, DeliveryItem{
-			Target:        st.origTarget,
-			OrigRecipient: st.origTarget,
-			AddHeaders:    cloneHeaderOps(st.headers),
-			Disclaimers:   cloneDisclaimers(st.disclaimers),
-			MTPriority:    cloneIntPtr(st.mtPriority),
-			IRMTemplateID: st.irmTemplateID,
+			Target:             st.origTarget,
+			OrigRecipient:      st.origTarget,
+			AddHeaders:         cloneHeaderOps(st.headers),
+			Disclaimers:        cloneDisclaimers(st.disclaimers),
+			MTPriority:         cloneIntPtr(st.mtPriority),
+			IRMTemplateID:      st.irmTemplateID,
+			SensitivityLabelID: st.sensitivityLabelID,
+			RequireEncryption:  st.requireEncryption,
 		})
 	}
 }

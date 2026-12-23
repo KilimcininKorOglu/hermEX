@@ -3,6 +3,8 @@ package dlp
 import (
 	"bytes"
 	stdmime "mime"
+	"net/mail"
+	"strconv"
 	"strings"
 
 	"hermex/internal/directory"
@@ -41,9 +43,11 @@ type MatchedRule struct {
 
 // EvalResult holds the aggregated DLP evaluation decision and all matched rules.
 type EvalResult struct {
-	Decision      string        `json:"decision"`
-	AllowOverride bool          `json:"allow_override"`
-	Matched       []MatchedRule `json:"matched"`
+	Decision              string        `json:"decision"`
+	AllowOverride         bool          `json:"allow_override"`
+	ApplySensitivityLabel string        `json:"apply_sensitivity_label,omitempty"`
+	RequireEncryption     bool          `json:"require_encryption,omitempty"`
+	Matched               []MatchedRule `json:"matched"`
 }
 
 type domainMeta struct {
@@ -79,9 +83,8 @@ func Evaluate(rules []directory.DLPRule, in EvalInput) (EvalResult, error) {
 			continue
 		}
 		segs := pickSegments(r.Detectors.ScanAttachments, in.Raw, segsPlain, &segsFull)
-		matches, total := ScanSegments(r.Detectors, segs)
-		minHits := max(r.Detectors.MinMatches, 1)
-		if total < minHits {
+		matches, total, hit := evalDLPRuleMatch(r.Detectors, in.Raw, segs)
+		if !hit {
 			continue
 		}
 		res.Matched = append(res.Matched, MatchedRule{
@@ -98,6 +101,55 @@ func Evaluate(rules []directory.DLPRule, in EvalInput) (EvalResult, error) {
 	}
 	finalizeDecision(&res)
 	return res, nil
+}
+
+func evalDLPRuleMatch(det directory.DLPDetectors, raw []byte, segs []TextSegment) ([]directory.DLPIncidentMatch, int, bool) {
+	if !matchesDLPSensitivity(det, raw) {
+		return nil, 0, false
+	}
+	hasContent := len(det.Builtin) > 0 || len(det.Keywords) > 0 || len(det.Regexes) > 0
+	if !hasContent {
+		return []directory.DLPIncidentMatch{{Type: "sensitivity_label", Source: "header", MaskedPreview: "label", Count: 1}}, 1, true
+	}
+	matches, total := ScanSegments(det, segs)
+	minHits := max(det.MinMatches, 1)
+	if total < minHits {
+		return nil, 0, false
+	}
+	return matches, total, true
+}
+
+func matchesDLPSensitivity(det directory.DLPDetectors, raw []byte) bool {
+	if det.MinSensitivityLevel == nil && len(det.SensitivityLabels) == 0 {
+		return true
+	}
+	msg, err := mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		return false
+	}
+	if det.MinSensitivityLevel != nil {
+		lvlStr := strings.TrimSpace(msg.Header.Get("X-Hermex-Sensitivity-Level"))
+		lvl, err := strconv.Atoi(lvlStr)
+		if err != nil || lvl < *det.MinSensitivityLevel {
+			return false
+		}
+	}
+	if len(det.SensitivityLabels) > 0 {
+		lbl := strings.ToLower(strings.TrimSpace(msg.Header.Get("X-Hermex-Sensitivity-Label")))
+		if lbl == "" || !containsFoldSlice(det.SensitivityLabels, lbl) {
+			return false
+		}
+	}
+	return true
+}
+
+func containsFoldSlice(list []string, target string) bool {
+	for i := range list {
+		if strings.EqualFold(strings.TrimSpace(list[i]), target) {
+			return true
+		}
+	}
+	return false
 }
 
 func pickSegments(scanAtt bool, raw []byte, plain []TextSegment, full *[]TextSegment) []TextSegment {
@@ -251,6 +303,12 @@ func finalizeDecision(res *EvalResult) {
 		if rk > bestRank {
 			bestRank = rk
 			decision = r.Action
+		}
+		if r.ApplySensitivityLabel != "" && res.ApplySensitivityLabel == "" {
+			res.ApplySensitivityLabel = r.ApplySensitivityLabel
+		}
+		if r.RequireEncryption {
+			res.RequireEncryption = true
 		}
 	}
 	if decision == directory.DLPActionWarn {

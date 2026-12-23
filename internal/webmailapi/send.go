@@ -55,6 +55,8 @@ type sendRequest struct {
 	VotingOptions          []string         `json:"votingOptions,omitempty"`
 	VotingSendBehavior     string           `json:"votingSendBehavior,omitempty"`
 	IRMTemplateID          string           `json:"irmTemplateId,omitempty"`
+	SensitivityLabelID     string           `json:"sensitivityLabelId,omitempty"`
+	AttachmentLabels       []string         `json:"attachmentLabels,omitempty"`
 	SourceMessageID        string           `json:"sourceMessageId,omitempty"`
 	ResponseAction         string           `json:"responseAction,omitempty"`
 }
@@ -147,6 +149,10 @@ func (s *Server) prepareOutgoingMail(w http.ResponseWriter, c sessionClaims, rep
 		return nil, false
 	}
 	raw, ok := s.signOutgoing(w, c, raw, recipients, req)
+	if !ok {
+		return nil, false
+	}
+	raw, ok = s.enforceWebmailSendSensitivity(w, c, raw, &req)
 	if !ok {
 		return nil, false
 	}

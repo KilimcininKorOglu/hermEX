@@ -34,15 +34,10 @@ const dateLayout = "Mon, 02 Jan 2006 15:04:05 -0700"
 // that holds its signed or encrypted content ([MS-OXOSMIME]). opt.Resolver is read
 // for the named properties that shape carries.
 func Export(msg *Message, opt Options) ([]byte, error) {
-	extra, err := internetHeaderFields(msg.Props, opt)
+	extra, err := collectExportHeaders(msg.Props, opt)
 	if err != nil {
 		return nil, err
 	}
-	irmExtra, err := irmHeaderFields(msg.Props, opt)
-	if err != nil {
-		return nil, err
-	}
-	extra = append(extra, irmExtra...)
 	var b mimeWriter
 	writeMailHead(&b, msg, extra)
 	if isSMIME, clearSigned := smimeShape(msg); isSMIME {
@@ -68,6 +63,23 @@ func Export(msg *Message, opt Options) ([]byte, error) {
 		return nil, err
 	}
 	return b.Bytes(), nil
+}
+
+func collectExportHeaders(props mapi.PropertyValues, opt Options) ([]headerField, error) {
+	extra, err := internetHeaderFields(props, opt)
+	if err != nil {
+		return nil, err
+	}
+	irmExtra, err := irmHeaderFields(props, opt)
+	if err != nil {
+		return nil, err
+	}
+	sensExtra, err := sensitivityHeaderFields(props, opt)
+	if err != nil {
+		return nil, err
+	}
+	extra = append(extra, irmExtra...)
+	return append(extra, sensExtra...), nil
 }
 
 // writeContentBody writes the body of an ordinary message: the body itself,

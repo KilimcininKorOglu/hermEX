@@ -39,11 +39,13 @@ const (
 
 // DLPDetectors configures which sensitive content detectors a rule runs.
 type DLPDetectors struct {
-	Builtin         []string `json:"builtin,omitempty" yaml:"builtin,omitempty"`
-	Keywords        []string `json:"keywords,omitempty" yaml:"keywords,omitempty"`
-	Regexes         []string `json:"regexes,omitempty" yaml:"regexes,omitempty"`
-	MinMatches      int      `json:"min_matches,omitempty" yaml:"min_matches,omitempty"`
-	ScanAttachments bool     `json:"scan_attachments,omitempty" yaml:"scan_attachments,omitempty"`
+	Builtin             []string `json:"builtin,omitempty" yaml:"builtin,omitempty"`
+	Keywords            []string `json:"keywords,omitempty" yaml:"keywords,omitempty"`
+	Regexes             []string `json:"regexes,omitempty" yaml:"regexes,omitempty"`
+	MinMatches          int      `json:"min_matches,omitempty" yaml:"min_matches,omitempty"`
+	ScanAttachments     bool     `json:"scan_attachments,omitempty" yaml:"scan_attachments,omitempty"`
+	MinSensitivityLevel *int     `json:"min_sensitivity_level,omitempty" yaml:"min_sensitivity_level,omitempty"`
+	SensitivityLabels   []string `json:"sensitivity_labels,omitempty" yaml:"sensitivity_labels,omitempty"`
 }
 
 // DLPExceptions excludes trusted senders or recipients from a DLP rule.
@@ -56,26 +58,28 @@ type DLPExceptions struct {
 
 // DLPRule defines a scoped Data Loss Prevention policy rule.
 type DLPRule struct {
-	ID             int64         `json:"id"`
-	Name           string        `json:"name"`
-	ScopeType      string        `json:"scope_type"`
-	ScopeID        int64         `json:"scope_id"`
-	Priority       int           `json:"priority"`
-	Enabled        bool          `json:"enabled"`
-	Direction      string        `json:"direction"`
-	StopProcessing bool          `json:"stop_processing"`
-	Detectors      DLPDetectors  `json:"detectors"`
-	Exceptions     DLPExceptions `json:"exceptions"`
-	Action         string        `json:"action"`
-	RejectReason   string        `json:"reject_reason,omitempty"`
-	PolicyTip      string        `json:"policy_tip,omitempty"`
-	AllowOverride  bool          `json:"allow_override"`
-	NotifyAdmins   bool          `json:"notify_admins"`
-	NotifyEmails   []string      `json:"notify_emails,omitempty"`
-	Moderators     []string      `json:"moderators,omitempty"`
-	ExpireHours    int           `json:"expire_hours,omitempty"`
-	CreatedAt      int64         `json:"created_at"`
-	UpdatedAt      int64         `json:"updated_at"`
+	ID                    int64         `json:"id"`
+	Name                  string        `json:"name"`
+	ScopeType             string        `json:"scope_type"`
+	ScopeID               int64         `json:"scope_id"`
+	Priority              int           `json:"priority"`
+	Enabled               bool          `json:"enabled"`
+	Direction             string        `json:"direction"`
+	StopProcessing        bool          `json:"stop_processing"`
+	Detectors             DLPDetectors  `json:"detectors"`
+	Exceptions            DLPExceptions `json:"exceptions"`
+	Action                string        `json:"action"`
+	RejectReason          string        `json:"reject_reason,omitempty"`
+	PolicyTip             string        `json:"policy_tip,omitempty"`
+	AllowOverride         bool          `json:"allow_override"`
+	NotifyAdmins          bool          `json:"notify_admins"`
+	NotifyEmails          []string      `json:"notify_emails,omitempty"`
+	Moderators            []string      `json:"moderators,omitempty"`
+	ExpireHours           int           `json:"expire_hours,omitempty"`
+	ApplySensitivityLabel string        `json:"apply_sensitivity_label,omitempty"`
+	RequireEncryption     bool          `json:"require_encryption,omitempty"`
+	CreatedAt             int64         `json:"created_at"`
+	UpdatedAt             int64         `json:"updated_at"`
 }
 
 // DLPIncidentMatch summarizes one detector match group using a masked preview
@@ -244,13 +248,14 @@ func validateDLPMetadata(r DLPRule) error {
 }
 
 func validateDLPDetectors(d DLPDetectors) error {
-	if len(d.Builtin) == 0 && len(d.Keywords) == 0 && len(d.Regexes) == 0 {
-		return errors.New("directory: dlp rule must configure at least one builtin detector, keyword, or regex")
+	if !hasDLPDetectorOrSensitivity(d) {
+		return errors.New("directory: dlp rule must configure at least one builtin detector, keyword, regex, or sensitivity label predicate")
 	}
-	for i := range d.Builtin {
-		if !isValidDLPBuiltin(d.Builtin[i]) {
-			return fmt.Errorf("directory: unknown dlp builtin detector %q", d.Builtin[i])
-		}
+	if d.MinSensitivityLevel != nil && (*d.MinSensitivityLevel < 0 || *d.MinSensitivityLevel > 10) {
+		return errors.New("directory: dlp min_sensitivity_level must be between 0 and 10")
+	}
+	if err := validateDLPBuiltins(d.Builtin); err != nil {
+		return err
 	}
 	if err := validateDLPKeywordList(d.Keywords); err != nil {
 		return err
@@ -260,6 +265,20 @@ func validateDLPDetectors(d DLPDetectors) error {
 	}
 	if d.MinMatches < 1 || d.MinMatches > maxDLPMinMatches {
 		return fmt.Errorf("directory: dlp min_matches must be between 1 and %d", maxDLPMinMatches)
+	}
+	return nil
+}
+
+func hasDLPDetectorOrSensitivity(d DLPDetectors) bool {
+	return len(d.Builtin) > 0 || len(d.Keywords) > 0 || len(d.Regexes) > 0 ||
+		d.MinSensitivityLevel != nil || len(d.SensitivityLabels) > 0
+}
+
+func validateDLPBuiltins(builtins []string) error {
+	for i := range builtins {
+		if !isValidDLPBuiltin(builtins[i]) {
+			return fmt.Errorf("directory: unknown dlp builtin detector %q", builtins[i])
+		}
 	}
 	return nil
 }
@@ -356,13 +375,13 @@ func (d *SQLDirectory) CreateDLPRule(r DLPRule) (int64, error) {
 		   (name, scope_type, scope_id, priority, enabled, direction, stop_processing,
 		    detectors_json, exceptions_json, action, reject_reason, policy_tip,
 		    allow_override, notify_admins, notify_emails, moderators, expire_hours,
-		    created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		    apply_sensitivity_label, require_encryption, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.Name, r.ScopeType, r.ScopeID, r.Priority, boolToInt(r.Enabled),
 		r.Direction, boolToInt(r.StopProcessing), detJSON, excJSON, r.Action,
 		r.RejectReason, r.PolicyTip, boolToInt(r.AllowOverride), boolToInt(r.NotifyAdmins),
 		strings.Join(r.NotifyEmails, moderationSep), strings.Join(r.Moderators, moderationSep),
-		r.ExpireHours, now, now)
+		r.ExpireHours, strings.ToLower(strings.TrimSpace(r.ApplySensitivityLabel)), boolToInt(r.RequireEncryption), now, now)
 	if err != nil {
 		return 0, err
 	}
@@ -392,13 +411,13 @@ func (d *SQLDirectory) UpdateDLPRule(r DLPRule) (bool, error) {
 		        direction = ?, stop_processing = ?, detectors_json = ?, exceptions_json = ?,
 		        action = ?, reject_reason = ?, policy_tip = ?, allow_override = ?,
 		        notify_admins = ?, notify_emails = ?, moderators = ?, expire_hours = ?,
-		        updated_at = ?
+		        apply_sensitivity_label = ?, require_encryption = ?, updated_at = ?
 		  WHERE id = ?`,
 		r.Name, r.ScopeType, r.ScopeID, r.Priority, boolToInt(r.Enabled),
 		r.Direction, boolToInt(r.StopProcessing), detJSON, excJSON, r.Action,
 		r.RejectReason, r.PolicyTip, boolToInt(r.AllowOverride), boolToInt(r.NotifyAdmins),
 		strings.Join(r.NotifyEmails, moderationSep), strings.Join(r.Moderators, moderationSep),
-		r.ExpireHours, now, r.ID)
+		r.ExpireHours, strings.ToLower(strings.TrimSpace(r.ApplySensitivityLabel)), boolToInt(r.RequireEncryption), now, r.ID)
 	if err != nil {
 		return false, err
 	}
@@ -439,7 +458,7 @@ func (d *SQLDirectory) GetDLPRule(id int64) (DLPRule, bool, error) {
 		`SELECT id, name, scope_type, scope_id, priority, enabled, direction, stop_processing,
 		        detectors_json, exceptions_json, action, reject_reason, policy_tip,
 		        allow_override, notify_admins, notify_emails, moderators, expire_hours,
-		        created_at, updated_at
+		        apply_sensitivity_label, require_encryption, created_at, updated_at
 		   FROM dlp_rules WHERE id = ?`, id)
 	r, err := scanDLPRule(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -477,7 +496,7 @@ func (d *SQLDirectory) queryDLPRules(whereClause string, args []any) (out []DLPR
 	q := `SELECT id, name, scope_type, scope_id, priority, enabled, direction, stop_processing,
 	             detectors_json, exceptions_json, action, reject_reason, policy_tip,
 	             allow_override, notify_admins, notify_emails, moderators, expire_hours,
-	             created_at, updated_at
+	             apply_sensitivity_label, require_encryption, created_at, updated_at
 	        FROM dlp_rules ` + whereClause +
 		` ORDER BY CASE scope_type WHEN 'global' THEN 0 WHEN 'org' THEN 1 ELSE 2 END, priority ASC, id ASC`
 	rows, err := d.db.Query(q, args...)
@@ -501,17 +520,18 @@ func (d *SQLDirectory) queryDLPRules(whereClause string, args []any) (out []DLPR
 
 func scanDLPRule(s rowScanner) (DLPRule, error) {
 	var r DLPRule
-	var enabled, stopProc, allowOverride, notifyAdmins int
+	var enabled, stopProc, allowOverride, notifyAdmins, reqEnc int
 	var detRaw, excRaw, notifyRaw, modRaw string
 	err := s.Scan(
 		&r.ID, &r.Name, &r.ScopeType, &r.ScopeID, &r.Priority,
 		&enabled, &r.Direction, &stopProc, &detRaw, &excRaw, &r.Action,
 		&r.RejectReason, &r.PolicyTip, &allowOverride, &notifyAdmins,
-		&notifyRaw, &modRaw, &r.ExpireHours, &r.CreatedAt, &r.UpdatedAt,
+		&notifyRaw, &modRaw, &r.ExpireHours, &r.ApplySensitivityLabel, &reqEnc, &r.CreatedAt, &r.UpdatedAt,
 	)
 	if err != nil {
 		return DLPRule{}, err
 	}
+	r.RequireEncryption = reqEnc != 0
 	r.Enabled = enabled != 0
 	r.StopProcessing = stopProc != 0
 	r.AllowOverride = allowOverride != 0

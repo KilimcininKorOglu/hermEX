@@ -161,6 +161,15 @@
     "badgeNoCopy": "No Copy / Extract",
     "badgeNoExport": "No Export"
   },
+  "sensitivity": {
+    "composeTitle": "Sensitivity label",
+    "noneOption": "No label",
+    "required": "Required",
+    "bannerTitle": "Classification",
+    "externalWarn": "External warning",
+    "externalBlock": "Internal only",
+    "autoEncrypt": "Auto-encrypt"
+  },
   "voting": {
     "composeTitle": "Voting buttons",
     "clear": "Clear",

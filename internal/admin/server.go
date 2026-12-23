@@ -1893,6 +1893,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerOffboardingRoutes(mux)
 	s.registerMailboxAuditRoutes(mux)
 	s.registerIPDefenseRoutes(mux)
+	s.registerSensitivityLabelRoutes(mux)
 	s.registerTransactionalRoutes(mux)
 	s.registerConditionalAccessRoutes(mux)
 	s.registerApprovalRoutes(mux)

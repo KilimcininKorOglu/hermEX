@@ -38,7 +38,7 @@ describe("eventFormOf", () => {
     expect(form).toEqual({
       summary: "Review", start: "2026-09-25T10:30", end: "2026-09-25T11:00", allDay: false, location: "Room 1", description: "Notes",
       attendees: "a@hermex.test, b@hermex.test", optionalAttendees: "c@hermex.test", recurrence: "WEEKLY", timezone: "America/New_York", exDates: [], calendarId: "work",
-      reminder: "15", busyStatus: "0", sensitivity: "2", categories: ["Red"], sendInvite: false,
+      reminder: "15", busyStatus: "0", sensitivity: "2", sensitivityLabelId: "", categories: ["Red"], sendInvite: false,
     })
   })
 

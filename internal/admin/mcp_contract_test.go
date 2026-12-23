@@ -596,6 +596,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runOffboardingToolContracts()
 	env.runMailboxAuditToolContracts()
 	env.runIPDefenseToolContracts()
+	env.runSensitivityLabelToolContracts()
 
 	for i := range listRes.Tools {
 		tl := listRes.Tools[i]
@@ -4385,4 +4386,26 @@ func (e *contractEnv) runIPDefenseToolContracts() {
 	}
 	e.callOK("prune_ip_defense", nil)
 	e.callOK("set_ip_defense_settings", map[string]any{"auth_fail_threshold": 15, "tarpit_enabled": true})
+}
+
+func (e *contractEnv) runSensitivityLabelToolContracts() {
+	e.t.Helper()
+	if raw := e.callOK("show_sensitivity_settings", nil); !strings.Contains(raw, "require_label") {
+		e.t.Fatalf("show_sensitivity_settings unexpected: %s", raw)
+	}
+	e.callOK("set_sensitivity_settings", map[string]any{"require_label": false, "auto_encrypt_enabled": true})
+	if raw := e.callOK("list_sensitivity_labels", nil); !strings.Contains(raw, directory.BuiltinLabelPublicUUID) {
+		e.t.Fatalf("list_sensitivity_labels missing builtin: %s", raw)
+	}
+	labelID := unmarshalJSONID(e.t, e.callOK("create_sensitivity_label", map[string]any{
+		"name":              "Contract Secret",
+		"level":             4,
+		"auto_encrypt_mode": "required",
+		"external_policy":   "block",
+		"enabled":           false,
+	}), "create_sensitivity_label")
+	if raw := e.callOK("update_sensitivity_label", map[string]any{"id": labelID, "name": "Contract Secret 2", "enabled": true}); !strings.Contains(raw, "Contract Secret 2") {
+		e.t.Fatalf("update_sensitivity_label unexpected: %s", raw)
+	}
+	e.callOK("delete_sensitivity_label", map[string]any{"id": labelID})
 }

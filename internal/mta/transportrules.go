@@ -343,6 +343,11 @@ func (s *session) deliverOneLocalSessionRuleItem(sc scoring, m sessionRcptMeta, 
 		logIRMExternalBlocked(s.from, item.Target, item.IRMTemplateID)
 		return nil
 	}
+	itemRaw, sensErr := applySensitivityForRuleItem(s.accounts, s.from, item.Target, item.SensitivityLabelID, item.RequireEncryption, itemRaw, received)
+	if sensErr != nil {
+		logIRMExternalBlocked(s.from, item.Target, item.SensitivityLabelID)
+		return nil
+	}
 	itemRaw, folder, becSkip := applyBECOverrideMap(s.becOverrides, item.OrigRecipient, itemRaw, folder, s.from)
 	if becSkip {
 		return nil
@@ -404,6 +409,11 @@ func (s *session) spoolSessionExternalRuleItem(m sessionRcptMeta, item transport
 	itemRaw, irmErr := applyItemIRMTemplate(s.accounts, s.from, item, itemRaw, received)
 	if irmErr != nil {
 		logIRMExternalBlocked(s.from, item.Target, item.IRMTemplateID)
+		return nil
+	}
+	itemRaw, sensErr := applySensitivityForRuleItem(s.accounts, s.from, item.Target, item.SensitivityLabelID, item.RequireEncryption, itemRaw, received)
+	if sensErr != nil {
+		logIRMExternalBlocked(s.from, item.Target, item.SensitivityLabelID)
 		return nil
 	}
 	rcpt := relay.DSNRecipient{Addr: item.Target, Notify: m.notify, ORCPT: m.orcpt}
@@ -482,6 +492,10 @@ func deliverSubmissionRuleItems(accounts directory.Accounts, spool *relay.Spool,
 		prepared, irmErr := applyItemIRMTemplate(accounts, from, item, prepared, received)
 		if irmErr != nil {
 			return append(unresolved, item.Target), lastLocal, irmErr
+		}
+		prepared, sensErr := applySensitivityForRuleItem(accounts, from, item.Target, item.SensitivityLabelID, item.RequireEncryption, prepared, received)
+		if sensErr != nil {
+			return append(unresolved, item.Target), lastLocal, sensErr
 		}
 		localRaw, relayRaw := outgoingCopies(accounts, from, prepared)
 		lastLocal = localRaw

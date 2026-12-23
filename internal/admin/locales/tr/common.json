@@ -74,6 +74,7 @@
     "antibec": "Dış Uyarı ve Anti-BEC",
     "spamTraps": "Spam tuzakları ve honeypot",
     "ipDefense": "IP savunma ve tarpit",
+    "sensitivityLabels": "Duyarlılık etiketleri",
     "routingMatrix": "Yönlendirme matrisi",
     "spamHistory": "Spam geçmişi",
     "senderAccess": "Gönderen izin/engel",

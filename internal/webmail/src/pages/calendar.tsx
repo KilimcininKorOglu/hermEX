@@ -59,7 +59,7 @@ import {
   wallTime,
   weekDays,
 } from "@/utils/calendarGrid"
-import api, { type Calendar, type CalendarEvent, type CalendarSubscription, type Room, type CalendarSettings } from "@/utils/api"
+import api, { type Calendar, type CalendarEvent, type CalendarSubscription, type Room, type CalendarSettings, type SensitivityLabelItem } from "@/utils/api"
 import {
   emptyEventForm,
   eventFormError,
@@ -319,6 +319,7 @@ function useCalendarData(cursor: Date, owner: string) {
   // allCategories is the user's master category list (name + color), loaded once
   // so the event form can offer the same palette the mail/settings pages use.
   const [allCategories, setAllCategories] = useState<CategoryOption[]>([])
+  const [sensitivityLabels, setSensitivityLabels] = useState<SensitivityLabelItem[]>([])
 
   const loadCalendars = useCallback(async () => {
     try {
@@ -376,6 +377,9 @@ function useCalendarData(cursor: Date, owner: string) {
     api.getCategories()
       .then((res) => setAllCategories(res.categories ?? []))
       .catch(() => setAllCategories([]))
+    api.getSensitivityLabels()
+      .then((res) => setSensitivityLabels(res.enabled ? res.labels : []))
+      .catch(() => setSensitivityLabels([]))
   }, [])
 
   const toggleVisible = (id: string) => {
@@ -392,7 +396,7 @@ function useCalendarData(cursor: Date, owner: string) {
     ...subscriptions.map((s) => ({ id: `sub:${s.id}`, name: s.name, color: s.color, isDefault: false })),
   ]
 
-  return { events, loading, load, calendars, overlayCalendars, loadCalendars, visibleCalendarIds, toggleVisible, rooms, allCategories }
+  return { events, loading, load, calendars, overlayCalendars, loadCalendars, visibleCalendarIds, toggleVisible, rooms, allCategories, sensitivityLabels }
 }
 
 // announceCreated reports a new event, warning when a booked room declined.
@@ -781,7 +785,7 @@ export function CalendarPage() {
         sideBySide={sideBySide}
         visibleCalendars={visibleCalendars}
       />
-      <EventDialog editor={editor} calendars={data.calendars} rooms={data.rooms} categories={data.allCategories} userEmail={user?.email ?? ""} />
+      <EventDialog editor={editor} calendars={data.calendars} rooms={data.rooms} categories={data.allCategories} sensitivityLabels={data.sensitivityLabels} userEmail={user?.email ?? ""} />
       <ConflictResolutionDialog
         open={editor.conflict !== null}
         onOpenChange={(open) => { if (!open) editor.setConflict(null) }}
@@ -1390,11 +1394,12 @@ function isoToLocalInput(iso: string): string {
   return `${get("year")}-${get("month")}-${get("day")}T${hh}:${get("minute")}`
 }
 
-function EventDialog({ editor, calendars, rooms, categories, userEmail }: {
+function EventDialog({ editor, calendars, rooms, categories, sensitivityLabels, userEmail }: {
   editor: EventEditor
   calendars: Calendar[]
   rooms: Room[]
   categories: CategoryOption[]
+  sensitivityLabels: SensitivityLabelItem[]
   userEmail: string
 }) {
   const { t } = useI18n()
@@ -1466,7 +1471,7 @@ function EventDialog({ editor, calendars, rooms, categories, userEmail }: {
             <Label htmlFor="ev-allday">{t("calendar.allDay")}</Label>
             <Switch id="ev-allday" checked={form.allDay} onCheckedChange={(checked) => update({ allDay: checked })} />
           </div>
-          <EventOptionFields form={form} update={update} />
+          <EventOptionFields form={form} update={update} sensitivityLabels={sensitivityLabels} />
           {categories.length > 0 && (
             <div className="space-y-2">
               <Label>{t("calendar.categories")}</Label>
@@ -1562,7 +1567,7 @@ function noneToEmpty(value: string): string {
 
 // EventOptionFields holds the repeat, reminder, show-as and sensitivity
 // selects.
-function EventOptionFields({ form, update }: FieldProps) {
+function EventOptionFields({ form, update, sensitivityLabels }: FieldProps & { sensitivityLabels: SensitivityLabelItem[] }) {
   const { t } = useI18n()
   return (
     <>
@@ -1622,6 +1627,24 @@ function EventOptionFields({ form, update }: FieldProps) {
           </SelectContent>
         </Select>
       </div>
+      {sensitivityLabels.length > 0 && (
+        <div className="space-y-2">
+          <Label htmlFor="ev-sens-label">{t("sensitivity.composeTitle")}</Label>
+          <Select value={form.sensitivityLabelId || "none"} onValueChange={(value) => update({ sensitivityLabelId: noneToEmpty(value) })}>
+            <SelectTrigger id="ev-sens-label">
+              <SelectValue placeholder={t("sensitivity.noneOption")} />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="none">{t("sensitivity.noneOption")}</SelectItem>
+              {sensitivityLabels.map((lbl) => (
+                <SelectItem key={lbl.labelId} value={lbl.labelId}>
+                  {lbl.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
     </>
   )
 }

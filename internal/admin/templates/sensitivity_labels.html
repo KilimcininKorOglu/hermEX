@@ -1,0 +1,98 @@
+{{define "sensitivity_labels.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head">
+<div><h1>{{t "sensitivityLabels.title"}}</h1><p class="page-desc">{{t "sensitivityLabels.desc"}}</p></div>
+</header>
+
+<div class="stack">
+{{template "notice" .Notice}}
+{{if .Error}}<p class="error">{{t .Error}}</p>{{end}}
+
+{{if .System}}
+<section class="card" id="sensitivity-settings-panel">
+{{template "card-head" (dict "Icon" "settings" "Title" "sensitivityLabels.settingsTitle" "Desc" "sensitivityLabels.settingsDesc")}}
+<form class="form-grid cols-3" method="post" action="/admin/ui/sensitivity-labels/settings">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label class="check"><input type="checkbox" name="enabled" value="1"{{if .Settings.Enabled}} checked{{end}}> {{t "sensitivityLabels.enabled"}}</label>
+<label class="check"><input type="checkbox" name="require_label" value="1"{{if .Settings.RequireLabel}} checked{{end}}> {{t "sensitivityLabels.requireLabel"}}</label>
+<label class="check"><input type="checkbox" name="auto_encrypt_enabled" value="1"{{if .Settings.AutoEncryptEnabled}} checked{{end}}> {{t "sensitivityLabels.autoEncryptEnabled"}}</label>
+<label>{{t "sensitivityLabels.defaultLabel"}} <input type="text" name="default_label_id" value="{{.Settings.DefaultLabelID}}" placeholder="UUID"></label>
+<div class="form-actions"><button type="submit">{{t "sensitivityLabels.saveSettings"}}</button></div>
+</form>
+</section>
+{{end}}
+
+<section class="card">
+{{template "card-head" (dict "Icon" "tag" "Title" "sensitivityLabels.listTitle" "Desc" "sensitivityLabels.listDesc")}}
+{{if .System}}
+<form class="form-grid cols-3" method="post" action="/admin/ui/sensitivity-labels">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label>{{t "sensitivityLabels.name"}} <input type="text" name="name" required></label>
+<label>{{t "sensitivityLabels.description"}} <input type="text" name="description"></label>
+<label>{{t "sensitivityLabels.level"}} <input type="number" name="level" value="2" min="0" max="10"></label>
+<label>{{t "sensitivityLabels.color"}} <input type="text" name="color" value="#2563eb"></label>
+<label>{{t "sensitivityLabels.mapiSensitivity"}}
+<select name="mapi_sensitivity">
+<option value="0">Normal (0)</option>
+<option value="1">Personal (1)</option>
+<option value="2">Private (2)</option>
+<option value="3">Confidential (3)</option>
+</select>
+</label>
+<label>{{t "sensitivityLabels.autoEncryptMode"}}
+<select name="auto_encrypt_mode">
+<option value="none">none</option>
+<option value="preferred">preferred</option>
+<option value="required">required</option>
+</select>
+</label>
+<label>{{t "sensitivityLabels.externalPolicy"}}
+<select name="external_policy">
+<option value="allow">allow</option>
+<option value="warn">warn</option>
+<option value="require_encrypt">require_encrypt</option>
+<option value="block">block</option>
+</select>
+</label>
+<label>{{t "sensitivityLabels.watermarkText"}} <input type="text" name="watermark_text" placeholder="{email} | {label} | {date}"></label>
+<label>{{t "sensitivityLabels.sortOrder"}} <input type="number" name="sort_order" value="50"></label>
+<label class="check"><input type="checkbox" name="watermark_enabled" value="1"> {{t "sensitivityLabels.watermarkEnabled"}}</label>
+<div class="form-actions"><button type="submit">{{t "sensitivityLabels.addLabel"}}</button></div>
+</form>
+{{end}}
+<div class="table-wrap"><table class="grid">
+<thead><tr>
+<th>{{t "sensitivityLabels.colName"}}</th>
+<th>{{t "sensitivityLabels.colLevel"}}</th>
+<th>{{t "sensitivityLabels.colEncrypt"}}</th>
+<th>{{t "sensitivityLabels.colExternal"}}</th>
+<th>{{t "sensitivityLabels.colWatermark"}}</th>
+<th>{{t "sensitivityLabels.colUUID"}}</th>
+<th>{{t "sensitivityLabels.colActions"}}</th>
+</tr></thead>
+<tbody>
+{{range .Labels}}<tr>
+<td><span class="badge">{{.Name}}</span><div><small>{{.Description}}</small></div></td>
+<td>{{.Level}}</td>
+<td><code>{{.AutoEncryptMode}}</code></td>
+<td><code>{{.ExternalPolicy}}</code></td>
+<td>{{if .WatermarkEnabled}}on{{else}}off{{end}}</td>
+<td><code>{{.LabelUUID}}</code></td>
+<td>{{if and $.System (not .IsBuiltin)}}
+<form method="post" action="/admin/ui/sensitivity-labels/{{.ID}}/delete">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<button type="submit" class="btn secondary">{{t "sensitivityLabels.delete"}}</button>
+</form>
+{{else}}<small>{{t "sensitivityLabels.builtin"}}</small>{{end}}</td>
+</tr>
+{{else}}<tr><td colspan="7" class="empty">{{t "sensitivityLabels.none"}}</td></tr>
+{{end}}
+</tbody>
+</table></div>
+</section>
+</div>
+</main>
+</div>
+{{template "foot" .}}{{end}}

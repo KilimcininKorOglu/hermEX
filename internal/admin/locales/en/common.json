@@ -74,6 +74,7 @@
     "antibec": "External Banner & Anti-BEC",
     "spamTraps": "Spam traps & honeypot",
     "ipDefense": "IP defense & tarpit",
+    "sensitivityLabels": "Sensitivity labels",
     "routingMatrix": "Routing matrix",
     "spamHistory": "Spam History",
     "senderAccess": "Sender allow/block",

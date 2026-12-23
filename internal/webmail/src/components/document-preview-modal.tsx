@@ -22,7 +22,7 @@ import {
 import { useI18n } from "@/hooks/useI18n"
 import api from "@/utils/api"
 import type { DocumentPreviewOnlyOffice, DocumentPreviewResult } from "@/utils/api"
-import { IrmWatermarkOverlay } from "@/components/irm-watermark"
+import { IrmWatermarkOverlay, SensitivityWatermarkOverlay } from "@/components/irm-watermark"
 
 export interface PreviewableAttachmentRef {
   messageId: string
@@ -447,6 +447,7 @@ export function DocumentPreviewModal({
               onOnlyOfficeFallback={handleOnlyOfficeFallback}
             />
             <IrmWatermarkOverlay irm={result.irm} />
+            {!result.irm?.watermarkEnabled && <SensitivityWatermarkOverlay label={result.sensitivityLabel} />}
           </div>
         ) : null}
       </DialogContent>
