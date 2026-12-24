@@ -16,7 +16,9 @@ type proxyTestAccounts struct {
 }
 
 func (p proxyTestAccounts) SharedMailboxes(string) ([]directory.SharedMailbox, error) {
-	return p.shared, nil
+	// Mirror SQLDirectory: SharedMailboxes excludes normal user accounts;
+	// ScopedMailboxes (inherited from StaticAccounts) includes them.
+	return nil, nil
 }
 
 type davReply struct {

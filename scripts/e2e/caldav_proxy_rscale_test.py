@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import re
 import ssl
 import sys
 import urllib.error
@@ -162,8 +163,8 @@ def main() -> int:
         for grp_url, orig_xml in ((read_grp, orig_read_xml), (write_grp, orig_write_xml)):
             if not orig_xml:
                 continue
-            import re
-            hrefs = re.findall(r"<href[^>]*>([^<]+)</href>", orig_xml)
+            gms = re.search(r"<group-member-set[^>]*>(.*?)</group-member-set>", orig_xml, re.DOTALL)
+            hrefs = re.findall(r"<href[^>]*>([^<]+)</href>", gms.group(1)) if gms else []
             members = "".join(f"<D:href>{h}</D:href>" for h in hrefs if "/dav/principals/" in h and "calendar-proxy-" not in h)
             restore = f'<D:propertyupdate xmlns:D="DAV:"><D:set><D:prop><D:group-member-set>{members}</D:group-member-set></D:prop></D:set></D:propertyupdate>'.encode("utf-8")
             dav_req(op, "PROPPATCH", grp_url, args.alice, args.alice_pass, body=restore, headers={"Content-Type": "application/xml"})

@@ -24,12 +24,18 @@ type sharedCollection struct {
 // sharing, #117). The folder rights decide it, as they decide every request on the
 // collection (access.go); a directory without shared-mailbox enumeration yields
 // none, so sharing is simply inert.
-func (s *Server) readableShared(user string, fid int64) ([]sharedCollection, error) {
-	lister, ok := s.accounts.(directory.SharedMailboxLister)
-	if !ok {
-		return nil, nil
+func (s *Server) listCandidateMailboxes(user string) ([]directory.SharedMailbox, error) {
+	if sl, ok := s.accounts.(directory.ScopedMailboxLister); ok {
+		return sl.ScopedMailboxes(user)
 	}
-	mboxes, err := lister.SharedMailboxes(user)
+	if l, ok := s.accounts.(directory.SharedMailboxLister); ok {
+		return l.SharedMailboxes(user)
+	}
+	return nil, nil
+}
+
+func (s *Server) readableShared(user string, fid int64) ([]sharedCollection, error) {
+	mboxes, err := s.listCandidateMailboxes(user)
 	if err != nil {
 		return nil, err
 	}
