@@ -37,9 +37,15 @@ const I18nContext = createContext<I18nContextValue | null>(null)
 function usePreference() {
   const [preference, setPreference] = useState(() => {
     const c = getCookie(LANGUAGE_COOKIE)
-    return c && SUPPORTED_LOCALES.includes(c) ? c : ''
+    const choice = c && SUPPORTED_LOCALES.includes(c) ? c : ''
+    // Sync before child components render so date formatters never read a stale <html lang>.
+    document.documentElement.lang = resolveLocale(choice, navigator.language)
+    return choice
   })
   const locale = resolveLocale(preference, navigator.language)
+  useEffect(() => {
+    document.documentElement.lang = locale
+  }, [locale])
   const apply = useCallback((next: string) => {
     const choice = SUPPORTED_LOCALES.includes(next) ? next : ''
     setPreference(choice)
