@@ -20,11 +20,20 @@ Yüklenen görseller `branding_assets` tablosunda magic-byte (PNG, JPEG, GIF, We
 
 ## Sistem E-posta Şablon Motoru
 
-`internal/systpl` paketi dört sistem e-postası için Go `html/template` ve `text/template` kullanır:
+`internal/systpl` paketi beş sistem e-postası için Go `html/template` ve `text/template` kullanır:
 
 - `oof`: Ofis dışı otomatik yanıtlar (`Auto-Submitted: auto-replied`).
 - `quarantine`: Periyodik karantina özetleri (`Auto-Submitted: auto-generated`).
 - `welcome`: `welcome_auto_send` açık olduğunda yeni posta kutusu açılışında gönderilir (varsayılan `false`).
 - `quota_warning`: `cmd/mta` içinde advisory lock altında `StorageKB` veya `ReceiveKB` eşiği aşıldığında cooldown kurallı olarak Gelen Kutusu'na bırakılır.
+- `security_alert`: `new_device` veya `after_failures` gibi giriş güvenlik bildirimleri; barındırılan domain'in `notifications@<domain>` adresinden yerel dildeki konu ve gövdeyle gönderilir.
+
+Her şablon kaydı dil etiketi (`default`, `en` veya `tr`) alır; böylece kurumlar ve domain'ler İngilizce ve Türkçe içerikleri ayrı ayrı yönetir. Çözümleme önce istenen dili kapsam kalıtım zincirinde arar, bulamazsa `default` kaydına, ardından ilgili dilin yerleşik varsayılan şablonuna (beş türün tamamında yerleşik Türkçe varsayılanlar dahil) döner.
 
 Tehlikeli HTML etiketleri, inline event handler'lar, güvensiz URL şemaları ve konu satırı yeni satır karakterleri kaydetme ve önizleme aşamasında reddedilir.
+
+## Yönetim Paneli, CLI ve MCP
+
+- Yönetim Paneli: **Domains -> Branding**, **Organizations -> White-label theme** ve **System Email Templates** (`/admin/ui/email-templates`) sayfasında dil seçici (`default`/`en`/`tr`).
+- CLI: `list-system-email-templates`, `show-system-email-template`, `set-system-email-template`, `delete-system-email-template` ve `preview-system-email-template` komutlarında `--lang=default|en|tr` flag'i.
+- MCP: İlgili şablon araçları isteğe bağlı `lang` parametresi kabul eder.
