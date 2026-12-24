@@ -60,12 +60,18 @@ type msProp struct {
 	ScheduleInboxURL       *href    `xml:"urn:ietf:params:xml:ns:caldav schedule-inbox-URL,omitempty"`
 	ScheduleOutboxURL      *href    `xml:"urn:ietf:params:xml:ns:caldav schedule-outbox-URL,omitempty"`
 	// CalDAV availability (RFC 7953), timezones (RFC 4791/7809) and managed attachments (RFC 8607).
-	CalendarAvailability        string `xml:"urn:ietf:params:xml:ns:caldav calendar-availability,omitempty"`
-	CalendarTimezone            string `xml:"urn:ietf:params:xml:ns:caldav calendar-timezone,omitempty"`
-	CalendarTimezoneID          string `xml:"urn:ietf:params:xml:ns:caldav calendar-timezone-id,omitempty"`
-	MaxAttachmentSize           int64  `xml:"urn:ietf:params:xml:ns:caldav max-attachment-size,omitempty"`
-	MaxAttachmentsPerResource   int64  `xml:"urn:ietf:params:xml:ns:caldav max-attachments-per-resource,omitempty"`
-	ManagedAttachmentsServerURL *href  `xml:"urn:ietf:params:xml:ns:caldav managed-attachments-server-URL,omitempty"`
+	CalendarAvailability        string              `xml:"urn:ietf:params:xml:ns:caldav calendar-availability,omitempty"`
+	CalendarTimezone            string              `xml:"urn:ietf:params:xml:ns:caldav calendar-timezone,omitempty"`
+	CalendarTimezoneID          string              `xml:"urn:ietf:params:xml:ns:caldav calendar-timezone-id,omitempty"`
+	SupportedRScaleSet          *supportedRScaleSet `xml:"urn:ietf:params:xml:ns:caldav supported-rscale-set,omitempty"`
+	MaxAttachmentSize           int64               `xml:"urn:ietf:params:xml:ns:caldav max-attachment-size,omitempty"`
+	MaxAttachmentsPerResource   int64               `xml:"urn:ietf:params:xml:ns:caldav max-attachments-per-resource,omitempty"`
+	ManagedAttachmentsServerURL *href               `xml:"urn:ietf:params:xml:ns:caldav managed-attachments-server-URL,omitempty"`
+	// CalDAV calendar-proxy delegation discovery (calendarserver.org/ns/ + RFC 3744).
+	CalendarProxyReadFor  *hrefSet `xml:"http://calendarserver.org/ns/ calendar-proxy-read-for,omitempty"`
+	CalendarProxyWriteFor *hrefSet `xml:"http://calendarserver.org/ns/ calendar-proxy-write-for,omitempty"`
+	GroupMemberSet        *hrefSet `xml:"DAV: group-member-set,omitempty"`
+	GroupMembership       *hrefSet `xml:"DAV: group-membership,omitempty"`
 	// WebDAV ACL (RFC 3744): the owner principal and the privileges the current user
 	// holds on the resource, the property a client reads to decide read-only vs
 	// read-write.
@@ -96,15 +102,22 @@ type calComp struct {
 	Name string `xml:"name,attr"`
 }
 
+// supportedRScaleSet advertises CALDAV:supported-rscale-set (RFC 7529 §10.1).
+type supportedRScaleSet struct {
+	Scales []string `xml:"urn:ietf:params:xml:ns:caldav supported-rscale"`
+}
+
 // resourceType is the DAV:resourcetype value; set members mark a collection,
-// an address book, a calendar, a principal, or a scheduling Inbox/Outbox.
+// an address book, a calendar, a principal, a proxy group, or a scheduling Inbox/Outbox.
 type resourceType struct {
-	Collection     *struct{} `xml:"DAV: collection,omitempty"`
-	AddressBook    *struct{} `xml:"urn:ietf:params:xml:ns:carddav addressbook,omitempty"`
-	Calendar       *struct{} `xml:"urn:ietf:params:xml:ns:caldav calendar,omitempty"`
-	Principal      *struct{} `xml:"DAV: principal,omitempty"`
-	ScheduleInbox  *struct{} `xml:"urn:ietf:params:xml:ns:caldav schedule-inbox,omitempty"`
-	ScheduleOutbox *struct{} `xml:"urn:ietf:params:xml:ns:caldav schedule-outbox,omitempty"`
+	Collection         *struct{} `xml:"DAV: collection,omitempty"`
+	AddressBook        *struct{} `xml:"urn:ietf:params:xml:ns:carddav addressbook,omitempty"`
+	Calendar           *struct{} `xml:"urn:ietf:params:xml:ns:caldav calendar,omitempty"`
+	Principal          *struct{} `xml:"DAV: principal,omitempty"`
+	CalendarProxyRead  *struct{} `xml:"http://calendarserver.org/ns/ calendar-proxy-read,omitempty"`
+	CalendarProxyWrite *struct{} `xml:"http://calendarserver.org/ns/ calendar-proxy-write,omitempty"`
+	ScheduleInbox      *struct{} `xml:"urn:ietf:params:xml:ns:caldav schedule-inbox,omitempty"`
+	ScheduleOutbox     *struct{} `xml:"urn:ietf:params:xml:ns:caldav schedule-outbox,omitempty"`
 }
 
 // href wraps a DAV:href child (used by current-user-principal,

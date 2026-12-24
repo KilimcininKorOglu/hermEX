@@ -164,6 +164,16 @@ func (s *Server) prepareCalPutBody(w http.ResponseWriter, r *http.Request, st *o
 }
 
 func (s *Server) buildCalPutMessage(w http.ResponseWriter, st *objectstore.Store, fid int64, user, name string, body []byte, existing objectstore.FolderObject, found bool) (*oxcmail.Message, string, bool) {
+	if eventsCollection(fid) {
+		if unsupported, ok := oxcical.CheckRScales(body); !ok {
+			if unsupported != "" {
+				s.writeDAVError(w, http.StatusForbidden, nsCalDAV, "supported-rscale")
+				return nil, "", false
+			}
+			http.Error(w, "invalid RRULE", http.StatusBadRequest)
+			return nil, "", false
+		}
+	}
 	msg, status, err := s.importCalendarBody(st, fid, user, body)
 	if err != nil {
 		s.davError(w, err, status)

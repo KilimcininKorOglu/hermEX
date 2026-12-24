@@ -11,14 +11,17 @@ import (
 // interval, an end bound (a count or an until-instant, at most one), and the
 // by-rules that pin the day(s).
 type Recurrence struct {
-	Freq     string    // "DAILY", "WEEKLY", "MONTHLY", or "YEARLY"
-	Interval int       // every N units; 1 when RRULE omits INTERVAL
-	Count    int       // total occurrences, or 0 when open-ended / UNTIL-bound
-	Until    time.Time // last instant (UTC), or zero when open-ended / COUNT-bound
-	Weekdays []string  // BYDAY weekday tokens (SU,MO,TU,WE,TH,FR,SA), ordinal stripped
-	SetPos   int       // ordinal week (1..5, or -1 for last) of an nth-weekday rule, else 0
-	MonthDay int       // BYMONTHDAY (1..31), or 0
-	Month    int       // BYMONTH (1..12), or 0
+	Freq      string    // "DAILY", "WEEKLY", "MONTHLY", or "YEARLY"
+	Interval  int       // every N units; 1 when RRULE omits INTERVAL
+	Count     int       // total occurrences, or 0 when open-ended / UNTIL-bound
+	Until     time.Time // last instant (UTC), or zero when open-ended / COUNT-bound
+	Weekdays  []string  // BYDAY weekday tokens (SU,MO,TU,WE,TH,FR,SA), ordinal stripped
+	SetPos    int       // ordinal week (1..5, or -1 for last) of an nth-weekday rule, else 0
+	MonthDay  int       // BYMONTHDAY (1..31), or 0
+	Month     int       // BYMONTH (1..13), or 0
+	MonthLeap bool      // true when BYMONTH carries RFC 7529 §4.2 "L" leap-month suffix
+	RScale    string    // RFC 7529 §4 calendar system token (uppercase), or "" for default Gregorian
+	Skip      string    // RFC 7529 §4.1 SKIP policy ("OMIT", "BACKWARD", "FORWARD"), or ""
 }
 
 // ParseRecurrence extracts the first VEVENT's start, end, and recurrence from a
@@ -74,10 +77,21 @@ func parseRRule(value string) (Recurrence, bool) {
 			return Recurrence{}, false
 		}
 	}
-	if r.Freq == "" {
+	if !validParsedRRule(r) {
 		return Recurrence{}, false
 	}
 	return r, true
+}
+
+func validParsedRRule(r Recurrence) bool {
+	if r.Freq == "" {
+		return false
+	}
+	// RFC 7529 §4: SKIP and leap-month "L" suffix are only valid when RSCALE is present.
+	if r.RScale == "" && (r.Skip != "" || r.MonthLeap || r.Month > 12) {
+		return false
+	}
+	return ValidSkip(r.Skip)
 }
 
 // rruleParts is the RRULE parameter vocabulary. A part the table does not name is
@@ -97,8 +111,30 @@ var rruleParts = map[string]func(*Recurrence, string) bool{
 	},
 	"BYDAY":      setByDay,
 	"BYMONTHDAY": func(r *Recurrence, v string) bool { return setInt(v, &r.MonthDay) },
-	"BYMONTH":    func(r *Recurrence, v string) bool { return setInt(v, &r.Month) },
-	"BYSETPOS":   func(r *Recurrence, v string) bool { return setInt(v, &r.SetPos) },
+	"BYMONTH": func(r *Recurrence, v string) bool {
+		m, leap, ok := parseRRuleMonth(v)
+		r.Month, r.MonthLeap = m, leap
+		return ok
+	},
+	"BYSETPOS": func(r *Recurrence, v string) bool { return setInt(v, &r.SetPos) },
+	"RSCALE": func(r *Recurrence, v string) bool {
+		if !ValidRScaleToken(v) {
+			return false
+		}
+		u := strings.ToUpper(strings.TrimSpace(v))
+		if canon, ok := CanonicalRScale(u); ok {
+			u = canon
+		}
+		r.RScale = u
+		return true
+	},
+	"SKIP": func(r *Recurrence, v string) bool {
+		if !ValidSkip(v) {
+			return false
+		}
+		r.Skip = strings.ToUpper(strings.TrimSpace(v))
+		return true
+	},
 }
 
 // rfc5545Weekdays are the weekday codes a BYDAY value may name (RFC 5545 3.3.10).
@@ -155,6 +191,13 @@ func (r Recurrence) Occurrences(seriesStart, windowStart, windowEnd time.Time, l
 	if interval > maxRRuleInterval {
 		return nil
 	}
+	if r.RScale != "" {
+		return r.occurrencesRScale(seriesStart, windowStart, windowEnd, limit)
+	}
+	return r.occurrencesGregorian(seriesStart, windowStart, windowEnd, interval, limit)
+}
+
+func (r Recurrence) occurrencesGregorian(seriesStart, windowStart, windowEnd time.Time, interval, limit int) []time.Time {
 	sink := &occurrenceSink{count: r.Count, until: r.Until, windowStart: windowStart, windowEnd: windowEnd}
 	add := sink.add
 

@@ -1565,7 +1565,19 @@ function noneToEmpty(value: string): string {
   return value === "none" ? "" : value
 }
 
-// EventOptionFields holds the repeat, reminder, show-as and sensitivity
+const RSCALE_OPTIONS = [
+  "GREGORIAN",
+  "ISLAMIC-CIVIL",
+  "ISLAMIC-TBLA",
+  "HEBREW",
+  "ETHIOPIC",
+  "COPTIC",
+  "PERSIAN",
+] as const
+
+const SKIP_OPTIONS = ["OMIT", "BACKWARD", "FORWARD"] as const
+
+// EventOptionFields holds the repeat, calendar system, reminder, show-as and sensitivity
 // selects.
 function EventOptionFields({ form, update, sensitivityLabels }: FieldProps & { sensitivityLabels: SensitivityLabelItem[] }) {
   const { t } = useI18n()
@@ -1573,7 +1585,10 @@ function EventOptionFields({ form, update, sensitivityLabels }: FieldProps & { s
     <>
       <div className="space-y-2">
         <Label htmlFor="ev-recurrence">{t("calendar.repeat")}</Label>
-        <Select value={form.recurrence} onValueChange={(value) => update({ recurrence: noneToEmpty(value) })}>
+        <Select value={form.recurrence} onValueChange={(value) => {
+          const next = noneToEmpty(value)
+          update(next ? { recurrence: next } : { recurrence: "", rscale: "", skip: "" })
+        }}>
           <SelectTrigger id="ev-recurrence">
             <SelectValue placeholder={t("calendar.recurrence.none")} />
           </SelectTrigger>
@@ -1585,6 +1600,41 @@ function EventOptionFields({ form, update, sensitivityLabels }: FieldProps & { s
           </SelectContent>
         </Select>
       </div>
+      {form.recurrence && (
+        <div className="space-y-2">
+          <Label htmlFor="ev-rscale">{t("calendar.rscale.label")}</Label>
+          <Select value={form.rscale || "none"} onValueChange={(value) => {
+            const next = noneToEmpty(value)
+            update(next ? { rscale: next } : { rscale: "", skip: "" })
+          }}>
+            <SelectTrigger id="ev-rscale">
+              <SelectValue placeholder={t("calendar.rscale.default")} />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="none">{t("calendar.rscale.default")}</SelectItem>
+              {RSCALE_OPTIONS.map((scale) => (
+                <SelectItem key={scale} value={scale}>{t(`calendar.rscale.${scale}`)}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
+      {form.recurrence && form.rscale && (
+        <div className="space-y-2">
+          <Label htmlFor="ev-skip">{t("calendar.skip.label")}</Label>
+          <Select value={form.skip || "none"} onValueChange={(value) => update({ skip: noneToEmpty(value) })}>
+            <SelectTrigger id="ev-skip">
+              <SelectValue placeholder={t("calendar.skip.OMIT")} />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="none">{t("calendar.skip.default")}</SelectItem>
+              {SKIP_OPTIONS.map((sk) => (
+                <SelectItem key={sk} value={sk}>{t(`calendar.skip.${sk}`)}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
       <div className="space-y-2">
         <Label htmlFor="ev-reminder">{t("calendar.reminder")}</Label>
         <Select value={form.reminder} onValueChange={(value) => update({ reminder: noneToEmpty(value) })}>

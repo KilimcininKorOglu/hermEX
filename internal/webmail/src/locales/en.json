@@ -1568,6 +1568,24 @@
       "yearly": "Yearly",
       "repeats": "Repeats"
     },
+    "rscale": {
+      "label": "Calendar system",
+      "default": "Standard (Gregorian)",
+      "GREGORIAN": "Gregorian (RSCALE)",
+      "ISLAMIC-CIVIL": "Islamic (Civil)",
+      "ISLAMIC-TBLA": "Islamic (Tabular)",
+      "HEBREW": "Hebrew",
+      "ETHIOPIC": "Ethiopic",
+      "COPTIC": "Coptic",
+      "PERSIAN": "Persian (Jalali)"
+    },
+    "skip": {
+      "label": "Invalid date rule",
+      "default": "Default (Omit)",
+      "OMIT": "Omit",
+      "BACKWARD": "Shift backward",
+      "FORWARD": "Shift forward"
+    },
     "allDay": "All day",
     "weekdays": {
       "mon": "Mon",

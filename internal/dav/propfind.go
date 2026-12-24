@@ -38,6 +38,10 @@ func (s *Server) handlePropfind(w http.ResponseWriter, r *http.Request, user, ma
 		return
 	}
 	applyRequestedACLProps(responses, wantProps)
+	if err := s.applyRequestedProxyProps(responses, kind, pathUser, wantProps); err != nil {
+		s.davError(w, err, http.StatusInternalServerError)
+		return
+	}
 	if !strings.EqualFold(pathUser, user) {
 		if responses, err = s.restrictShared(mailbox, user, responses); err != nil {
 			s.davError(w, err, http.StatusInternalServerError)
@@ -104,7 +108,14 @@ func (s *Server) propfindResponses(r *http.Request, kind resourceKind, mailbox, 
 	case kindRoot:
 		return []msResponse{principalLink(r.URL.Path, pathUser)}, "", nil
 	case kindPrincipal:
-		return []msResponse{principalResponse(pathUser)}, "", nil
+		rs, err := s.principalPropfindResponses(mailbox, caller, pathUser, depth)
+		return rs, "", err
+	case kindProxyRead, kindProxyWrite:
+		grp, err := s.proxyGroupResponse(mailbox, pathUser, kind == kindProxyWrite)
+		if err != nil {
+			return nil, "", err
+		}
+		return []msResponse{grp}, "", nil
 	case kindHomeSet:
 		return s.homeSetChildren(homeSetResponse(pathUser), depth, func() ([]msResponse, error) {
 			return s.allAddressbookCollections(mailbox, pathUser)
@@ -121,6 +132,22 @@ func (s *Server) propfindResponses(r *http.Request, kind resourceKind, mailbox, 
 		return []msResponse{scheduleOutboxResponse(pathUser)}, "", nil
 	}
 	return nil, "not found", nil
+}
+
+func (s *Server) principalPropfindResponses(mailbox, caller, pathUser, depth string) ([]msResponse, error) {
+	rs := []msResponse{principalResponse(pathUser)}
+	if depth == "0" || !strings.EqualFold(caller, pathUser) {
+		return rs, nil
+	}
+	readGrp, err := s.proxyGroupResponse(mailbox, pathUser, false)
+	if err != nil {
+		return nil, err
+	}
+	writeGrp, err := s.proxyGroupResponse(mailbox, pathUser, true)
+	if err != nil {
+		return nil, err
+	}
+	return append(rs, readGrp, writeGrp), nil
 }
 
 func (s *Server) calendarPropfindResponses(kind resourceKind, mailbox, caller, pathUser, coll, depth string) ([]msResponse, string, error) {
@@ -217,7 +244,7 @@ func principalResponse(user string) msResponse {
 		Href: principalPath(user),
 		Propstat: []msPropstat{{
 			Prop: msProp{
-				ResourceType:           &resourceType{Principal: empty},
+				ResourceType:           &resourceType{Collection: empty, Principal: empty},
 				DisplayName:            user,
 				PrincipalURL:           &href{Href: principalPath(user)},
 				AddressbookHomeSet:     &href{Href: homeSetPath(user)},

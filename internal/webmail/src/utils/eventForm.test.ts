@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { setDisplayTimeZone } from "@/utils/date"
-import { emptyEventForm, eventFormError, eventFormOf, eventKey, eventPayload, movedEventPayload, parseAttendees, pickerWindow, recurrenceToForm, splitRooms, withoutRoom, withRoom } from "./eventForm"
+import { emptyEventForm, eventFormError, eventFormOf, eventKey, eventPayload, movedEventPayload, parseAttendees, pickerWindow, recurrenceToForm, rscaleToForm, skipToForm, splitRooms, withoutRoom, withRoom } from "./eventForm"
 
 // The form's inputs are wall clocks in the display zone, whatever zone the
 // browser is in. New York is UTC-4 on 25 September 2026.
@@ -37,7 +37,7 @@ describe("eventFormOf", () => {
     })
     expect(form).toEqual({
       summary: "Review", start: "2026-09-25T10:30", end: "2026-09-25T11:00", allDay: false, location: "Room 1", description: "Notes",
-      attendees: "a@hermex.test, b@hermex.test", optionalAttendees: "c@hermex.test", recurrence: "WEEKLY", timezone: "America/New_York", exDates: [], calendarId: "work",
+      attendees: "a@hermex.test, b@hermex.test", optionalAttendees: "c@hermex.test", recurrence: "WEEKLY", rscale: "", skip: "", timezone: "America/New_York", exDates: [], calendarId: "work",
       reminder: "15", busyStatus: "0", sensitivity: "2", sensitivityLabelId: "", categories: ["Red"], sendInvite: false,
     })
   })
@@ -151,5 +151,20 @@ describe("parseAttendees and recurrenceToForm", () => {
     expect(parseAttendees(" a@x,, b@x ;c@x ")).toEqual(["a@x", "b@x", "c@x"])
     expect(recurrenceToForm("FREQ=YEARLY;INTERVAL=2")).toBe("YEARLY")
     expect(recurrenceToForm(undefined)).toBe("")
+  })
+
+  it("round-trips RFC 7529 RSCALE and SKIP fields and ignores SKIP without RSCALE", () => {
+    // Source: RFC 7529 §4 (SKIP is valid only when RSCALE is present) and §5 (islamicc alias).
+    expect(rscaleToForm("RSCALE=islamicc;FREQ=YEARLY")).toBe("ISLAMIC-CIVIL")
+    expect(skipToForm("RSCALE=HEBREW;FREQ=YEARLY;SKIP=FORWARD")).toBe("FORWARD")
+    const form = eventFormOf({
+      uid: "rs-1", summary: "Anniversary", start: "2024-02-08", allDay: true,
+      recurrence: "RSCALE=HEBREW;FREQ=YEARLY;SKIP=FORWARD",
+    })
+    expect(form.rscale).toBe("HEBREW")
+    expect(form.skip).toBe("FORWARD")
+    expect(eventPayload(form, "UTC").recurrence).toBe("RSCALE=HEBREW;FREQ=YEARLY;SKIP=FORWARD")
+    const withoutScale = eventPayload({ ...emptyEventForm(), summary: "X", start: "2026-01-01", allDay: true, recurrence: "YEARLY", rscale: "", skip: "FORWARD" }, "UTC")
+    expect(withoutScale.recurrence).toBe("FREQ=YEARLY")
   })
 })

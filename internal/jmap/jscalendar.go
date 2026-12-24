@@ -284,9 +284,16 @@ func parseRRuleToJSCalendar(raw string) map[string]any {
 }
 
 func applyRRuleKV(rule map[string]any, key, val string) {
+	if applyRRuleByList(rule, key, val) {
+		return
+	}
 	switch key {
 	case "FREQ":
 		rule["frequency"] = strings.ToLower(val)
+	case "RSCALE":
+		rule["rscale"] = strings.ToLower(strings.TrimSpace(val))
+	case "SKIP":
+		rule["skip"] = strings.ToLower(strings.TrimSpace(val))
 	case "INTERVAL":
 		setPositiveRRuleInt(rule, "interval", val)
 	case "COUNT":
@@ -295,9 +302,42 @@ func applyRRuleKV(rule map[string]any, key, val string) {
 		if s, _, _ := parseICalDateTime(val, ""); s != "" {
 			rule["until"] = s
 		}
+	}
+}
+
+func applyRRuleByList(rule map[string]any, key, val string) bool {
+	switch key {
 	case "BYDAY":
 		rule["byDay"] = parseRRuleByDay(val)
+		return true
+	case "BYMONTH":
+		rule["byMonth"] = parseRRuleMonths(val)
+		return true
+	case "BYMONTHDAY":
+		rule["byMonthDay"] = parseRRuleInts(val)
+		return true
 	}
+	return false
+}
+
+func parseRRuleMonths(val string) []string {
+	var out []string
+	for item := range strings.SplitSeq(val, ",") {
+		if s := strings.ToUpper(strings.TrimSpace(item)); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func parseRRuleInts(val string) []int {
+	var out []int
+	for item := range strings.SplitSeq(val, ",") {
+		if n, err := strconv.Atoi(strings.TrimSpace(item)); err == nil {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 func setPositiveRRuleInt(rule map[string]any, field, val string) {
@@ -427,7 +467,31 @@ func formatJSCalRRule(r map[string]any) string {
 	if freq == "" {
 		return ""
 	}
-	parts := []string{"FREQ=" + freq}
+	var parts []string
+	rscale := strings.ToUpper(strings.TrimSpace(asString(r["rscale"])))
+	if rscale != "" {
+		parts = append(parts, "RSCALE="+rscale)
+	}
+	parts = append(parts, "FREQ="+freq)
+	parts = appendJSCalRRuleBounds(parts, r)
+	if byDay := formatJSCalRRuleByDay(r["byDay"]); byDay != "" {
+		parts = append(parts, "BYDAY="+byDay)
+	}
+	if byMonth := formatJSCalStringList(r["byMonth"]); byMonth != "" {
+		parts = append(parts, "BYMONTH="+strings.ToUpper(byMonth))
+	}
+	if byMonthDay := formatJSCalIntList(r["byMonthDay"]); byMonthDay != "" {
+		parts = append(parts, "BYMONTHDAY="+byMonthDay)
+	}
+	if rscale != "" {
+		if skip := strings.ToUpper(strings.TrimSpace(asString(r["skip"]))); skip != "" {
+			parts = append(parts, "SKIP="+skip)
+		}
+	}
+	return strings.Join(parts, ";")
+}
+
+func appendJSCalRRuleBounds(parts []string, r map[string]any) []string {
 	if iv := asInt(r["interval"], 0); iv > 1 {
 		parts = append(parts, "INTERVAL="+strconv.Itoa(iv))
 	}
@@ -439,10 +503,35 @@ func formatJSCalRRule(r map[string]any) string {
 			parts = append(parts, "UNTIL="+t.UTC().Format("20060102T150405Z"))
 		}
 	}
-	if byDay := formatJSCalRRuleByDay(r["byDay"]); byDay != "" {
-		parts = append(parts, "BYDAY="+byDay)
+	return parts
+}
+
+func formatJSCalStringList(raw any) string {
+	items, ok := raw.([]any)
+	if !ok || len(items) == 0 {
+		return ""
 	}
-	return strings.Join(parts, ";")
+	var out []string
+	for i := range items {
+		if s := strings.TrimSpace(asString(items[i])); s != "" {
+			out = append(out, s)
+		}
+	}
+	return strings.Join(out, ",")
+}
+
+func formatJSCalIntList(raw any) string {
+	items, ok := raw.([]any)
+	if !ok || len(items) == 0 {
+		return ""
+	}
+	var out []string
+	for i := range items {
+		if n := asInt(items[i], 0); n != 0 {
+			out = append(out, strconv.Itoa(n))
+		}
+	}
+	return strings.Join(out, ",")
 }
 
 func formatJSCalRRuleByDay(raw any) string {

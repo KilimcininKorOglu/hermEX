@@ -1568,6 +1568,24 @@
       "yearly": "Yıllık",
       "repeats": "Tekrarlanır"
     },
+    "rscale": {
+      "label": "Takvim sistemi",
+      "default": "Standart (Miladi)",
+      "GREGORIAN": "Miladi (RSCALE)",
+      "ISLAMIC-CIVIL": "Hicri (Sivil)",
+      "ISLAMIC-TBLA": "Hicri (Tablosal)",
+      "HEBREW": "İbrani",
+      "ETHIOPIC": "Etiyopya",
+      "COPTIC": "Kıpti",
+      "PERSIAN": "İran (Celali)"
+    },
+    "skip": {
+      "label": "Geçersiz tarih kuralı",
+      "default": "Varsayılan (Atla)",
+      "OMIT": "Atla",
+      "BACKWARD": "Önceki geçerli güne al",
+      "FORWARD": "Sonraki geçerli güne al"
+    },
     "allDay": "Tüm gün",
     "weekdays": {
       "mon": "Pzt",

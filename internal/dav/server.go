@@ -331,7 +331,12 @@ var collectionMethods = map[string]collectionMethod{
 	"MKCOL": func(s *Server, w http.ResponseWriter, r *http.Request, _, mailbox string, _ bool) {
 		s.handleMkCol(w, r, mailbox)
 	},
-	"PROPPATCH": func(s *Server, w http.ResponseWriter, r *http.Request, _, mailbox string, _ bool) {
+	"PROPPATCH": func(s *Server, w http.ResponseWriter, r *http.Request, user, mailbox string, _ bool) {
+		dp := classify(r.URL.Path)
+		if dp.kind == kindProxyRead || dp.kind == kindProxyWrite {
+			s.handleProxyProppatch(w, r, user, mailbox, dp.kind == kindProxyWrite)
+			return
+		}
 		s.handleProppatch(w, r, mailbox)
 	},
 	"ACL": func(s *Server, w http.ResponseWriter, r *http.Request, user, mailbox string, _ bool) {
@@ -509,6 +514,14 @@ func (s *Server) resolveTarget(r *http.Request, authUser, authMailbox, pathUser 
 	if pathUser == "" || strings.EqualFold(pathUser, authUser) {
 		return authMailbox, true, nil
 	}
+	if kind == kindProxyRead || kind == kindProxyWrite {
+		s.auditSharedDAV(r, authUser, pathUser, false, kind)
+		return "", false, nil
+	}
+	return s.resolveSharedTarget(r, authUser, pathUser, kind, coll)
+}
+
+func (s *Server) resolveSharedTarget(r *http.Request, authUser, pathUser string, kind resourceKind, coll string) (mailbox string, authorized bool, err error) {
 	ownerMaildir, found := s.accounts.Resolve(pathUser)
 	if !found {
 		return "", false, nil
@@ -579,7 +592,7 @@ func (s *Server) ownerAllows(r *http.Request, ownerMaildir, authUser string, kin
 // so a client PUTs an event and lets the server deliver the iTIP rather than POSTing
 // it to the Outbox itself; levels 1 and 3 cover core WebDAV and PROPFIND/REPORT.
 func (s *Server) handleOptions(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("DAV", "1, 3, addressbook, calendar-access, calendar-auto-schedule, extended-mkcol, access-control, calendar-availability, calendar-managed-attachments")
+	w.Header().Set("DAV", "1, 3, addressbook, calendar-access, calendar-auto-schedule, extended-mkcol, access-control, calendar-availability, calendar-managed-attachments, calendar-proxy")
 	w.Header().Set("Allow", allowMethods)
 	w.Header().Set("Content-Length", "0")
 	w.WriteHeader(http.StatusOK)
@@ -592,6 +605,8 @@ const (
 	kindUnknown             resourceKind = iota
 	kindRoot                             // /dav/ or /
 	kindPrincipal                        // /dav/principals/{user}/
+	kindProxyRead                        // /dav/principals/{user}/calendar-proxy-read/
+	kindProxyWrite                       // /dav/principals/{user}/calendar-proxy-write/
 	kindHomeSet                          // /dav/addressbooks/{user}/
 	kindAddressbook                      // /dav/addressbooks/{user}/contacts/
 	kindObject                           // /dav/addressbooks/{user}/contacts/{name}
@@ -673,20 +688,13 @@ func classify(p string) davPath {
 	}
 	switch parts[1] {
 	case "principals":
-		return classifySinglePart(parts, kindPrincipal)
+		return classifyPrincipal(parts)
 	case "addressbooks":
 		return classifyAddressbook(parts)
 	case "calendars":
 		return classifyCalendar(parts)
 	case "attachments":
 		return classifyAttachment(parts)
-	}
-	return davPath{kind: kindUnknown}
-}
-
-func classifySinglePart(parts []string, kind resourceKind) davPath {
-	if len(parts) >= 3 {
-		return davPath{kind: kind, user: parts[2]}
 	}
 	return davPath{kind: kindUnknown}
 }

@@ -41,8 +41,15 @@ func validRRule(s string) bool {
 			return false
 		}
 	}
-	_, ok := oxcical.ParseRRule(s)
-	return ok
+	rec, ok := oxcical.ParseRRule(s)
+	if !ok {
+		return false
+	}
+	if rec.RScale != "" {
+		_, supported := oxcical.CanonicalRScale(rec.RScale)
+		return supported
+	}
+	return true
 }
 
 // isRRuleChar reports whether c belongs to the RRULE value alphabet.

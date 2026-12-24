@@ -141,7 +141,7 @@ func (s *Server) reportExpandProperty(w http.ResponseWriter, r *http.Request, us
 	}
 	var inner []byte
 	for _, p := range req.Props {
-		inner = append(inner, expandPrincipalProp(pathUser, p)...)
+		inner = append(inner, s.expandPrincipalProp(r.URL.Path, user, pathUser, p)...)
 	}
 	resp := msResponse{
 		Href:     r.URL.Path,
@@ -153,7 +153,7 @@ func (s *Server) reportExpandProperty(w http.ResponseWriter, r *http.Request, us
 // expandPrincipalProp renders one requested property of a principal. A simple
 // property carries its value; an href-valued one carries its hrefs, each expanded
 // into a nested response when sub-properties were requested.
-func expandPrincipalProp(user string, p expandProp) string {
+func (s *Server) expandPrincipalProp(path, caller, user string, p expandProp) string {
 	switch p.Name {
 	case "displayname":
 		return "<displayname xmlns=\"DAV:\">" + xmlEscape(user) + "</displayname>"
@@ -165,8 +165,43 @@ func expandPrincipalProp(user string, p expandProp) string {
 		return expandHrefProp(nsCard, p.Name, []string{homeSetPath(user)}, p.Props)
 	case "calendar-user-address-set":
 		return expandHrefProp(nsCalDAV, p.Name, []string{"mailto:" + user, principalPath(user)}, p.Props)
+	case "calendar-proxy-read-for", "calendar-proxy-write-for", "group-membership":
+		return s.expandProxyForProp(user, p)
+	case "group-member-set":
+		return s.expandProxyMemberProp(path, caller, user, p)
 	}
 	return ""
+}
+
+func (s *Server) expandProxyForProp(user string, p expandProp) string {
+	readFor, writeFor, membership, err := s.proxyForLists(user)
+	if err != nil {
+		return ""
+	}
+	switch p.Name {
+	case "calendar-proxy-read-for":
+		return expandHrefProp(nsCS, p.Name, readFor, p.Props)
+	case "calendar-proxy-write-for":
+		return expandHrefProp(nsCS, p.Name, writeFor, p.Props)
+	default:
+		return expandHrefProp(nsDAV, p.Name, membership, p.Props)
+	}
+}
+
+func (s *Server) expandProxyMemberProp(path, caller, user string, p expandProp) string {
+	dp := classify(path)
+	if !strings.EqualFold(caller, user) || (dp.kind != kindProxyRead && dp.kind != kindProxyWrite) {
+		return ""
+	}
+	mailbox, ok := s.accounts.Resolve(user)
+	if !ok {
+		return ""
+	}
+	hrefs, err := proxyMembersSafe(s, mailbox, user, dp.kind == kindProxyWrite)
+	if err != nil {
+		return ""
+	}
+	return expandHrefProp(nsDAV, p.Name, hrefs, p.Props)
 }
 
 // expandHrefProp renders an href-valued property element. With no requested
@@ -196,11 +231,37 @@ func referencedSubProp(href, name string) string {
 	switch name {
 	case "displayname":
 		return "<displayname>" + xmlEscape(referencedDisplayName(href)) + "</displayname>"
-	case "resourcetype":
-		if strings.HasPrefix(href, "/dav/principals/") {
-			return "<resourcetype><principal/></resourcetype>"
+	case "calendar-home-set":
+		if u := principalUserFromHref(href); u != "" {
+			return "<calendar-home-set xmlns=\"" + nsCalDAV + "\"><href xmlns=\"DAV:\">" + xmlEscape(calHomeSetPath(u)) + "</href></calendar-home-set>"
 		}
+	case "calendar-user-address-set":
+		if u := principalUserFromHref(href); u != "" {
+			return "<calendar-user-address-set xmlns=\"" + nsCalDAV + "\"><href xmlns=\"DAV:\">mailto:" + xmlEscape(u) + "</href></calendar-user-address-set>"
+		}
+	case "resourcetype":
+		return referencedResourceType(href)
+	}
+	return ""
+}
+
+func referencedResourceType(href string) string {
+	switch {
+	case strings.HasSuffix(href, "/"+proxyReadName+"/"):
+		return "<resourcetype><principal/><calendar-proxy-read xmlns=\"" + nsCS + "\"/></resourcetype>"
+	case strings.HasSuffix(href, "/"+proxyWriteName+"/"):
+		return "<resourcetype><principal/><calendar-proxy-write xmlns=\"" + nsCS + "\"/></resourcetype>"
+	case strings.HasPrefix(href, "/dav/principals/"):
+		return "<resourcetype><collection/><principal/></resourcetype>"
+	default:
 		return "<resourcetype><collection/></resourcetype>"
+	}
+}
+
+func principalUserFromHref(h string) string {
+	dp := classify(h)
+	if dp.kind == kindPrincipal {
+		return dp.user
 	}
 	return ""
 }
@@ -208,6 +269,9 @@ func referencedSubProp(href, name string) string {
 // referencedDisplayName is the display name hermEX gives a well-known principal
 // target.
 func referencedDisplayName(href string) string {
+	if u := principalUserFromHref(href); u != "" {
+		return u
+	}
 	switch {
 	case strings.HasPrefix(href, "/dav/calendars/"):
 		return "Calendars"

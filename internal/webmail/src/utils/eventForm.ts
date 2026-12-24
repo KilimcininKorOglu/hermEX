@@ -13,6 +13,8 @@ export interface EventForm {
   attendees: string
   optionalAttendees: string // comma/space-separated optional attendee addresses (OPT-PARTICIPANT)
   recurrence: string // "" | DAILY | WEEKLY | MONTHLY | YEARLY
+  rscale: string // "" | GREGORIAN | ISLAMIC-CIVIL | ISLAMIC-TBLA | HEBREW | ETHIOPIC | COPTIC | PERSIAN
+  skip: string // "" | OMIT | BACKWARD | FORWARD
   timezone: string // IANA zone anchoring civil wall clock across DST
   exDates: string[] // excluded RFC3339 or YYYY-MM-DD occurrence instants
   calendarId: string // target calendar ("calendar" = default)
@@ -38,6 +40,8 @@ export function emptyEventForm(): EventForm {
     attendees: "",
     optionalAttendees: "",
     recurrence: "",
+    rscale: "",
+    skip: "",
     timezone: getDisplayTimeZone() || "UTC",
     exDates: [],
     calendarId: "calendar",
@@ -74,8 +78,33 @@ function localInputToRFC3339(value: string, timeZone?: string): string {
 // recurrenceToForm maps a stored RRULE value to the form's frequency selector.
 export function recurrenceToForm(rrule?: string): string {
   if (!rrule) return ""
-  const m = /FREQ=([A-Z]+)/.exec(rrule)
-  return m ? m[1] : ""
+  const m = /FREQ=([A-Z]+)/i.exec(rrule)
+  return m ? m[1].toUpperCase() : ""
+}
+
+// rscaleToForm extracts an RFC 7529 RSCALE token from a stored RRULE value.
+export function rscaleToForm(rrule?: string): string {
+  if (!rrule) return ""
+  const m = /(?:^|;)RSCALE=([A-Z0-9-]+)/i.exec(rrule)
+  if (!m) return ""
+  const upper = m[1].toUpperCase()
+  return upper === "ISLAMICC" ? "ISLAMIC-CIVIL" : upper
+}
+
+// skipToForm extracts an RFC 7529 SKIP directive from a stored RRULE value.
+export function skipToForm(rrule?: string): string {
+  if (!rrule) return ""
+  const m = /(?:^|;)SKIP=(OMIT|BACKWARD|FORWARD)(?:;|$)/i.exec(rrule)
+  return m ? m[1].toUpperCase() : ""
+}
+
+function buildRRule(freq: string, rscale: string, skip: string): string | undefined {
+  if (!freq) return undefined
+  const parts: string[] = []
+  if (rscale) parts.push(`RSCALE=${rscale}`)
+  parts.push(`FREQ=${freq}`)
+  if (rscale && skip) parts.push(`SKIP=${skip}`)
+  return parts.join(";")
 }
 
 // inputValue renders a stored start or end for the date input (all-day) or the
@@ -117,6 +146,8 @@ export function eventFormOf(ev: CalendarEvent): EventForm {
     attendees: (ev.attendees ?? []).join(", "),
     optionalAttendees: (ev.optionalAttendees ?? []).join(", "),
     recurrence: recurrenceToForm(ev.recurrence),
+    rscale: rscaleToForm(ev.recurrence),
+    skip: skipToForm(ev.recurrence),
     timezone: tz,
     exDates: ev.exDates ? [...ev.exDates] : [],
     calendarId: ev.calendarId ?? "calendar",
@@ -227,7 +258,7 @@ export function eventPayload(form: EventForm, fallbackTimezone: string): EventPa
     description: form.description || undefined,
     attendees: listOrUndefined(parseAttendees(form.attendees)),
     optionalAttendees: listOrUndefined(parseAttendees(form.optionalAttendees)),
-    recurrence: form.recurrence ? `FREQ=${form.recurrence}` : undefined,
+    recurrence: buildRRule(form.recurrence, form.rscale, form.skip),
     exDates: listOrUndefined(form.exDates),
     calendarId: form.calendarId || "calendar",
     reminderMinutes: numberOrUndefined(form.reminder),
