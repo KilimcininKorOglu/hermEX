@@ -370,6 +370,7 @@ func (s *Server) handleUIEmailTemplates(w http.ResponseWriter, r *http.Request) 
 			directory.SystemTemplateQuarantine,
 			directory.SystemTemplateWelcome,
 			directory.SystemTemplateQuotaWarn,
+			directory.SystemTemplateSecurityAlert,
 		},
 	}
 	settings, _, err := s.dir.GetSystemEmailSettings()

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net/mail"
@@ -27,13 +28,30 @@ func expiringGrantFromAddr(cfg *config.Config) string {
 	return "notifications@" + host
 }
 
+func resolveNotificationEnvelopeFrom(dir *directory.SQLDirectory, raw []byte, fallback string) string {
+	msg, err := mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		return fallback
+	}
+	parsed, err := mail.ParseAddress(strings.TrimSpace(msg.Header.Get("From")))
+	if err != nil || parsed.Address == "" {
+		return fallback
+	}
+	dom := directory.AddressDomain(parsed.Address)
+	if local, lErr := dir.IsLocalDomain(dom); lErr == nil && local {
+		return strings.ToLower(strings.TrimSpace(parsed.Address))
+	}
+	return fallback
+}
+
 func newExpiringGrantMailSender(dir *directory.SQLDirectory, cfg *config.Config) expgrants.MailFunc {
-	from := expiringGrantFromAddr(cfg)
+	fallbackFrom := expiringGrantFromAddr(cfg)
 	return func(_ context.Context, to string, raw []byte) error {
 		addr, err := mail.ParseAddress(strings.TrimSpace(to))
 		if err != nil {
 			return fmt.Errorf("invalid notification recipient %q: %w", to, err)
 		}
+		from := resolveNotificationEnvelopeFrom(dir, raw, fallbackFrom)
 		var sp *relay.Spool
 		if dsn := strings.TrimSpace(cfg.RelayDSN()); dsn != "" {
 			opened, oErr := relay.OpenMariaDB(dsn)

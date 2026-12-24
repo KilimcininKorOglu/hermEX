@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -14,6 +13,7 @@ import (
 	"hermex/internal/directory"
 	"hermex/internal/logging"
 	"hermex/internal/serve"
+	"hermex/internal/systpl"
 )
 
 // SecurityCenterStore is the optional directory capability backing login history,
@@ -288,20 +288,36 @@ func (s *Server) deliverOneLoginAlert(ctx context.Context, st SecurityCenterStor
 }
 
 func (s *Server) sendLoginAlertEmail(ctx context.Context, ev directory.LoginEvent) bool {
-	from := s.expGrantFrom
-	if from == "" {
-		from = "notifications@localhost"
+	fromHeader := s.notificationFromHeader(ev.Email)
+	lang, tz := s.notificationUserLangAndTZ(ev.Email)
+	when := time.Unix(ev.CreatedAt, 0).UTC()
+	rendered, useTpl, err := systpl.RenderSecurityAlert(s.dir, systpl.SecurityAlertInput{
+		UserEmail:  ev.Email,
+		Protocol:   ev.Protocol,
+		AuthMethod: ev.AuthMethod,
+		ClientIP:   ev.ClientIP,
+		Location:   ev.LocationLabel,
+		Device:     ev.DeviceLabel,
+		UserAgent:  ev.UserAgent,
+		Reason:     ev.AlertReason,
+		EventTime:  when,
+		BaseURL:    s.notificationBaseURL(),
+		Lang:       lang,
+		Timezone:   tz,
+	})
+	if err != nil {
+		s.warnSecCenter("security_center.alert_render_failed", logging.Fields{"id": ev.ID, "err": err.Error()})
+		return false
 	}
-	subject := fmt.Sprintf("Security alert: %s login via %s", ev.AlertReason, strings.ToUpper(ev.Protocol))
-	body := fmt.Sprintf(
-		"From: %s\r\nTo: %s\r\nSubject: %s\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"+
-			"A login event triggered a security alert on your account.\r\n\r\n"+
-			"Protocol: %s\r\nAuth Method: %s\r\nIP: %s\r\nLocation: %s\r\nDevice: %s\r\nUser-Agent: %s\r\nReason: %s\r\nTime (UTC): %s\r\n\r\n"+
-			"If this was not you, change your password and revoke all sessions and tokens in Webmail Settings -> Security Center.\r\n",
-		from, ev.Email, subject, ev.Protocol, ev.AuthMethod, ev.ClientIP, ev.LocationLabel,
-		ev.DeviceLabel, ev.UserAgent, ev.AlertReason, time.Unix(ev.CreatedAt, 0).UTC().Format(time.RFC3339),
-	)
-	if err := s.expGrantSender(ctx, ev.Email, []byte(body)); err != nil {
+	if !useTpl {
+		return true
+	}
+	raw, err := systpl.BuildMultipartEmail(fromHeader, ev.Email, rendered.Subject, rendered.Text, rendered.HTML, "auto-generated", "", when)
+	if err != nil {
+		s.warnSecCenter("security_center.alert_build_failed", logging.Fields{"id": ev.ID, "err": err.Error()})
+		return false
+	}
+	if err := s.expGrantSender(ctx, ev.Email, raw); err != nil {
 		s.warnSecCenter("security_center.alert_mail_failed", logging.Fields{"id": ev.ID, "err": err.Error()})
 		return false
 	}

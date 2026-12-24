@@ -152,9 +152,7 @@ func TestAdminSecurityCenterRBACSweepAndRevokeAll(t *testing.T) {
 
 	swBody := wantBody(t, jitPostJSON(t, e.ts.URL+"/admin/security-center/sweep", sysS, sysC, `{}`), http.StatusOK, "run alert sweep")
 	wantContains(t, swBody, `"notified":1`, "alert email sent")
-	if len(*e.sentLog) != 1 || !strings.Contains((*e.sentLog)[0], "alice@sec.test") {
-		t.Fatalf("unexpected sent alert log: %v", *e.sentLog)
-	}
+	assertDeliveredSecurityAlertMail(t, *e.sentLog)
 
 	if err := e.dir.CreateWebmailSession(directory.WebmailSession{Jti: "wm1", Email: "alice@sec.test", CreatedAt: now, LastActive: now, ExpiresAt: now + 3600}); err != nil {
 		t.Fatal(err)
@@ -171,5 +169,21 @@ func TestAdminSecurityCenterRBACSweepAndRevokeAll(t *testing.T) {
 	}
 	if parsed.Revoked.WebmailSessions != 1 || parsed.Revoked.AppPasswords != 1 {
 		t.Fatalf("unexpected revoke summary: %+v", parsed.Revoked)
+	}
+}
+
+func assertDeliveredSecurityAlertMail(t *testing.T, sentLog []string) {
+	t.Helper()
+	if len(sentLog) != 1 {
+		t.Fatalf("unexpected sent alert count: %d", len(sentLog))
+	}
+	msg := sentLog[0]
+	for _, want := range []string{"alice@sec.test", `From: "hermEX" <notifications@sec.test>`, "Auto-Submitted: auto-generated", "Message-ID: <", "Date:", "multipart/alternative"} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("missing %q in delivered security alert:\n%s", want, msg)
+		}
+	}
+	if strings.Contains(msg, ">>") || strings.Contains(msg, "new_device") {
+		t.Fatalf("unexpected raw header or token in delivered security alert:\n%s", msg)
 	}
 }

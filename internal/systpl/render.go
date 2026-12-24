@@ -153,6 +153,231 @@ func RenderQuotaWarning(dir TemplateDirectory, userEmail, userName, webmailURL, 
 	return out, err == nil, err
 }
 
+// SecurityAlertInput carries the event fields rendered into a localized security alert email.
+type SecurityAlertInput struct {
+	UserEmail  string
+	Protocol   string
+	AuthMethod string
+	ClientIP   string
+	Location   string
+	Device     string
+	UserAgent  string
+	Reason     string
+	EventTime  time.Time
+	BaseURL    string
+	Lang       string
+	Timezone   string
+}
+
+// RenderSecurityAlert renders a branded, localized security alert email using
+// domain overrides when present or the built-in TR/EN defaults otherwise.
+func RenderSecurityAlert(dir TemplateDirectory, in SecurityAlertInput) (RenderedEmail, bool, error) {
+	dom := addrDomain(in.UserEmail)
+	lang := normalizeAlertLang(in.Lang)
+	brand, set, err := resolveSecurityAlertTemplate(dir, dom, lang)
+	if err != nil {
+		return RenderedEmail{}, false, err
+	}
+	if !set.Enabled {
+		return RenderedEmail{}, false, nil
+	}
+	secURL := securitySettingsURL(in.BaseURL)
+	timeLocal, timeUTC := formatAlertTimes(in.EventTime, lang, in.Timezone)
+	data := TemplateData{
+		Branding:    brand,
+		UserEmail:   in.UserEmail,
+		Domain:      dom,
+		WebmailURL:  strings.TrimRight(strings.TrimSpace(in.BaseURL), "/"),
+		SecurityURL: secURL,
+		Protocol:    formatProtocolLabel(in.Protocol),
+		AuthMethod:  formatAuthMethodLabel(in.AuthMethod, lang),
+		ClientIP:    in.ClientIP,
+		Location:    formatLocationLabel(in.Location, lang),
+		Device:      formatDeviceLabel(in.Device, in.UserAgent, lang),
+		UserAgent:   strings.TrimSpace(in.UserAgent),
+		Reason:      formatAlertReasonLabel(in.Reason, lang),
+		TimeLocal:   timeLocal,
+		TimeUTC:     timeUTC,
+		Date:        in.EventTime.UTC().Format(dateLayout),
+	}
+	out, err := Render(set, data)
+	return out, err == nil, err
+}
+
+func resolveSecurityAlertTemplate(dir TemplateDirectory, dom, lang string) (BrandingData, TemplateSet, error) {
+	var brand directory.DomainBranding
+	var tpl directory.SystemEmailTemplate
+	var foundTpl bool
+	if dir != nil {
+		b, hasBrand, bErr := dir.GetEffectiveDomainBranding(dom)
+		if bErr != nil {
+			return BrandingData{}, TemplateSet{}, bErr
+		}
+		if hasBrand {
+			brand = b
+		}
+		t, hasTpl, tErr := dir.ResolveSystemEmailTemplate(dom, directory.SystemTemplateSecurityAlert)
+		if tErr != nil {
+			return BrandingData{}, TemplateSet{}, tErr
+		}
+		tpl = t
+		foundTpl = hasTpl
+	}
+	def := DefaultTemplateForLang(directory.SystemTemplateSecurityAlert, lang)
+	if !foundTpl {
+		return FromDirectoryBranding(brand), def, nil
+	}
+	def.Enabled = tpl.Enabled
+	if strings.TrimSpace(tpl.SubjectTemplate) != "" {
+		def.Subject = tpl.SubjectTemplate
+	}
+	if strings.TrimSpace(tpl.HTMLTemplate) != "" {
+		def.HTML = tpl.HTMLTemplate
+	}
+	if strings.TrimSpace(tpl.TextTemplate) != "" {
+		def.Text = tpl.TextTemplate
+	}
+	return FromDirectoryBranding(brand), def, nil
+}
+
+func normalizeAlertLang(raw string) string {
+	if strings.EqualFold(strings.TrimSpace(raw), "tr") {
+		return "tr"
+	}
+	return "en"
+}
+
+func securitySettingsURL(baseURL string) string {
+	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if base == "" {
+		return ""
+	}
+	return base + "/settings"
+}
+
+func formatAlertTimes(t time.Time, lang, tz string) (localStr, utcStr string) {
+	if t.IsZero() {
+		t = time.Now().UTC()
+	}
+	utc := t.UTC()
+	utcStr = utc.Format("2006-01-02 15:04:05 UTC")
+	zoneName := strings.TrimSpace(tz)
+	if zoneName == "" && lang == "tr" {
+		zoneName = "Europe/Istanbul"
+	}
+	if zoneName != "" {
+		if loc, err := time.LoadLocation(zoneName); err == nil {
+			if lang == "tr" {
+				return utc.In(loc).Format("02.01.2006 15:04:05 MST"), utcStr
+			}
+			return utc.In(loc).Format("2006-01-02 15:04:05 MST"), utcStr
+		}
+	}
+	if lang == "tr" {
+		return utc.Format("02.01.2006 15:04:05 UTC"), utcStr
+	}
+	return utcStr, utcStr
+}
+
+var protocolDisplayLabels = map[string]string{
+	"eas":     "ActiveSync (EAS)",
+	"ews":     "EWS",
+	"mapi":    "MAPI / Outlook",
+	"dav":     "CalDAV / CardDAV",
+	"jmap":    "JMAP",
+	"imap":    "IMAP",
+	"pop3":    "POP3",
+	"smtp":    "SMTP",
+	"sieve":   "Sieve",
+	"webmail": "Webmail",
+	"admin":   "Admin Panel",
+}
+
+func formatProtocolLabel(proto string) string {
+	key := strings.ToLower(strings.TrimSpace(proto))
+	if label, ok := protocolDisplayLabels[key]; ok {
+		return label
+	}
+	return strings.ToUpper(key)
+}
+
+func formatAuthMethodLabel(method, lang string) string {
+	switch strings.ToLower(strings.TrimSpace(method)) {
+	case "password", "":
+		if lang == "tr" {
+			return "Şifre"
+		}
+		return "Password"
+	case "oauth2":
+		return "OAuth 2.0"
+	case "passkey", "webauthn":
+		return "Passkey"
+	case "sso":
+		return "SSO"
+	default:
+		return strings.TrimSpace(method)
+	}
+}
+
+func formatLocationLabel(loc, lang string) string {
+	s := strings.TrimSpace(loc)
+	switch strings.ToLower(s) {
+	case "", "public":
+		if lang == "tr" {
+			return "Konum bilinmiyor (harici IP)"
+		}
+		return "Unknown location (external IP)"
+	case "private":
+		if lang == "tr" {
+			return "Özel ağ / dahili IP"
+		}
+		return "Private network"
+	case "loopback":
+		if lang == "tr" {
+			return "Yerel sunucu"
+		}
+		return "Local server"
+	default:
+		return s
+	}
+}
+
+func formatDeviceLabel(dev, ua, lang string) string {
+	s := strings.TrimSpace(dev)
+	if s != "" && !strings.EqualFold(s, "client") {
+		return s
+	}
+	if strings.Contains(strings.ToLower(ua), "curl/") {
+		return "curl"
+	}
+	if lang == "tr" {
+		return "Bilinmeyen istemci"
+	}
+	return "Unknown client"
+}
+
+func formatAlertReasonLabel(reason, lang string) string {
+	switch strings.ToLower(strings.TrimSpace(reason)) {
+	case "new_device":
+		if lang == "tr" {
+			return "Yeni cihazdan giriş"
+		}
+		return "Sign-in from a new device"
+	case "after_failures":
+		if lang == "tr" {
+			return "Başarısız denemelerden sonra giriş"
+		}
+		return "Sign-in after failed attempts"
+	case "new_device_after_failures":
+		if lang == "tr" {
+			return "Yeni cihazdan ve başarısız denemelerden sonra giriş"
+		}
+		return "Sign-in from a new device after failed attempts"
+	default:
+		return strings.TrimSpace(reason)
+	}
+}
+
 // Preview renders sample output using branding and optional unsaved template text.
 func Preview(dir TemplateDirectory, domain, kind, subjectTpl, htmlTpl, textTpl string) (RenderedEmail, error) {
 	brand, _, err := ResolveForDomain(dir, domain, kind)

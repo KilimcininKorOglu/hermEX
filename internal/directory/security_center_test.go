@@ -220,4 +220,5 @@ func assertCrossProtocolAndSamePrefixChecks(t *testing.T, d *SQLDirectory, now i
 	wantEq(t, "same proto+prefix recorded", recSame, true)
 	wantEq(t, "same proto+prefix suspicious", evSame.IsSuspicious, true)
 	wantEq(t, "same proto+prefix alert reason", evSame.AlertReason, "after_failures")
+	wantEq(t, "curl device label", loginDeviceLabel("eas", "curl/8.23.0"), "curl")
 }

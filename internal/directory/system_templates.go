@@ -14,10 +14,11 @@ import (
 
 // System email template kind constants.
 const (
-	SystemTemplateOOF        = "oof"
-	SystemTemplateQuarantine = "quarantine"
-	SystemTemplateWelcome    = "welcome"
-	SystemTemplateQuotaWarn  = "quota_warning"
+	SystemTemplateOOF           = "oof"
+	SystemTemplateQuarantine    = "quarantine"
+	SystemTemplateWelcome       = "welcome"
+	SystemTemplateQuotaWarn     = "quota_warning"
+	SystemTemplateSecurityAlert = "security_alert"
 
 	MaxSystemTemplateSubjectBytes = 512
 	MaxSystemTemplateBodyBytes    = 64 * 1024
@@ -101,10 +102,10 @@ func IsValidSystemTemplateScope(scopeType string, scopeID int64) bool {
 	}
 }
 
-// IsValidSystemTemplateKind reports whether kind is one of the four system email kinds.
+// IsValidSystemTemplateKind reports whether kind is one of the supported system email kinds.
 func IsValidSystemTemplateKind(kind string) bool {
 	switch kind {
-	case SystemTemplateOOF, SystemTemplateQuarantine, SystemTemplateWelcome, SystemTemplateQuotaWarn:
+	case SystemTemplateOOF, SystemTemplateQuarantine, SystemTemplateWelcome, SystemTemplateQuotaWarn, SystemTemplateSecurityAlert:
 		return true
 	default:
 		return false

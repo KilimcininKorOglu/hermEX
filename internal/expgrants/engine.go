@@ -51,11 +51,12 @@ type EventHooks struct {
 
 // Deps groups the dependencies of RunSweep.
 type Deps struct {
-	Store    Store
-	Mailbox  MailboxMutator
-	SendMail MailFunc
-	FromAddr string
-	Hooks    EventHooks
+	Store            Store
+	Mailbox          MailboxMutator
+	SendMail         MailFunc
+	FromAddr         string
+	FromForRecipient func(recipient string) string
+	Hooks            EventHooks
 }
 
 // SweepReport summarizes one sweeper pass.
@@ -242,7 +243,7 @@ func notifyGrant(ctx context.Context, deps Deps, g directory.ExpiringGrant, expi
 	sent := 0
 	var firstErr error
 	for _, rcpt := range recipients {
-		raw := BuildNotificationEML(from, rcpt, g, expired, nowUnix)
+		raw := BuildNotificationEML(senderForRecipient(deps, from, rcpt), rcpt, g, expired, nowUnix)
 		if err := deps.SendMail(ctx, rcpt, raw); err != nil {
 			if firstErr == nil {
 				firstErr = err
@@ -255,6 +256,15 @@ func notifyGrant(ctx context.Context, deps Deps, g directory.ExpiringGrant, expi
 		return 0, firstErr
 	}
 	return sent, nil
+}
+
+func senderForRecipient(deps Deps, fallback, rcpt string) string {
+	if deps.FromForRecipient != nil {
+		if candidate := strings.TrimSpace(deps.FromForRecipient(rcpt)); candidate != "" {
+			return candidate
+		}
+	}
+	return fallback
 }
 
 // NotificationRecipients returns the deduplicated list of internal recipients:
@@ -312,10 +322,15 @@ func BuildNotificationEML(from, to string, g directory.ExpiringGrant, expired bo
 		reasonHTML(g.Reason),
 	)
 	dateHdr := time.Unix(nowUnix, 0).UTC().Format(time.RFC1123Z)
+	msgIDDomain := "localhost"
+	if at := strings.LastIndexByte(from, '@'); at >= 0 && at+1 < len(from) {
+		msgIDDomain = strings.TrimSpace(strings.TrimSuffix(from[at+1:], ">"))
+	}
 	raw := "From: " + from + "\r\n" +
 		"To: " + to + "\r\n" +
 		"Subject: " + subject + "\r\n" +
 		"Date: " + dateHdr + "\r\n" +
+		fmt.Sprintf("Message-ID: <expgrant-%d-%d@%s>\r\n", g.ID, nowUnix, msgIDDomain) +
 		"MIME-Version: 1.0\r\n" +
 		"Auto-Submitted: auto-generated\r\n" +
 		"Content-Type: multipart/alternative; boundary=\"" + boundary + "\"\r\n\r\n" +

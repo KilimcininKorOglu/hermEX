@@ -574,11 +574,12 @@ func (s *Server) RunExpiringGrantsSweep(ctx context.Context, now time.Time, limi
 		return expgrants.SweepReport{}, nil
 	}
 	return expgrants.RunSweep(ctx, expgrants.Deps{
-		Store:    expGrantSweepAdapter{ExpiringGrantStore: st, dir: s.dir},
-		Mailbox:  s.store,
-		SendMail: s.expGrantSender,
-		FromAddr: s.expGrantFrom,
-		Hooks:    s.expGrantHooks(),
+		Store:            expGrantSweepAdapter{ExpiringGrantStore: st, dir: s.dir},
+		Mailbox:          s.store,
+		SendMail:         s.expGrantSender,
+		FromAddr:         s.expGrantFrom,
+		FromForRecipient: s.notificationFromHeader,
+		Hooks:            s.expGrantHooks(),
 	}, now, limit)
 }
 

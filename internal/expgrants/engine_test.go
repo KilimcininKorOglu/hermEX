@@ -121,15 +121,21 @@ func TestRunSweepPreExpiryAndExpiration(t *testing.T) {
 		settings:  objectstore.DelegateSettings{Flags: map[string]objectstore.DelegateFlags{"bob@hermex.test": {ViewPrivateItems: true}}},
 	}
 	var sent []string
+	var rawMails []string
 	rep, err := RunSweep(context.Background(), Deps{
-		Store: st, Mailbox: mb, FromAddr: "notifications@hermex.test",
+		Store: st, Mailbox: mb, FromAddr: "notifications@mail.hermex.test",
+		FromForRecipient: func(rcpt string) string { return `"Hermes Mail" <notifications@hermex.test>` },
 		SendMail: func(_ context.Context, to string, raw []byte) error {
 			sent = append(sent, to)
+			rawMails = append(rawMails, string(raw))
 			return nil
 		},
 	}, now, 50)
 	if err != nil {
 		t.Fatalf("RunSweep: %v", err)
+	}
+	if len(rawMails) == 0 || !strings.Contains(rawMails[0], `From: "Hermes Mail" <notifications@hermex.test>`) || !strings.Contains(rawMails[0], "Message-ID: <expgrant-") || strings.Contains(rawMails[0], ">>") {
+		t.Fatalf("unexpected notification headers: %v", rawMails)
 	}
 	if rep.PreNotified != 1 || rep.Expired != 2 || rep.Failed != 0 {
 		t.Fatalf("unexpected report: %+v", rep)

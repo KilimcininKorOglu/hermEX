@@ -103,3 +103,41 @@ func TestRenderAllKindsEscapesUntrustedData(t *testing.T) {
 	assertOOFAndMultipart(t, dir, now)
 	assertQuarantineWelcomeQuota(t, dir, now)
 }
+
+func TestRenderSecurityAlertLocalizedAndMessageID(t *testing.T) {
+	// Source: user security alert UX and RFC 5322 spec (TR/EN human labels, local TZ + UTC, clickable link, clean Message-ID without trailing '>').
+	now := time.Date(2026, 12, 24, 16, 37, 29, 0, time.UTC)
+	dir := stubTplDir{brand: directory.DomainBranding{AppName: "HermesDNS Mail", PrimaryColor: "#4f46e5"}}
+	trOut, ok, err := RenderSecurityAlert(dir, SecurityAlertInput{
+		UserEmail: "postmaster@hermesdns.com", Protocol: "eas", AuthMethod: "password",
+		ClientIP: "217.131.99.49", Location: "public", Device: "Client", UserAgent: "curl/8.23.0",
+		Reason: "new_device", EventTime: now, BaseURL: "https://mail.hermesdns.com",
+		Lang: "tr", Timezone: "Europe/Istanbul",
+	})
+	if err != nil || !ok {
+		t.Fatalf("RenderSecurityAlert(tr): ok=%t err=%v", ok, err)
+	}
+	assertTRSecurityAlertContent(t, trOut)
+	raw, err := BuildMultipartEmail(`"HermesDNS Mail" <notifications@hermesdns.com>`, "postmaster@hermesdns.com", trOut.Subject, trOut.Text, trOut.HTML, "auto-generated", "", now)
+	if err != nil {
+		t.Fatalf("BuildMultipartEmail: %v", err)
+	}
+	s := string(raw)
+	if strings.Contains(s, ">>") || !strings.Contains(s, "@hermesdns.com>") || !strings.Contains(s, "Auto-Submitted: auto-generated") || !strings.Contains(s, "Date:") {
+		t.Fatalf("unexpected headers in security alert raw mail:\n%s", s)
+	}
+}
+
+func assertTRSecurityAlertContent(t *testing.T, out RenderedEmail) {
+	t.Helper()
+	for _, bad := range []string{"new_device", "Location: public", "Device: Client"} {
+		if strings.Contains(out.Subject, bad) || strings.Contains(out.Text, bad) || strings.Contains(out.HTML, bad) {
+			t.Fatalf("raw internal token %q leaked in alert:\nsubj=%s\ntext=%s", bad, out.Subject, out.Text)
+		}
+	}
+	for _, want := range []string{"Yeni cihazdan giriş", "ActiveSync (EAS)", "Şifre", "Konum bilinmiyor", "curl", "24.12.2026 19:37:29", "16:37:29 UTC", "https://mail.hermesdns.com/settings"} {
+		if !strings.Contains(out.HTML, want) || !strings.Contains(out.Text, want) {
+			t.Fatalf("missing %q in TR security alert:\ntext=%s", want, out.Text)
+		}
+	}
+}

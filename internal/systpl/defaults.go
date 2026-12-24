@@ -17,6 +17,17 @@ const htmlLayoutStart = `<!DOCTYPE html>
 <tr><td style="padding:24px;font-size:14px;line-height:1.6;color:#1e293b;">
 `
 
+const htmlLayoutStartTR = `<!DOCTYPE html>
+<html lang="tr">
+<body style="margin:0;padding:24px;background:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#1e293b;">
+<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;">
+<tr><td style="padding:20px 24px;background:{{.Branding.PrimaryColor}};color:#ffffff;">
+{{if .Branding.LogoURL}}<img src="{{.Branding.LogoURL}}" alt="{{.Branding.AppName}}" style="max-height:32px;vertical-align:middle;margin-right:10px;">{{end}}
+<strong style="font-size:18px;vertical-align:middle;">{{.Branding.AppName}}</strong>
+</td></tr>
+<tr><td style="padding:24px;font-size:14px;line-height:1.6;color:#1e293b;">
+`
+
 const htmlLayoutEnd = `
 </td></tr>
 <tr><td style="padding:16px 24px;background:#f1f5f9;font-size:12px;color:#64748b;border-top:1px solid #e2e8f0;">
@@ -83,8 +94,89 @@ func DefaultTemplate(kind string) TemplateSet {
 				`{{else if .WebmailURL}}<p><a href="{{.WebmailURL}}" style="display:inline-block;padding:10px 16px;background:{{.Branding.PrimaryColor}};color:#ffffff;text-decoration:none;border-radius:6px;">Manage Mailbox</a></p>{{end}}` + htmlLayoutEnd,
 			Text: "Hello {{.UserName}},\n\nYour mailbox {{.UserEmail}} is at {{.Percent}}% of its {{.QuotaKind}} quota ({{.UsedDisplay}} / {{.LimitDisplay}}, threshold {{.ThresholdPercent}}%, level {{.Severity}}).\nPlease archive or delete older messages and large attachments.\n{{if .StorageURL}}Storage Assistant: {{.StorageURL}}\n{{else if .WebmailURL}}Webmail: {{.WebmailURL}}\n{{end}}",
 		}
+	case directory.SystemTemplateSecurityAlert:
+		return DefaultTemplateForLang(kind, "en")
 	default:
 		return TemplateSet{Kind: kind, Enabled: false}
+	}
+}
+
+// DefaultTemplateForLang returns the built-in template set localized for lang ("tr" or "en").
+func DefaultTemplateForLang(kind, lang string) TemplateSet {
+	if kind != directory.SystemTemplateSecurityAlert {
+		return DefaultTemplate(kind)
+	}
+	if lang == "tr" {
+		return securityAlertTemplateTR()
+	}
+	return securityAlertTemplateEN()
+}
+
+func securityAlertTemplateTR() TemplateSet {
+	return TemplateSet{
+		Kind:    directory.SystemTemplateSecurityAlert,
+		Enabled: true,
+		Subject: `Güvenlik uyarısı: {{.Protocol}} üzerinden {{.Reason}}`,
+		HTML: htmlLayoutStartTR +
+			`<h2 style="margin:0 0 12px;font-size:18px;">Hesabınızda güvenlik uyarısı</h2>` +
+			`<p style="margin:0 0 16px;">Hesabınızda (<strong>{{.UserEmail}}</strong>) aşağıdaki giriş işlemi güvenlik uyarısı oluşturdu:</p>` +
+			`<table role="presentation" cellpadding="6" cellspacing="0" width="100%" style="border-collapse:collapse;margin:0 0 16px;font-size:13px;">` +
+			`<tr><td style="border-bottom:1px solid #e2e8f0;color:#64748b;width:150px;">Neden</td><td style="border-bottom:1px solid #e2e8f0;"><strong>{{.Reason}}</strong></td></tr>` +
+			`<tr><td style="border-bottom:1px solid #e2e8f0;color:#64748b;">Uygulama / Protokol</td><td style="border-bottom:1px solid #e2e8f0;">{{.Protocol}}</td></tr>` +
+			`<tr><td style="border-bottom:1px solid #e2e8f0;color:#64748b;">Giriş Yöntemi</td><td style="border-bottom:1px solid #e2e8f0;">{{.AuthMethod}}</td></tr>` +
+			`<tr><td style="border-bottom:1px solid #e2e8f0;color:#64748b;">IP Adresi</td><td style="border-bottom:1px solid #e2e8f0;">{{.ClientIP}}</td></tr>` +
+			`<tr><td style="border-bottom:1px solid #e2e8f0;color:#64748b;">Konum</td><td style="border-bottom:1px solid #e2e8f0;">{{.Location}}</td></tr>` +
+			`<tr><td style="border-bottom:1px solid #e2e8f0;color:#64748b;">Cihaz</td><td style="border-bottom:1px solid #e2e8f0;">{{.Device}}</td></tr>` +
+			`{{if .UserAgent}}<tr><td style="border-bottom:1px solid #e2e8f0;color:#64748b;">İstemci Bilgisi</td><td style="border-bottom:1px solid #e2e8f0;word-break:break-word;">{{.UserAgent}}</td></tr>{{end}}` +
+			`<tr><td style="border-bottom:1px solid #e2e8f0;color:#64748b;">Tarih / Saat</td><td style="border-bottom:1px solid #e2e8f0;">{{.TimeLocal}} ({{.TimeUTC}})</td></tr>` +
+			`</table>` +
+			`<p style="margin:0 0 16px;">Bu işlemi siz yapmadıysanız hemen şifrenizi değiştirin ve tüm oturumları ile token'ları sonlandırın.</p>` +
+			`{{if .SecurityURL}}<p style="margin:0;"><a href="{{.SecurityURL}}" style="display:inline-block;padding:10px 16px;background:{{.Branding.PrimaryColor}};color:#ffffff;text-decoration:none;border-radius:6px;">Güvenlik Merkezini Aç</a></p>{{else}}<p style="margin:0;color:#64748b;font-size:13px;">Webmail &gt; Ayarlar &gt; Güvenlik Merkezi</p>{{end}}` + htmlLayoutEnd,
+		Text: "Hesabınızda ({{.UserEmail}}) aşağıdaki giriş işlemi güvenlik uyarısı oluşturdu:\n\n" +
+			"Neden: {{.Reason}}\n" +
+			"Uygulama / Protokol: {{.Protocol}}\n" +
+			"Giriş Yöntemi: {{.AuthMethod}}\n" +
+			"IP Adresi: {{.ClientIP}}\n" +
+			"Konum: {{.Location}}\n" +
+			"Cihaz: {{.Device}}\n" +
+			"{{if .UserAgent}}İstemci Bilgisi: {{.UserAgent}}\n{{end}}" +
+			"Tarih / Saat: {{.TimeLocal}} ({{.TimeUTC}})\n\n" +
+			"Bu işlemi siz yapmadıysanız hemen şifrenizi değiştirin ve tüm oturumları ile token'ları sonlandırın.\n" +
+			"{{if .SecurityURL}}Güvenlik Merkezi: {{.SecurityURL}}\n{{else}}Webmail > Ayarlar > Güvenlik Merkezi\n{{end}}",
+	}
+}
+
+func securityAlertTemplateEN() TemplateSet {
+	return TemplateSet{
+		Kind:    directory.SystemTemplateSecurityAlert,
+		Enabled: true,
+		Subject: `Security alert: {{.Reason}} via {{.Protocol}}`,
+		HTML: htmlLayoutStart +
+			`<h2 style="margin:0 0 12px;font-size:18px;">Security alert on your account</h2>` +
+			`<p style="margin:0 0 16px;">A sign-in event on <strong>{{.UserEmail}}</strong> triggered a security alert:</p>` +
+			`<table role="presentation" cellpadding="6" cellspacing="0" width="100%" style="border-collapse:collapse;margin:0 0 16px;font-size:13px;">` +
+			`<tr><td style="border-bottom:1px solid #e2e8f0;color:#64748b;width:150px;">Reason</td><td style="border-bottom:1px solid #e2e8f0;"><strong>{{.Reason}}</strong></td></tr>` +
+			`<tr><td style="border-bottom:1px solid #e2e8f0;color:#64748b;">Protocol</td><td style="border-bottom:1px solid #e2e8f0;">{{.Protocol}}</td></tr>` +
+			`<tr><td style="border-bottom:1px solid #e2e8f0;color:#64748b;">Sign-in method</td><td style="border-bottom:1px solid #e2e8f0;">{{.AuthMethod}}</td></tr>` +
+			`<tr><td style="border-bottom:1px solid #e2e8f0;color:#64748b;">IP address</td><td style="border-bottom:1px solid #e2e8f0;">{{.ClientIP}}</td></tr>` +
+			`<tr><td style="border-bottom:1px solid #e2e8f0;color:#64748b;">Location</td><td style="border-bottom:1px solid #e2e8f0;">{{.Location}}</td></tr>` +
+			`<tr><td style="border-bottom:1px solid #e2e8f0;color:#64748b;">Device</td><td style="border-bottom:1px solid #e2e8f0;">{{.Device}}</td></tr>` +
+			`{{if .UserAgent}}<tr><td style="border-bottom:1px solid #e2e8f0;color:#64748b;">Client details</td><td style="border-bottom:1px solid #e2e8f0;word-break:break-word;">{{.UserAgent}}</td></tr>{{end}}` +
+			`<tr><td style="border-bottom:1px solid #e2e8f0;color:#64748b;">Time</td><td style="border-bottom:1px solid #e2e8f0;">{{.TimeLocal}} ({{.TimeUTC}})</td></tr>` +
+			`</table>` +
+			`<p style="margin:0 0 16px;">If this was not you, change your password immediately and revoke all sessions and tokens.</p>` +
+			`{{if .SecurityURL}}<p style="margin:0;"><a href="{{.SecurityURL}}" style="display:inline-block;padding:10px 16px;background:{{.Branding.PrimaryColor}};color:#ffffff;text-decoration:none;border-radius:6px;">Open Security Center</a></p>{{else}}<p style="margin:0;color:#64748b;font-size:13px;">Webmail &gt; Settings &gt; Security Center</p>{{end}}` + htmlLayoutEnd,
+		Text: "A sign-in event on {{.UserEmail}} triggered a security alert:\n\n" +
+			"Reason: {{.Reason}}\n" +
+			"Protocol: {{.Protocol}}\n" +
+			"Sign-in method: {{.AuthMethod}}\n" +
+			"IP address: {{.ClientIP}}\n" +
+			"Location: {{.Location}}\n" +
+			"Device: {{.Device}}\n" +
+			"{{if .UserAgent}}Client details: {{.UserAgent}}\n{{end}}" +
+			"Time: {{.TimeLocal}} ({{.TimeUTC}})\n\n" +
+			"If this was not you, change your password immediately and revoke all sessions and tokens.\n" +
+			"{{if .SecurityURL}}Security Center: {{.SecurityURL}}\n{{else}}Webmail > Settings > Security Center\n{{end}}",
 	}
 }
 
@@ -121,5 +213,15 @@ func SampleData(kind string) TemplateData {
 		ThresholdPercent: 85,
 		QuotaKind:        "warning",
 		Date:             now.Format(dateLayout),
+		Protocol:         "ActiveSync (EAS)",
+		AuthMethod:       "Password",
+		ClientIP:         "198.51.100.42",
+		Location:         "Unknown location (external IP)",
+		Device:           "Outlook on Android",
+		UserAgent:        "Outlook-iOS-Android/1.0",
+		Reason:           "Sign-in from a new device",
+		TimeLocal:        "2026-12-20 13:00:00 +03",
+		TimeUTC:          "2026-12-20 10:00:00 UTC",
+		SecurityURL:      "https://mail.example.com/settings",
 	}
 }

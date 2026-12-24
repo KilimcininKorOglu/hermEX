@@ -9,6 +9,7 @@ import (
 	htmltpl "html/template"
 	"mime"
 	"mime/quotedprintable"
+	"net/mail"
 	"net/url"
 	"regexp"
 	"strings"
@@ -72,6 +73,16 @@ type TemplateData struct {
 	ThresholdPercent int
 	QuotaKind        string
 	Date             string
+	Protocol         string
+	AuthMethod       string
+	ClientIP         string
+	Location         string
+	Device           string
+	UserAgent        string
+	Reason           string
+	TimeLocal        string
+	TimeUTC          string
+	SecurityURL      string
 }
 
 // RenderedEmail is the compiled subject, HTML, and plain-text output.
@@ -370,8 +381,11 @@ func appendField(dst *bytes.Buffer, name, value string) error {
 }
 
 func addrDomain(addr string) string {
+	if parsed, err := mail.ParseAddress(strings.TrimSpace(addr)); err == nil && parsed.Address != "" {
+		addr = parsed.Address
+	}
 	if i := strings.LastIndexByte(addr, '@'); i >= 0 && i < len(addr)-1 {
-		return addr[i+1:]
+		return strings.TrimSpace(strings.TrimSuffix(addr[i+1:], ">"))
 	}
 	return "localhost"
 }

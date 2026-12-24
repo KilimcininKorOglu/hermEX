@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"net/http"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"hermex/internal/directory"
 	"hermex/internal/logging"
+	"hermex/internal/systpl"
 )
 
 // JITAccessStore is the optional directory capability backing Just-In-Time privileged access.
@@ -658,18 +660,26 @@ func (s *Server) notifyJITGrantCtx(ctx context.Context, g directory.JITGrant, ev
 	if err != nil || !cfg.NotifyEnabled {
 		return false
 	}
-	from := s.expGrantFrom
-	if from == "" {
-		from = "notifications@localhost"
-	}
+	fromHeader := s.notificationFromHeader(g.Username)
 	subject := fmt.Sprintf("JIT privileged access %s: %s", event, g.Permission)
-	body := fmt.Sprintf(
-		"From: %s\r\nTo: %s\r\nSubject: %s\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"+
-			"Grant ID: %d\r\nPermission: %s %s\r\nStatus: %s\r\nReason: %s\r\nExpires At (UTC): %s\r\n",
-		from, g.Username, subject, g.ID, g.Permission, g.Params, g.Status, g.Reason,
-		time.Unix(g.ExpiresAt, 0).UTC().Format(time.RFC3339),
+	expUTC := time.Unix(g.ExpiresAt, 0).UTC().Format(time.RFC3339)
+	plain := fmt.Sprintf(
+		"Grant ID: %d\nPermission: %s %s\nStatus: %s\nReason: %s\nExpires At (UTC): %s\n",
+		g.ID, g.Permission, g.Params, g.Status, g.Reason, expUTC,
 	)
-	if sErr := s.expGrantSender(ctx, g.Username, []byte(body)); sErr != nil {
+	htmlBody := fmt.Sprintf(
+		"<html><body><h3>%s</h3><p>Grant ID: %d<br>Permission: %s %s<br>Status: %s<br>Reason: %s<br>Expires At (UTC): %s</p></body></html>",
+		html.EscapeString(subject), g.ID, html.EscapeString(g.Permission), html.EscapeString(g.Params),
+		html.EscapeString(g.Status), html.EscapeString(g.Reason), html.EscapeString(expUTC),
+	)
+	raw, bErr := systpl.BuildMultipartEmail(fromHeader, g.Username, subject, plain, htmlBody, "auto-generated", "", time.Now().UTC())
+	if bErr != nil {
+		if s.logger != nil {
+			s.logger.Warn(logging.Admin, "jit_access.notify_build_failed", logging.Fields{"id": g.ID, "event": event, "err": bErr.Error()})
+		}
+		return false
+	}
+	if sErr := s.expGrantSender(ctx, g.Username, raw); sErr != nil {
 		if s.logger != nil {
 			s.logger.Warn(logging.Admin, "jit_access.notify_failed", logging.Fields{"id": g.ID, "event": event, "err": sErr.Error()})
 		}

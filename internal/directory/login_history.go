@@ -387,6 +387,21 @@ func loginBrowser(l string) string {
 	case strings.Contains(l, "iphone"), strings.Contains(l, "applemail"):
 		return "Apple Mail"
 	default:
+		return loginScriptClient(l)
+	}
+}
+
+func loginScriptClient(l string) string {
+	switch {
+	case strings.Contains(l, "curl/"):
+		return "curl"
+	case strings.Contains(l, "wget/"):
+		return "wget"
+	case strings.Contains(l, "python/") || strings.Contains(l, "python-"):
+		return "Python"
+	case strings.Contains(l, "go-http-client"):
+		return "Go HTTP Client"
+	default:
 		return "Client"
 	}
 }
