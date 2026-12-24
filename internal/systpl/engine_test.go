@@ -130,6 +130,10 @@ func TestRenderSecurityAlertLocalizedAndMessageID(t *testing.T) {
 
 func assertTRSecurityAlertContent(t *testing.T, out RenderedEmail) {
 	t.Helper()
+	wantSubject := "Güvenlik uyarısı: Yeni cihazdan giriş (ActiveSync (EAS))"
+	if out.Subject != wantSubject {
+		t.Fatalf("TR security alert subject = %q, want %q", out.Subject, wantSubject)
+	}
 	for _, bad := range []string{"new_device", "Location: public", "Device: Client"} {
 		if strings.Contains(out.Subject, bad) || strings.Contains(out.Text, bad) || strings.Contains(out.HTML, bad) {
 			t.Fatalf("raw internal token %q leaked in alert:\nsubj=%s\ntext=%s", bad, out.Subject, out.Text)

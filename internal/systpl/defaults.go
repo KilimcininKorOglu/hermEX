@@ -116,7 +116,7 @@ func securityAlertTemplateTR() TemplateSet {
 	return TemplateSet{
 		Kind:    directory.SystemTemplateSecurityAlert,
 		Enabled: true,
-		Subject: `Güvenlik uyarısı: {{.Protocol}} üzerinden {{.Reason}}`,
+		Subject: `Güvenlik uyarısı: {{.Reason}} ({{.Protocol}})`,
 		HTML: htmlLayoutStartTR +
 			`<h2 style="margin:0 0 12px;font-size:18px;">Hesabınızda güvenlik uyarısı</h2>` +
 			`<p style="margin:0 0 16px;">Hesabınızda (<strong>{{.UserEmail}}</strong>) aşağıdaki giriş işlemi güvenlik uyarısı oluşturdu:</p>` +
