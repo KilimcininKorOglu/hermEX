@@ -189,8 +189,9 @@ func (d *SQLDirectory) evaluateLoginRisk(ev *LoginEvent, cfg SecurityCenterSetti
 	since := ev.CreatedAt - int64(cfg.SuspiciousWindowMin)*60
 	var fails int
 	if err := d.db.QueryRow(
-		`SELECT COUNT(*) FROM login_history WHERE email = ? AND outcome = ? AND created_at >= ?`,
-		ev.Email, LoginOutcomeFailure, since,
+		`SELECT COUNT(*) FROM login_history
+		  WHERE email = ? AND outcome = ? AND protocol = ? AND ip_prefix = ? AND created_at >= ?`,
+		ev.Email, LoginOutcomeFailure, ev.Protocol, ev.IPPrefix, since,
 	).Scan(&fails); err == nil && fails >= cfg.SuspiciousFailThreshold {
 		ev.IsSuspicious = true
 	}

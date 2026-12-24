@@ -140,3 +140,84 @@ func TestRevokeAllUserAccessAndPrefs(t *testing.T) {
 	mustNoErr(t, "revoke all incl current", err)
 	wantEq(t, "final wm revoked", sum2.WebmailSessions, int64(1))
 }
+
+func TestLoginHistoryAfterFailuresScopedByProtocolAndIPPrefix(t *testing.T) {
+	// Source: security alert noise bug where external SMTP brute force triggered after_failures on legitimate EAS syncs.
+	d, db := freshDirectory(t)
+	if db == nil {
+		t.Fatal("nil db")
+	}
+	seedSecCenterFixture(t, d)
+	now := time.Now().Unix()
+	recordKnownEASLogin(t, d, now-300)
+	recordFailures(t, d, "alice@sec.test", "smtp", "85.155.15.149", now-60, 4)
+
+	evEAS, recEAS, err := d.RecordLoginEvent(LoginEventInput{
+		Email: "alice@sec.test", Protocol: "eas", AuthMethod: "password",
+		Outcome: LoginOutcomeSuccess, ClientIP: "52.97.246.213", UserAgent: "Outlook-iOS-Android/1.0", AtUnix: now,
+	})
+	mustNoErr(t, "record eas after smtp fails", err)
+	wantEq(t, "eas recorded", recEAS, true)
+	wantEq(t, "eas not suspicious", evEAS.IsSuspicious, false)
+	wantEq(t, "eas alert reason empty", evEAS.AlertReason, "")
+
+	assertCrossProtocolAndSamePrefixChecks(t, d, now)
+}
+
+func seedSecCenterFixture(t *testing.T, d *SQLDirectory) {
+	t.Helper()
+	if _, err := d.CreateDomain("sec.test", t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.CreateUser("alice@sec.test", "StrongPass!123", t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func recordKnownEASLogin(t *testing.T, d *SQLDirectory, atUnix int64) {
+	t.Helper()
+	ev, rec, err := d.RecordLoginEvent(LoginEventInput{
+		Email: "alice@sec.test", Protocol: "eas", AuthMethod: "password",
+		Outcome: LoginOutcomeSuccess, ClientIP: "52.97.246.213", UserAgent: "Outlook-iOS-Android/1.0", AtUnix: atUnix,
+	})
+	mustNoErr(t, "record baseline eas", err)
+	wantEq(t, "baseline recorded", rec, true)
+	wantEq(t, "baseline ip prefix", ev.IPPrefix, "52.97.246.0/24")
+}
+
+func recordFailures(t *testing.T, d *SQLDirectory, email, proto, ip string, startUnix int64, count int) {
+	t.Helper()
+	for i := range count {
+		ev, rec, err := d.RecordLoginEvent(LoginEventInput{
+			Email: email, Protocol: proto, AuthMethod: "password",
+			Outcome: LoginOutcomeFailure, ClientIP: ip, AtUnix: startUnix + int64(i),
+		})
+		mustNoErr(t, "record failure", err)
+		wantEq(t, "failure recorded", rec, true)
+		wantEq(t, "failure outcome", ev.Outcome, LoginOutcomeFailure)
+	}
+}
+
+func assertCrossProtocolAndSamePrefixChecks(t *testing.T, d *SQLDirectory, now int64) {
+	t.Helper()
+	// Same IP prefix on a different protocol must not mark known EAS suspicious.
+	recordFailures(t, d, "alice@sec.test", "imap", "52.97.246.213", now+10, 3)
+	evDiffProto, recDiffProto, err := d.RecordLoginEvent(LoginEventInput{
+		Email: "alice@sec.test", Protocol: "eas", AuthMethod: "password",
+		Outcome: LoginOutcomeSuccess, ClientIP: "52.97.246.213", UserAgent: "Outlook-iOS-Android/1.0", AtUnix: now + 90,
+	})
+	mustNoErr(t, "record eas after imap fails same ip", err)
+	wantEq(t, "diff proto recorded", recDiffProto, true)
+	wantEq(t, "diff proto not suspicious", evDiffProto.IsSuspicious, false)
+
+	// Same protocol and same IP prefix must still flag suspicious.
+	recordFailures(t, d, "alice@sec.test", "eas", "52.97.246.213", now+120, 3)
+	evSame, recSame, err := d.RecordLoginEvent(LoginEventInput{
+		Email: "alice@sec.test", Protocol: "eas", AuthMethod: "password",
+		Outcome: LoginOutcomeSuccess, ClientIP: "52.97.246.213", UserAgent: "Outlook-iOS-Android/1.0", AtUnix: now + 180,
+	})
+	mustNoErr(t, "record eas after eas fails same ip", err)
+	wantEq(t, "same proto+prefix recorded", recSame, true)
+	wantEq(t, "same proto+prefix suspicious", evSame.IsSuspicious, true)
+	wantEq(t, "same proto+prefix alert reason", evSame.AlertReason, "after_failures")
+}
