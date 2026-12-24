@@ -1381,9 +1381,12 @@ func (e *contractEnv) exerciseEgressAssignmentsAndSPF(poolID, ipID int64) {
 func (e *contractEnv) runSystemLimitsTLSAndReportContracts() {
 	e.t.Helper()
 	e.callOK("set_autoreply_settings", map[string]any{"settings": map[string]any{"subject_prefix": "Auto:"}})
-	e.callOK("set_relay_settings", map[string]any{"settings": map[string]any{"backoff_seconds": 300, "max_attempts": 10, "dsn_delay_seconds": 3600}})
+	e.callOK("set_relay_settings", map[string]any{"settings": map[string]any{
+		"backoff_seconds": 300, "max_attempts": 10, "dsn_delay_seconds": 3600,
+		"future_release_enabled": false, "deliverby_min_seconds": 120, "smtp_mail_max": 50,
+	}})
 	rs, found, err := e.dir.GetRelaySettings()
-	if err != nil || !found || rs.BackoffSeconds != 300 || rs.MaxAttempts != 10 || rs.DSNDelaySeconds != 3600 {
+	if err != nil || !found || rs.BackoffSeconds != 300 || rs.MaxAttempts != 10 || rs.DSNDelaySeconds != 3600 || rs.IsFutureReleaseEnabled() || rs.DeliverByMinSeconds != 120 || rs.SMTPMailMax != 50 {
 		e.t.Fatalf("set_relay_settings snake_case mismatch: found=%v err=%v rs=%+v", found, err, rs)
 	}
 	e.callOK("set_digest_settings", map[string]any{"settings": map[string]any{"enabled": true, "interval_hours": 24, "base_url": "https://mail.contract.test"}})

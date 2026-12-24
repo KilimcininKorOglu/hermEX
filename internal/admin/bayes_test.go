@@ -346,7 +346,7 @@ func TestSaveRelaySettings(t *testing.T) {
 	if !strings.Contains(body, "Relay settings saved") {
 		t.Fatalf("body=%q, want acknowledging the save", body)
 	}
-	if !d.relayFound || d.relay.BackoffSeconds != 120 || d.relay.MaxAttempts != 5 {
+	if !d.relayFound || d.relay.BackoffSeconds != 120 || d.relay.MaxAttempts != 5 || !d.relay.IsFutureReleaseEnabled() || !d.relay.IsDeliverByEnabled() {
 		t.Errorf("relay settings not persisted as entered: found=%v %+v", d.relayFound, d.relay)
 	}
 }

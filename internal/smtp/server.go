@@ -39,11 +39,16 @@ type Backend interface {
 // upper-cased, or empty; ENVID is the sender's envelope identifier as received,
 // still xtext-encoded). Empty means the sender supplied none.
 type MailParams struct {
-	RET           string
-	ENVID         string
-	RequireTLS    bool
-	MTPriority    int
-	MTPrioritySet bool
+	RET                  string
+	ENVID                string
+	RequireTLS           bool
+	MTPriority           int
+	MTPrioritySet        bool
+	FutureReleaseRequest string
+	ReleaseAt            time.Time
+	DeliverByAt          time.Time
+	DeliverByMode        string
+	DeliverByTrace       bool
 }
 
 // RcptParams carries the validated ESMTP RCPT TO parameters the backend acts on.
@@ -89,6 +94,13 @@ type Server struct {
 	// built-in DefaultMaxCommandLine), held atomically like maxSize so the MTA's
 	// poll can apply an operator's edit while sessions run.
 	maxCommandLine atomic.Int64
+
+	// Now overrides the clock in tests; nil uses time.Now.
+	Now func() time.Time
+
+	futureReleaseCfg atomic.Pointer[FutureReleaseConfig]
+	deliverByCfg     atomic.Pointer[DeliverByConfig]
+	limitsCfg        atomic.Pointer[LimitsConfig]
 
 	conns lifecycle.ConnGroup
 }
@@ -231,9 +243,12 @@ type smtpConn struct {
 	// helo is trace context for the Received: header stamped at DATA time: the
 	// HELO/EHLO argument names the connecting client. It is cleared by STARTTLS,
 	// which discards all prior session state (RFC 3207).
-	helo      string
-	hasFrom   bool
-	rcptCount int
+	helo             string
+	hasFrom          bool
+	rcptCount        int
+	rcptAttemptCount int
+	mailCmdCount     int
+	rcptDomains      map[string]struct{}
 	// binaryMIME records a BODY=BINARYMIME MAIL parameter (RFC 3030), which
 	// mandates BDAT rather than DATA for the body.
 	binaryMIME bool
@@ -394,7 +409,7 @@ func (c *smtpConn) logInternal(err error) {
 // one connection for several messages, so that is the ordinary case, not an edge
 // case.
 func (c *smtpConn) resetTxn() {
-	c.hasFrom, c.rcptCount, c.binaryMIME, c.smtputf8 = false, 0, false, false
+	c.hasFrom, c.rcptCount, c.rcptAttemptCount, c.binaryMIME, c.smtputf8 = false, 0, 0, false, false
 	c.mtPriority, c.mtPrioritySet = 0, false
 	c.bdatBuf, c.bdatErr = nil, false
 	c.sess.Reset()
@@ -414,7 +429,7 @@ func (c *smtpConn) cmdEHLO(arg string) bool {
 	if oa, ok := c.sess.(OAuthAuthenticator); ok && oa.OAuthAvailable() {
 		oauthAvail = true
 	}
-	c.srv.greetEHLO(c.w, arg, c.tls, c.canAuth && c.tls, oauthAvail)
+	c.srv.greetEHLO(c.w, arg, c.tls, c.canAuth && c.tls, oauthAvail, c.submission)
 	return true
 }
 
@@ -478,6 +493,7 @@ func (c *smtpConn) cmdSTARTTLS(string) bool {
 	// EHLO over the secured link.
 	c.resetTxn()
 	c.greeted, c.helo = false, ""
+	c.mailCmdCount, c.rcptDomains = 0, nil
 	if obs, ok := c.sess.(TLSObserver); ok {
 		obs.SetTLSState(cs)
 	}
@@ -501,14 +517,7 @@ func notifyTLSObserver(sess Session, tc *tls.Conn) {
 }
 
 func (c *smtpConn) cmdMAIL(arg string) bool {
-	if !c.greeted {
-		c.reply(503, "5.5.1 send HELO/EHLO first")
-		return true
-	}
-	// RFC 6409 §4.3 and RFC 4954 §6: the submission port takes mail only from an
-	// authenticated client, so it cannot serve as a second, unauthenticated MX.
-	if c.submission && !c.authed {
-		c.reply(530, "5.7.0 Authentication required")
+	if !c.admitMailCommand() {
 		return true
 	}
 	addr, ok := extractPath(arg, "FROM:")
@@ -518,10 +527,7 @@ func (c *smtpConn) cmdMAIL(arg string) bool {
 	}
 	params := esmtpParams(arg)
 	// RFC 6531 §3.5: a non-ASCII address is only permitted once the client has
-	// asked for the extension on this MAIL. Accepting one without it would let an
-	// address this server cannot promise to relay enter the queue, since the
-	// SMTPUTF8 requirement is negotiated per transaction and never re-derived
-	// downstream.
+	// asked for the extension on this MAIL.
 	_, wantsUTF8 := params["SMTPUTF8"]
 	if needsUTF8Keyword(addr, wantsUTF8) {
 		c.reply(550, "5.6.7 non-ASCII address requires the SMTPUTF8 extension")
@@ -536,17 +542,38 @@ func (c *smtpConn) cmdMAIL(arg string) bool {
 		c.reply(code, msg)
 		return true
 	}
-	// Close the previous transaction before this one opens, so the sender the
-	// backend is about to record does not join the recipients of the message
-	// before it.
+	c.finishMailCommand(addr, params, mailDSN, wantsUTF8)
+	return true
+}
+
+func (c *smtpConn) admitMailCommand() bool {
+	if !c.greeted {
+		c.reply(503, "5.5.1 send HELO/EHLO first")
+		return false
+	}
+	// RFC 6409 §4.3 and RFC 4954 §6: the submission port takes mail only from an
+	// authenticated client, so it cannot serve as a second, unauthenticated MX.
+	if c.submission && !c.authed {
+		c.reply(530, "5.7.0 Authentication required")
+		return false
+	}
+	// RFC 9422 §4.1: MAILMAX counts every MAIL FROM command in the session.
+	c.mailCmdCount++
+	if lim := c.srv.limitsConfig(); lim.MailMax > 0 && c.mailCmdCount > lim.MailMax {
+		c.reply(452, "4.5.3 too many mail transactions")
+		return false
+	}
+	return true
+}
+
+func (c *smtpConn) finishMailCommand(addr string, params map[string]string, mailDSN MailParams, wantsUTF8 bool) {
 	c.resetTxn()
 	if err := c.sess.Mail(addr, mailDSN); err != nil {
 		replySessionErr(c.w, err, c.logInternal)
-		return true
+		return
 	}
 	c.hasFrom = true
-	// RFC 3030: BODY=BINARYMIME commits the sender to delivering the body over
-	// BDAT; a later DATA in this transaction is then a sequence error.
+	// RFC 3030: BODY=BINARYMIME commits the sender to delivering the body over BDAT.
 	c.binaryMIME = strings.EqualFold(params["BODY"], "BINARYMIME")
 	c.smtputf8 = wantsUTF8
 	c.mtPriority, c.mtPrioritySet = mailDSN.MTPriority, mailDSN.MTPrioritySet
@@ -556,7 +583,6 @@ func (c *smtpConn) cmdMAIL(arg string) bool {
 	}
 	c.event(logging.LevelInfo, "mail.from", fields)
 	c.reply(250, "OK")
-	return true
 }
 
 // checkMailParams validates the ESMTP parameters that can refuse a MAIL before
@@ -592,6 +618,28 @@ func (c *smtpConn) checkMailParams(arg string, params map[string]string) (MailPa
 	mailDSN.RequireTLS = reqTLS
 	mailDSN.MTPriority = mtPrio
 	mailDSN.MTPrioritySet = mtPresent
+	return c.applyScheduleParams(arg, mailDSN)
+}
+
+func (c *smtpConn) applyScheduleParams(arg string, mailDSN MailParams) (MailParams, int, string, bool) {
+	now := c.srv.serverNow()
+	frReq, relAt, code, msg, ok := parseFutureReleaseParam(arg, c.submission, c.srv.futureReleaseConfig(), now)
+	if !ok {
+		return MailParams{}, code, msg, false
+	}
+	byAt, byMode, byTrace, code, msg, ok := parseDeliverByParam(arg, c.srv.deliverByConfig(), now)
+	if !ok {
+		return MailParams{}, code, msg, false
+	}
+	// RFC 4865 §5.2.2: reject when future release time is later than deliver-by time.
+	if !relAt.IsZero() && !byAt.IsZero() && relAt.After(byAt) {
+		return MailParams{}, 501, "5.5.4 future release time exceeds deliver-by time", false
+	}
+	mailDSN.FutureReleaseRequest = frReq
+	mailDSN.ReleaseAt = relAt
+	mailDSN.DeliverByAt = byAt
+	mailDSN.DeliverByMode = byMode
+	mailDSN.DeliverByTrace = byTrace
 	return mailDSN, 0, "", true
 }
 
@@ -600,13 +648,24 @@ func (c *smtpConn) cmdRCPT(arg string) bool {
 		c.reply(503, "need MAIL before RCPT")
 		return true
 	}
+	// RFC 9422 §4.2: RCPTMAX counts every RCPT TO command in the transaction.
+	c.rcptAttemptCount++
+	lim := c.srv.limitsConfig()
+	rcptMax := lim.RcptMax
+	if rcptMax <= 0 {
+		rcptMax = MaxRecipients
+	}
+	if c.rcptAttemptCount > rcptMax {
+		c.reply(452, "4.5.3 too many recipients")
+		return true
+	}
 	addr, ok := extractPath(arg, "TO:")
 	if !ok {
 		c.reply(501, "syntax: RCPT TO:<address>")
 		return true
 	}
-	if c.rcptCount >= MaxRecipients {
-		c.reply(452, "4.5.3 too many recipients")
+	if !c.admitRcptDomain(addr, lim.RcptDomainMax) {
+		c.reply(452, "4.5.3 too many recipient domains")
 		return true
 	}
 	// RFC 6531 §3.5: SMTPUTF8 is negotiated on MAIL, so a non-ASCII recipient
@@ -635,6 +694,24 @@ func (c *smtpConn) cmdRCPT(arg string) bool {
 	c.rcptCount++
 	c.event(logging.LevelInfo, "rcpt.to", logging.Fields{"to": addr})
 	c.reply(250, "OK")
+	return true
+}
+
+func (c *smtpConn) admitRcptDomain(addr string, maxDomains int) bool {
+	dom := rcptDomainLower(addr)
+	if dom == "" || maxDomains <= 0 {
+		return true
+	}
+	if c.rcptDomains == nil {
+		c.rcptDomains = make(map[string]struct{})
+	}
+	if _, seen := c.rcptDomains[dom]; seen {
+		return true
+	}
+	if len(c.rcptDomains) >= maxDomains {
+		return false
+	}
+	c.rcptDomains[dom] = struct{}{}
 	return true
 }
 
@@ -849,9 +926,19 @@ func tempErrorCode(te *TempError) int {
 // helpers are not all hand-written: a store or driver failure carries the mailbox
 // path on disk or names database internals. Wrapping a business rejection in a
 // PermError is what marks its message as safe to disclose.
-type PermError struct{ Message string }
+type PermError struct {
+	Code    int
+	Message string
+}
 
 func (e *PermError) Error() string { return e.Message }
+
+func permErrorCode(pe *PermError, fallback int) int {
+	if pe.Code >= 500 && pe.Code < 600 {
+		return pe.Code
+	}
+	return fallback
+}
 
 // replySessionErr maps a Session error to its SMTP reply: a TempError becomes a 451
 // temporary failure (the sender retries), a PermError a 550 carrying its own message,
@@ -883,7 +970,7 @@ func replySessionErr(w *ew, err error, logErr func(error)) {
 		return
 	}
 	if pe, ok := errors.AsType[*PermError](err); ok {
-		reply(w, 550, pe.Message)
+		reply(w, permErrorCode(pe, 550), pe.Message)
 		return
 	}
 	logErr(err)
@@ -905,7 +992,7 @@ func replyDataErr(w *ew, err error) {
 		return
 	}
 	if pe, ok := errors.AsType[*PermError](err); ok {
-		reply(w, 554, pe.Message)
+		reply(w, permErrorCode(pe, 554), pe.Message)
 		return
 	}
 	reply(w, 554, "5.3.0 transaction failed")
@@ -1030,7 +1117,7 @@ func truncated(err error) error {
 	return err
 }
 
-func (s *Server) greetEHLO(w *ew, arg string, isTLS, authAvailable, oauthAvailable bool) {
+func (s *Server) greetEHLO(w *ew, arg string, isTLS, authAvailable, oauthAvailable, submission bool) {
 	lines := []string{
 		fmt.Sprintf("%s Hello %s", s.hostname(), strings.TrimSpace(arg)),
 		"PIPELINING",
@@ -1042,6 +1129,7 @@ func (s *Server) greetEHLO(w *ew, arg string, isTLS, authAvailable, oauthAvailab
 		"MT-PRIORITY",
 		"DSN",
 	}
+	lines = s.appendExtensionEHLOLines(lines, submission)
 	if max := s.maxSize.Load(); max > 0 {
 		lines = append(lines, fmt.Sprintf("SIZE %d", max))
 	}
@@ -1066,6 +1154,24 @@ func (s *Server) greetEHLO(w *ew, arg string, isTLS, authAvailable, oauthAvailab
 		w.printf("250%s%s\r\n", sep, l)
 	}
 	w.flush()
+}
+
+func (s *Server) appendExtensionEHLOLines(lines []string, submission bool) []string {
+	if db := s.deliverByConfig(); db.Enabled {
+		lines = append(lines, formatDeliverByEHLO(db))
+	}
+	// RFC 4865 §4.2(2): advertise FUTURERELEASE only on submission listeners.
+	if submission {
+		if fr := s.futureReleaseConfig(); fr.Enabled {
+			if line := formatFutureReleaseEHLO(fr, s.serverNow()); line != "" {
+				lines = append(lines, line)
+			}
+		}
+	}
+	if lim := formatLimitsEHLO(s.limitsConfig()); lim != "" {
+		lines = append(lines, lim)
+	}
+	return lines
 }
 
 // MaxRecipients bounds the recipients one transaction may name. Each accepted

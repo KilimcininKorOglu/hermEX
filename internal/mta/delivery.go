@@ -114,52 +114,57 @@ type forwardGroup struct {
 }
 
 type session struct {
-	accounts        directory.Accounts
-	spool           *relay.Spool
-	logger          *logging.Logger
-	remoteAddr      string
-	scorer          SpamScorer
-	history         HistoryRecorder
-	greylist        *Greylister
-	rateLimit       *RateLimiter
-	thresholds      SpamThresholdResolver
-	recipAccess     RecipientAccessResolver
-	outbound        *OutboundLimiter
-	limiter         *authlimit.Limiter
-	reports         ReportRecorder
-	dmarc           DMARCRecorder
-	from            string
-	targets         []target             // local recipients, filed into mailboxes
-	relayTargets    []relay.DSNRecipient // external recipients (with DSN params), spooled for outbound relay
-	ret             string               // RFC 3461 RET (FULL/HDRS) from MAIL FROM; "" when absent
-	envid           string               // RFC 3461 ENVID from MAIL FROM; "" when absent
-	requireTLS      bool                 // RFC 8689 REQUIRETLS flag carried into relay spool
-	mtPriority      int                  // RFC 6710 MT-PRIORITY (-9..9) supplied on MAIL FROM
-	mtPrioritySet   bool                 // distinguishes explicit MT-PRIORITY=0 from absence
-	authUser        string               // set on a successful AUTH; empty for unauthenticated intake
-	authMailbox     string               // the authenticated user's mailbox store path
-	txKey           *directory.TransactionalKeyAuth
-	authservID      string // authserv-id of this server's Authentication-Results
-	forwarding      *Forwarding
-	forwards        []forwardGroup // external recipients of unauthenticated mail a local domain relays
-	journalLineage  map[string]journal.JournalRecipient
-	bimiRoots       func() []*x509.Certificate
-	bimiResolver    bimi.Resolver
-	bimiClient      *http.Client
-	tlsVersion      string
-	tlsCipher       string
-	tlsCurve        string
-	traceIDs        map[string]string
-	becOverrides    map[string]becDeliveryOverride
-	inboundVirtual  []string
-	spamTraps       []directory.SpamTrap
-	spamTrapForced  bool
-	matrixWebhooks  map[string][]int64
-	matrixDropped   bool
-	matrixRelayPrio *int
-	moderatedLists  []moderatedListHold
-	verpSources     map[string]string
-	verpEnvelopes   []directory.VERPEnvelope
+	accounts             directory.Accounts
+	spool                *relay.Spool
+	logger               *logging.Logger
+	remoteAddr           string
+	scorer               SpamScorer
+	history              HistoryRecorder
+	greylist             *Greylister
+	rateLimit            *RateLimiter
+	thresholds           SpamThresholdResolver
+	recipAccess          RecipientAccessResolver
+	outbound             *OutboundLimiter
+	limiter              *authlimit.Limiter
+	reports              ReportRecorder
+	dmarc                DMARCRecorder
+	from                 string
+	targets              []target             // local recipients, filed into mailboxes
+	relayTargets         []relay.DSNRecipient // external recipients (with DSN params), spooled for outbound relay
+	ret                  string               // RFC 3461 RET (FULL/HDRS) from MAIL FROM; "" when absent
+	envid                string               // RFC 3461 ENVID from MAIL FROM; "" when absent
+	requireTLS           bool                 // RFC 8689 REQUIRETLS flag carried into relay spool
+	mtPriority           int                  // RFC 6710 MT-PRIORITY (-9..9) supplied on MAIL FROM
+	mtPrioritySet        bool                 // distinguishes explicit MT-PRIORITY=0 from absence
+	futureReleaseRequest string               // RFC 4865 DSN Future-Release-Request value
+	releaseAt            time.Time            // RFC 4865 earliest delivery timestamp
+	deliverByAt          time.Time            // RFC 2852 absolute delivery deadline
+	deliverByMode        string               // RFC 2852 mode ("N" or "R")
+	deliverByTrace       bool                 // RFC 2852 by-trace ("T")
+	authUser             string               // set on a successful AUTH; empty for unauthenticated intake
+	authMailbox          string               // the authenticated user's mailbox store path
+	txKey                *directory.TransactionalKeyAuth
+	authservID           string // authserv-id of this server's Authentication-Results
+	forwarding           *Forwarding
+	forwards             []forwardGroup // external recipients of unauthenticated mail a local domain relays
+	journalLineage       map[string]journal.JournalRecipient
+	bimiRoots            func() []*x509.Certificate
+	bimiResolver         bimi.Resolver
+	bimiClient           *http.Client
+	tlsVersion           string
+	tlsCipher            string
+	tlsCurve             string
+	traceIDs             map[string]string
+	becOverrides         map[string]becDeliveryOverride
+	inboundVirtual       []string
+	spamTraps            []directory.SpamTrap
+	spamTrapForced       bool
+	matrixWebhooks       map[string][]int64
+	matrixDropped        bool
+	matrixRelayPrio      *int
+	moderatedLists       []moderatedListHold
+	verpSources          map[string]string
+	verpEnvelopes        []directory.VERPEnvelope
 }
 
 // addForward adds an external recipient a local domain relays this message to.
@@ -323,6 +328,63 @@ func (s *session) Mail(from string, params smtp.MailParams) error {
 	s.ret, s.envid = params.RET, params.ENVID
 	s.requireTLS = params.RequireTLS
 	s.mtPriority, s.mtPrioritySet = params.MTPriority, params.MTPrioritySet
+	if err := s.checkFutureReleaseQuota(from, params.ReleaseAt); err != nil {
+		return err
+	}
+	s.futureReleaseRequest = params.FutureReleaseRequest
+	s.releaseAt = params.ReleaseAt
+	s.deliverByAt = params.DeliverByAt
+	s.deliverByMode = params.DeliverByMode
+	s.deliverByTrace = params.DeliverByTrace
+	return nil
+}
+
+type futureReleaseQuotaConfig struct {
+	userQuota   int
+	systemQuota int
+}
+
+var futureReleaseQuotas atomic.Pointer[futureReleaseQuotaConfig]
+
+// SetFutureReleaseQuotas updates per-user and system RFC 4865 queue caps live.
+func SetFutureReleaseQuotas(userQuota, systemQuota int) {
+	if userQuota < 1 {
+		userQuota = directory.DefaultFutureReleaseUserQuota
+	}
+	if systemQuota < 1 {
+		systemQuota = directory.DefaultFutureReleaseSystemQuota
+	}
+	futureReleaseQuotas.Store(&futureReleaseQuotaConfig{userQuota: userQuota, systemQuota: systemQuota})
+}
+
+func currentFutureReleaseQuotas() futureReleaseQuotaConfig {
+	if p := futureReleaseQuotas.Load(); p != nil {
+		return *p
+	}
+	return futureReleaseQuotaConfig{
+		userQuota:   directory.DefaultFutureReleaseUserQuota,
+		systemQuota: directory.DefaultFutureReleaseSystemQuota,
+	}
+}
+
+func (s *session) checkFutureReleaseQuota(from string, releaseAt time.Time) error {
+	if releaseAt.IsZero() {
+		return nil
+	}
+	if s.spool == nil {
+		return &smtp.TempError{Message: "4.3.0 future release queue unavailable"}
+	}
+	userCount, sysCount, err := s.spool.CountFutureRelease(from)
+	if err != nil {
+		return &smtp.TempError{Message: "4.3.0 could not check future release quota, retry later"}
+	}
+	q := currentFutureReleaseQuotas()
+	if userCount >= q.userQuota {
+		return &smtp.PermError{Code: 552, Message: "5.7.16 future release per-user message quota exceeded"}
+	}
+	if sysCount >= q.systemQuota {
+		return &smtp.PermError{Code: 552, Message: "5.7.17 future release system message quota exceeded"}
+	}
 	return nil
 }
 
@@ -843,8 +905,14 @@ func (s *session) deliverAcceptedSession(raw []byte, sc scoring, avInfo sieve.Vi
 	if err := s.holdSessionModeratedLists(sc.original, received); err != nil {
 		return err
 	}
-	if err := s.deliverTargets(sc, avInfo, received); err != nil {
-		return err
+	if !s.releaseAt.IsZero() {
+		if err := s.queueLocalFutureRelease(relayRaw, received); err != nil {
+			return err
+		}
+	} else {
+		if err := s.deliverTargets(sc, avInfo, received); err != nil {
+			return err
+		}
 	}
 	if err := s.queueRelay(relayRaw, received); err != nil {
 		return err
@@ -1256,7 +1324,7 @@ func (s *session) queueRelay(raw []byte, received time.Time) error {
 	verpRcpts, plainRcpts := splitVERPTargets(s.relayTargets, s.verpSources)
 	if len(plainRcpts) > 0 {
 		err := enqueueRelayTargetsEncrypted(s.from, plainRcpts, raw, func(batch []relay.DSNRecipient, body []byte) error {
-			return enqueue(s.from, s.ret, s.envid, batch, body, received, relay.EnqueueOptions{RequireTLS: s.requireTLS, MTPriority: prio})
+			return enqueue(s.from, s.ret, s.envid, batch, body, received, s.enqueueOptions(prio, false))
 		})
 		if err != nil {
 			return s.handleQueueRelayError(err, received)
@@ -1269,7 +1337,7 @@ func (s *session) queueRelay(raw []byte, received time.Time) error {
 			envFrom = minted
 		}
 		err := enqueueRelayTargetsEncrypted(s.from, []relay.DSNRecipient{rcpt}, raw, func(batch []relay.DSNRecipient, body []byte) error {
-			return enqueue(envFrom, s.ret, s.envid, batch, body, received, relay.EnqueueOptions{RequireTLS: s.requireTLS, MTPriority: prio})
+			return enqueue(envFrom, s.ret, s.envid, batch, body, received, s.enqueueOptions(prio, false))
 		})
 		if err != nil {
 			return s.handleQueueRelayError(err, received)
@@ -1309,8 +1377,40 @@ func (s *session) queueForwards(body []byte, received time.Time) error {
 	return nil
 }
 
+func (s *session) enqueueOptions(prio int, localRelease bool) relay.EnqueueOptions {
+	return relay.EnqueueOptions{
+		RequireTLS:           s.requireTLS,
+		MTPriority:           prio,
+		FutureReleaseRequest: s.futureReleaseRequest,
+		ReleaseAt:            s.releaseAt,
+		DeliverByAt:          s.deliverByAt,
+		DeliverByMode:        s.deliverByMode,
+		DeliverByTrace:       s.deliverByTrace,
+		LocalRelease:         localRelease,
+	}
+}
+
+func (s *session) queueLocalFutureRelease(raw []byte, received time.Time) error {
+	if len(s.targets) == 0 {
+		return nil
+	}
+	if s.spool == nil {
+		return &smtp.TempError{Message: "4.3.0 future release queue unavailable"}
+	}
+	rcpts := make([]relay.DSNRecipient, 0, len(s.targets))
+	for _, t := range s.targets {
+		rcpts = append(rcpts, relay.DSNRecipient{Addr: t.addr, Notify: t.notify, ORCPT: t.orcpt})
+	}
+	prio := s.transactionalQueuePriority(raw)
+	if err := s.spool.EnqueueDSNWithOptions(s.from, s.ret, s.envid, rcpts, raw, received, s.enqueueOptions(prio, true)); err != nil {
+		s.logger.Emit(logging.Event{Level: logging.LevelError, Subsystem: logging.MTA, Name: "future_release.fail", User: s.authUser, RemoteAddr: s.remoteAddr, Fields: logging.Fields{"from": s.from, "recipients": len(rcpts)}, Err: err.Error()})
+		return &smtp.TempError{Message: "4.3.0 could not queue future release message, please retry later"}
+	}
+	return nil
+}
+
 func (s *session) enqueueForwardGroup(g forwardGroup, srsFrom string, sealed []byte, prio int, received time.Time) error {
-	opts := relay.EnqueueOptions{RequireTLS: s.requireTLS, MTPriority: prio}
+	opts := s.enqueueOptions(prio, false)
 	verpRcpts, plainRcpts := splitVERPTargets(g.rcpts, s.verpSources)
 	if len(plainRcpts) > 0 {
 		if err := s.spool.EnqueueForwardWithOptions(srsFrom, s.ret, s.envid, plainRcpts, sealed, received, opts); err != nil {
@@ -1340,6 +1440,11 @@ func (s *session) Reset() {
 	s.requireTLS = false
 	s.mtPriority = 0
 	s.mtPrioritySet = false
+	s.futureReleaseRequest = ""
+	s.releaseAt = time.Time{}
+	s.deliverByAt = time.Time{}
+	s.deliverByMode = ""
+	s.deliverByTrace = false
 	s.traceIDs = nil
 	s.becOverrides = nil
 	s.spamTraps = nil

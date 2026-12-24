@@ -93,12 +93,33 @@ type Item struct {
 	// exchanger already accepted the message and only the bookkeeping is missing,
 	// false when the attempt was started and its outcome is unknown.
 	Delivered bool
+	// FutureReleaseRequest holds the RFC 4865 DSN field value ("for;..." or "until;...").
+	FutureReleaseRequest string
+	// ReleaseAt holds the earliest delivery time for an RFC 4865 held message.
+	ReleaseAt time.Time
+	// DeliverByAt holds the RFC 2852 absolute delivery deadline.
+	DeliverByAt time.Time
+	// DeliverByMode holds "N" (notify) or "R" (return), empty when unset.
+	DeliverByMode string
+	// DeliverByTrace records RFC 2852 by-trace flag ("T").
+	DeliverByTrace bool
+	// LocalRelease marks a future-release message targeting a local mailbox.
+	LocalRelease bool
+	// DeliverByNotified records whether a mode-N 4.4.7 DSN was already emitted.
+	DeliverByNotified bool
 }
 
-// EnqueueOptions carries transport security and priority flags attached at submission time.
+// EnqueueOptions carries transport security, priority, and RFC 4865/2852 flags
+// attached at submission time.
 type EnqueueOptions struct {
-	RequireTLS bool
-	MTPriority int
+	RequireTLS           bool
+	MTPriority           int
+	FutureReleaseRequest string
+	ReleaseAt            time.Time
+	DeliverByAt          time.Time
+	DeliverByMode        string
+	DeliverByTrace       bool
+	LocalRelease         bool
 }
 
 // DSNRecipient is one external recipient together with its RFC 3461 per-recipient
@@ -133,9 +154,14 @@ type QueueEntry struct {
 	Interrupted bool
 	// Held marks a recipient parked after a fault inside this server (Hold). It is
 	// not retried until an administrator releases it with RetryNow.
-	Held         bool
-	MTPriority   int
-	PriorityLane string
+	Held                 bool
+	MTPriority           int
+	PriorityLane         string
+	FutureReleaseRequest string
+	ReleaseAt            time.Time
+	DeliverByAt          time.Time
+	DeliverByMode        string
+	LocalRelease         bool
 }
 
 // QueueSummary aggregates outbound relay spool counts, lane depths, and oldest message age.
@@ -289,9 +315,21 @@ func (s *Spool) insert(from, ret, envid string, recipients []DSNRecipient, body 
 	}
 	prio := ClampPriority(opts.MTPriority)
 	lane := LaneForPriority(prio)
+	relUnix := unixOrZero(opts.ReleaseAt)
+	byUnix := unixOrZero(opts.DeliverByAt)
+	nextUnix := now.Unix()
+	if relUnix > nextUnix {
+		nextUnix = relUnix
+	}
+	traceFlag := boolInt(opts.DeliverByTrace)
+	localFlag := boolInt(opts.LocalRelease)
 	// #nosec G202 -- s.table returns fixed literal table name
-	res, err := tx.Exec(`INSERT INTO `+s.table("messages")+` (envelope_from, body, enqueued_at, ret, envid, require_tls, mt_priority, priority_lane) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		from, body, now.Unix(), ret, envid, reqTLS, prio, lane)
+	res, err := tx.Exec(`INSERT INTO `+s.table("messages")+`
+		(envelope_from, body, enqueued_at, ret, envid, require_tls, mt_priority, priority_lane,
+		 future_release_request, release_at, deliver_by_at, deliver_by_mode, deliver_by_trace, is_local_release)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		from, body, now.Unix(), ret, envid, reqTLS, prio, lane,
+		opts.FutureReleaseRequest, relUnix, byUnix, opts.DeliverByMode, traceFlag, localFlag)
 	if err != nil {
 		return err
 	}
@@ -304,11 +342,25 @@ func (s *Spool) insert(from, ret, envid string, recipients []DSNRecipient, body 
 		// #nosec G202 -- s.table returns fixed literal table name
 		if err := execRelayStmt(tx,
 			`INSERT INTO `+s.table("recipients")+` (message_id, recipient, next_attempt, last_error, notify, orcpt, mt_priority, priority_lane) VALUES (?, ?, ?, '', ?, ?, ?, ?)`,
-			mid, rcpt.Addr, now.Unix(), rcpt.Notify, rcpt.ORCPT, prio, lane); err != nil {
+			mid, rcpt.Addr, nextUnix, rcpt.Notify, rcpt.ORCPT, prio, lane); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
+}
+
+func unixOrZero(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.UTC().Unix()
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // Claim returns up to limit due recipient deliveries using DefaultLanePolicy.
@@ -402,7 +454,9 @@ func (s *Spool) claimSQLiteLane(now time.Time, lane string, limit int) (got []It
 	rows, err := s.db.Query(`
 SELECT r.id, m.envelope_from, r.recipient, m.body, r.attempts, r.notify,
        r.orcpt, m.ret, m.envid, m.require_tls, m.enqueued_at, r.delay_notified,
-       r.mt_priority, r.priority_lane
+       r.mt_priority, r.priority_lane,
+       m.future_release_request, m.release_at, m.deliver_by_at, m.deliver_by_mode,
+       m.deliver_by_trace, m.is_local_release, r.deliver_by_notified
   FROM recipients r JOIN messages m ON m.id = r.message_id
  WHERE r.priority_lane = ? AND r.next_attempt <= ? AND r.delivery_started = 0 AND r.delivered = 0 AND r.held = 0
  ORDER BY r.mt_priority DESC, r.next_attempt, r.id
@@ -466,6 +520,25 @@ func (s *Spool) MarkDelayNotified(recipientID int64) error {
 	return execRelayStmt(s.db, `UPDATE `+s.table("recipients")+` SET delay_notified = 1 WHERE id = ?`, recipientID)
 }
 
+// MarkDeliverByNotified records that an RFC 2852 mode-N 4.4.7 DSN was emitted.
+func (s *Spool) MarkDeliverByNotified(recipientID int64) error {
+	// #nosec G202 -- s.table returns fixed literal table name
+	return execRelayStmt(s.db, `UPDATE `+s.table("recipients")+` SET deliver_by_notified = 1 WHERE id = ?`, recipientID)
+}
+
+// CountFutureRelease returns queued RFC 4865 message counts for owner and the whole system.
+func (s *Spool) CountFutureRelease(owner string) (userCount, systemCount int, err error) {
+	// #nosec G202 -- s.table returns fixed literal table name
+	tbl := s.table("messages")
+	if err = s.db.QueryRow(`SELECT COUNT(*) FROM ` + tbl + ` WHERE release_at > 0`).Scan(&systemCount); err != nil {
+		return 0, 0, err
+	}
+	if err = s.db.QueryRow(`SELECT COUNT(*) FROM `+tbl+` WHERE release_at > 0 AND envelope_from = ?`, owner).Scan(&userCount); err != nil {
+		return 0, 0, err
+	}
+	return userCount, systemCount, nil
+}
+
 // Unsettled returns every recipient whose delivery was started or completed but
 // whose row was never removed, oldest first.
 func (s *Spool) Unsettled() (got []Item, err error) {
@@ -473,7 +546,9 @@ func (s *Spool) Unsettled() (got []Item, err error) {
 	rows, err := s.db.Query(`
 SELECT r.id, m.envelope_from, r.recipient, m.body, r.attempts, r.notify,
        r.orcpt, m.ret, m.envid, m.require_tls, m.enqueued_at, r.delay_notified, r.delivered,
-       r.mt_priority, r.priority_lane
+       r.mt_priority, r.priority_lane,
+       m.future_release_request, m.release_at, m.deliver_by_at, m.deliver_by_mode,
+       m.deliver_by_trace, m.is_local_release, r.deliver_by_notified
   FROM ` + s.table("recipients") + ` r JOIN ` + s.table("messages") + ` m ON m.id = r.message_id
  WHERE r.delivery_started > 0 OR r.delivered > 0
  ORDER BY r.id`)
@@ -484,20 +559,38 @@ SELECT r.id, m.envelope_from, r.recipient, m.body, r.attempts, r.notify,
 	var items []Item
 	for rows.Next() {
 		var it Item
-		var reqTLS, delayNotif, delivered int
-		var enqUnix int64
+		var reqTLS, delayNotif, delivered, dbTrace, isLocal, dbNotif int
+		var enqUnix, relUnix, byUnix int64
 		if err := rows.Scan(&it.RecipientID, &it.From, &it.Recipient, &it.Body, &it.Attempts, &it.Notify,
 			&it.ORCPT, &it.RET, &it.ENVID, &reqTLS, &enqUnix, &delayNotif, &delivered,
-			&it.MTPriority, &it.PriorityLane); err != nil {
+			&it.MTPriority, &it.PriorityLane,
+			&it.FutureReleaseRequest, &relUnix, &byUnix, &it.DeliverByMode,
+			&dbTrace, &isLocal, &dbNotif); err != nil {
 			return nil, err
 		}
-		it.RequireTLS = reqTLS != 0
-		it.EnqueuedAt = time.Unix(enqUnix, 0).UTC()
-		it.DelayNotified = delayNotif != 0
-		it.Delivered = delivered != 0
+		applyScannedFlags(&it, reqTLS, delayNotif, delivered, enqUnix, relUnix, byUnix, dbTrace, isLocal, dbNotif)
 		items = append(items, it)
 	}
 	return items, rows.Err()
+}
+
+func applyScannedFlags(it *Item, reqTLS, delayNotif, delivered int, enqUnix, relUnix, byUnix int64, dbTrace, isLocal, dbNotif int) {
+	it.RequireTLS = reqTLS != 0
+	it.EnqueuedAt = time.Unix(enqUnix, 0).UTC()
+	it.DelayNotified = delayNotif != 0
+	it.Delivered = delivered != 0
+	it.ReleaseAt = timeFromUnixPositive(relUnix)
+	it.DeliverByAt = timeFromUnixPositive(byUnix)
+	it.DeliverByTrace = dbTrace != 0
+	it.LocalRelease = isLocal != 0
+	it.DeliverByNotified = dbNotif != 0
+}
+
+func timeFromUnixPositive(sec int64) time.Time {
+	if sec <= 0 {
+		return time.Time{}
+	}
+	return time.Unix(sec, 0).UTC()
 }
 
 // Sent removes a delivered recipient. When it was the message's last remaining
@@ -547,7 +640,8 @@ func (s *Spool) ListFiltered(lane string) (got []QueueEntry, err error) {
 	q := `
 SELECT r.id, m.id, m.envelope_from, r.recipient, r.attempts,
        m.enqueued_at, r.next_attempt, r.last_error, LENGTH(m.body),
-       r.delivery_started, r.delivered, r.held, r.mt_priority, r.priority_lane
+       r.delivery_started, r.delivered, r.held, r.mt_priority, r.priority_lane,
+       m.future_release_request, m.release_at, m.deliver_by_at, m.deliver_by_mode, m.is_local_release
   FROM ` + s.table("recipients") + ` r JOIN ` + s.table("messages") + ` m ON m.id = r.message_id`
 	var args []any
 	if cleanLane != "" {
@@ -564,15 +658,19 @@ SELECT r.id, m.id, m.envelope_from, r.recipient, r.attempts,
 	var out []QueueEntry
 	for rows.Next() {
 		var e QueueEntry
-		var enq, next, started, delivered int64
+		var enq, next, started, delivered, relUnix, byUnix, isLocal int64
 		if err := rows.Scan(&e.RecipientID, &e.MessageID, &e.From, &e.Recipient,
 			&e.Attempts, &enq, &next, &e.LastError, &e.Size, &started, &delivered, &e.Held,
-			&e.MTPriority, &e.PriorityLane); err != nil {
+			&e.MTPriority, &e.PriorityLane,
+			&e.FutureReleaseRequest, &relUnix, &byUnix, &e.DeliverByMode, &isLocal); err != nil {
 			return nil, err
 		}
 		e.Interrupted = started > 0 || delivered > 0
 		e.EnqueuedAt = time.Unix(enq, 0).UTC()
 		e.NextAttempt = time.Unix(next, 0).UTC()
+		e.ReleaseAt = timeFromUnixPositive(relUnix)
+		e.DeliverByAt = timeFromUnixPositive(byUnix)
+		e.LocalRelease = isLocal != 0
 		out = append(out, e)
 	}
 	return out, rows.Err()

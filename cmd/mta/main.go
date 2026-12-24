@@ -110,7 +110,7 @@ func main() {
 	lim := d.startLimiters(scorer)
 	d.wireRuleHooks(lim)
 	srv, provider := d.startServer(scorer, lim, addr, ln)
-	comps := []lifecycle.Component{srv, d.sendLaterLoop(), d.relayLoop(), d.moderationExpireLoop(), d.messageTracePruneLoop(), d.spamTrapPruneLoop(), lifecycle.Loop(d.router.RunMaintenance)}
+	comps := []lifecycle.Component{srv, d.sendLaterLoop(), d.relayLoop(srv), d.moderationExpireLoop(), d.messageTracePruneLoop(), d.spamTrapPruneLoop(), lifecycle.Loop(d.router.RunMaintenance)}
 	comps = append(comps, d.reportEndpoint(provider)...)
 	d.run(provider, comps, addr)
 }
@@ -660,7 +660,7 @@ func reportSendLaterGiveUp(dir directory.Accounts, hostname string, logger *logg
 }
 
 // relayLoop builds the outbound relay drain loop.
-func (d *mtaDaemon) relayLoop() lifecycle.Component {
+func (d *mtaDaemon) relayLoop(srv *smtp.Server) lifecycle.Component {
 	dir, cfg, logger, spool := d.dir, d.cfg, d.logger, d.spool
 	// Drain the outbound relay spool: deliver each authenticated submission's
 	// external recipients to their mail exchangers, retrying transient failures.
@@ -707,19 +707,21 @@ func (d *mtaDaemon) relayLoop() lifecycle.Component {
 		// When the worker abandons an external recipient, return a non-delivery
 		// report to the (local, authenticated) sender through the local delivery
 		// path, so a failed send is reported rather than lost silently.
-		OnGiveUp:    d.onRelayGiveUp,
-		OnDelivered: d.onRelayDelivered,
-		OnDelayed:   d.onRelayDelayed,
-		OnAttempt:   mta.RecordRelayTraceEvent,
-		EgressQuota: directoryEgressQuota{dir: dir},
+		OnGiveUp:     d.onRelayGiveUp,
+		OnDelivered:  d.onRelayDelivered,
+		OnDelayed:    d.onRelayDelayed,
+		OnRelayed:    d.onRelayRelayed,
+		DeliverLocal: d.deliverLocalFutureRelease,
+		OnAttempt:    mta.RecordRelayTraceEvent,
+		EgressQuota:  directoryEgressQuota{dir: dir},
 	}
 	// Outbound delivery retry policy (base backoff and max attempts): read at startup
 	// and re-read every minute so an admin's change applies without a restart.
-	applyRelaySettings(dir, logger, relayWorker)
+	applyRelaySettings(dir, logger, relayWorker, srv)
 	applyGatewaySettings(dir, logger, relayWorker)
 	applyEgressSettings(dir, cfg.NodeIDValue(), logger, relayWorker)
 	applyTLSSettings(dir, logger, relayWorker)
-	go runRelayMaintenance(dir, cfg.NodeIDValue(), logger, relayWorker)
+	go runRelayMaintenance(dir, cfg.NodeIDValue(), logger, relayWorker, srv)
 	// Joined on shutdown for the same reason as the send-later sweep: an in-flight
 	// pass that settles a delivered recipient must finish before spool.Close runs,
 	// or the settle fails and the next start re-delivers an already-sent message.
@@ -773,9 +775,15 @@ func (d *mtaDaemon) onRelayGiveUp(it relay.Item, cause error) error {
 
 func buildRelayGiveUpDSN(hostname string, it relay.Item, cause error) ([]byte, error) {
 	if reqErr, isReq := errors.AsType[*relay.RequireTLSError](cause); isReq && reqErr != nil {
-		return mta.BounceRequireTLS(hostname, it.From, it.Recipient, reqErr.Error(), time.Now())
+		return mta.BounceWithMeta(hostname, it.From, it.Recipient, reqErr.Error(), "5.7.30", it.FutureReleaseRequest, it.DeliverByAt, time.Now())
 	}
-	return mta.Bounce(hostname, it.From, it.Recipient, cause.Error(), time.Now())
+	if expErr, isExp := errors.AsType[*relay.DeliverByExpiredError](cause); isExp && expErr != nil {
+		return mta.BounceWithMeta(hostname, it.From, it.Recipient, expErr.Error(), expErr.Status(), it.FutureReleaseRequest, it.DeliverByAt, time.Now())
+	}
+	if relErr, isRel := errors.AsType[*relay.DeliverByRelayError](cause); isRel && relErr != nil {
+		return mta.BounceWithMeta(hostname, it.From, it.Recipient, relErr.Error(), "5.4.7", it.FutureReleaseRequest, it.DeliverByAt, time.Now())
+	}
+	return mta.BounceWithMeta(hostname, it.From, it.Recipient, cause.Error(), "5.0.0", it.FutureReleaseRequest, it.DeliverByAt, time.Now())
 }
 
 func (d *mtaDaemon) onRelayDelivered(it relay.Item, remoteHost string, remoteDSN bool) error {
@@ -800,11 +808,49 @@ func (d *mtaDaemon) onRelayDelayed(it relay.Item, cause error) error {
 	if !mta.NotifyDelayWanted(it.Notify) || it.From == "" {
 		return nil
 	}
-	report, err := mta.DelayDSN(d.cfg.Hostname, it.From, it.Recipient, cause.Error(), it.ENVID, it.ORCPT, time.Now())
+	status := "4.0.0"
+	if expErr, isExp := errors.AsType[*relay.DeliverByExpiredError](cause); isExp && expErr != nil {
+		status = expErr.Status()
+	}
+	report, err := mta.DelayDSNWithMeta(d.cfg.Hostname, it.From, it.Recipient, cause.Error(), status, it.ENVID, it.ORCPT, it.FutureReleaseRequest, it.DeliverByAt, time.Now())
 	if err != nil {
 		return err
 	}
 	return mta.EmitDSNReportWithPriority(d.dir, d.spool, it.From, report, time.Now(), it.MTPriority)
+}
+
+func (d *mtaDaemon) onRelayRelayed(it relay.Item, remoteHost string, hasDeliverBy bool) error {
+	if it.From == "" || strings.EqualFold(strings.TrimSpace(it.Notify), "NEVER") {
+		return nil
+	}
+	reason := "relayed to " + remoteHost
+	if !hasDeliverBy {
+		reason += " without downstream DELIVERBY support"
+	}
+	report, err := mta.RelayedDSN(d.cfg.Hostname, it.From, it.Recipient, reason, it.ENVID, it.ORCPT, it.FutureReleaseRequest, it.DeliverByAt, time.Now())
+	if err != nil {
+		return err
+	}
+	return mta.EmitDSNReportWithPriority(d.dir, d.spool, it.From, report, time.Now(), it.MTPriority)
+}
+
+func (d *mtaDaemon) deliverLocalFutureRelease(it relay.Item, now time.Time) error {
+	unresolved, err := mta.Deliver(d.dir, it.From, []string{it.Recipient}, it.Body, now)
+	if err != nil {
+		return err
+	}
+	if len(unresolved) > 0 {
+		return fmt.Errorf("local future-release recipient %q unresolved", it.Recipient)
+	}
+	d.logger.Emit(logging.Event{Level: logging.LevelInfo, Subsystem: logging.MTA, Name: "delivery.ok", User: it.Recipient, Fields: logging.Fields{"from": it.From, "future_release": true}})
+	if mta.NotifySuccessWanted(it.Notify) && it.From != "" {
+		report, rErr := mta.SuccessDSN(d.cfg.Hostname, it.From, it.Recipient, "future-release message delivered locally", it.ENVID, it.ORCPT, now)
+		if rErr != nil {
+			return rErr
+		}
+		return mta.EmitDSNReportWithPriority(d.dir, d.spool, it.From, report, now, it.MTPriority)
+	}
+	return nil
 }
 
 // moderationExpireLoop expires timed-out pending moderation queue entries under
@@ -1255,7 +1301,7 @@ func daneResolver(addr string) *dane.Resolver {
 // applyRelaySettings reads the stored outbound retry policy and applies it to the relay
 // worker. A missing row or a read error leaves the policy unchanged, so a settings
 // failure never alters delivery behavior unexpectedly.
-func applyRelaySettings(dir *directory.SQLDirectory, logger *logging.Logger, w *relay.Worker) {
+func applyRelaySettings(dir *directory.SQLDirectory, logger *logging.Logger, w *relay.Worker, srv *smtp.Server) {
 	s, found, err := dir.GetRelaySettings()
 	if err != nil {
 		logging.SettingsReadFailed(logger, daemonName, "relay", "leaving the retry policy unchanged", err)
@@ -1273,6 +1319,22 @@ func applyRelaySettings(dir *directory.SQLDirectory, logger *logging.Logger, w *
 		HighBackoff:  time.Duration(s.HighBackoffSeconds) * time.Second,
 		BulkBackoff:  time.Duration(s.BulkBackoffSeconds) * time.Second,
 	})
+	mta.SetFutureReleaseQuotas(s.FutureReleaseUserQuota, s.FutureReleaseSystemQuota)
+	if srv != nil {
+		srv.SetFutureReleaseConfig(smtp.FutureReleaseConfig{
+			Enabled:     s.IsFutureReleaseEnabled(),
+			MaxInterval: int64(s.FutureReleaseMaxSeconds),
+		})
+		srv.SetDeliverByConfig(smtp.DeliverByConfig{
+			Enabled:   s.IsDeliverByEnabled(),
+			MinByTime: int64(s.DeliverByMinSeconds),
+		})
+		srv.SetLimitsConfig(smtp.LimitsConfig{
+			MailMax:       s.SMTPMailMax,
+			RcptMax:       s.SMTPRcptMax,
+			RcptDomainMax: s.SMTPRcptDomainMax,
+		})
+	}
 }
 
 type bimiRootCache struct {
@@ -1362,12 +1424,12 @@ func relayGateway(g directory.SMTPGateway) relay.Gateway {
 
 // runRelayMaintenance re-applies the outbound retry policy, gateway configuration,
 // and egress IP pool snapshot every minute so an admin change takes effect without a restart.
-func runRelayMaintenance(dir *directory.SQLDirectory, nodeID int, logger *logging.Logger, w *relay.Worker) {
+func runRelayMaintenance(dir *directory.SQLDirectory, nodeID int, logger *logging.Logger, w *relay.Worker, srv *smtp.Server) {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
 	lastPruneDay := ""
 	for range tick.C {
-		applyRelaySettings(dir, logger, w)
+		applyRelaySettings(dir, logger, w, srv)
 		applyGatewaySettings(dir, logger, w)
 		applyEgressSettings(dir, nodeID, logger, w)
 		applyTLSSettings(dir, logger, w)

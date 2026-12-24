@@ -375,6 +375,15 @@ func (s *Server) addRelaySettings(data map[string]any, failed readFailures) {
 	data["RelayLaneBulkWeight"] = rs.LaneBulkWeight
 	data["RelayHighBackoff"] = rs.HighBackoffSeconds
 	data["RelayBulkBackoff"] = rs.BulkBackoffSeconds
+	data["RelayFutureReleaseEnabled"] = rs.IsFutureReleaseEnabled()
+	data["RelayFutureReleaseMax"] = rs.FutureReleaseMaxSeconds
+	data["RelayFutureReleaseUserQuota"] = rs.FutureReleaseUserQuota
+	data["RelayFutureReleaseSystemQuota"] = rs.FutureReleaseSystemQuota
+	data["RelayDeliverByEnabled"] = rs.IsDeliverByEnabled()
+	data["RelayDeliverByMin"] = rs.DeliverByMinSeconds
+	data["RelaySMTPMailMax"] = rs.SMTPMailMax
+	data["RelaySMTPRcptMax"] = rs.SMTPRcptMax
+	data["RelaySMTPRcptDomainMax"] = rs.SMTPRcptDomainMax
 }
 
 // addDigestSettings reports the quarantine digest: the stored settings, or the
@@ -568,16 +577,7 @@ func (s *Server) handleUISaveRelay(w http.ResponseWriter, r *http.Request) {
 	} else {
 		cur = directory.NormalizeRelaySettings(cur)
 	}
-	next := directory.RelaySettings{
-		BackoffSeconds:     backoff,
-		MaxAttempts:        attempts,
-		DSNDelaySeconds:    dsnDelay,
-		LaneHighWeight:     optionalFormInt(r, "lane_high_weight", cur.LaneHighWeight),
-		LaneNormalWeight:   optionalFormInt(r, "lane_normal_weight", cur.LaneNormalWeight),
-		LaneBulkWeight:     optionalFormInt(r, "lane_bulk_weight", cur.LaneBulkWeight),
-		HighBackoffSeconds: optionalFormInt(r, "high_backoff_seconds", cur.HighBackoffSeconds),
-		BulkBackoffSeconds: optionalFormInt(r, "bulk_backoff_seconds", cur.BulkBackoffSeconds),
-	}
+	next := buildNextRelaySettings(r, cur, backoff, attempts, dsnDelay)
 	if err := directory.ValidateRelaySettings(next); err != nil {
 		s.render(w, r, "relay-panel", s.antispamPageData(r, errorNotice("antispam.relayLaneInvalid")))
 		return
@@ -587,6 +587,34 @@ func (s *Server) handleUISaveRelay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, r, "relay-panel", s.antispamPageData(r, okNotice("antispam.relaySaved")))
+}
+
+func buildNextRelaySettings(r *http.Request, cur directory.RelaySettings, backoff, attempts, dsnDelay int) directory.RelaySettings {
+	frEnabled := cur.IsFutureReleaseEnabled()
+	dbEnabled := cur.IsDeliverByEnabled()
+	if r.FormValue("ext_fields_present") == "1" {
+		frEnabled = r.FormValue("future_release_enabled") == "1"
+		dbEnabled = r.FormValue("deliverby_enabled") == "1"
+	}
+	return directory.RelaySettings{
+		BackoffSeconds:           backoff,
+		MaxAttempts:              attempts,
+		DSNDelaySeconds:          dsnDelay,
+		LaneHighWeight:           optionalFormInt(r, "lane_high_weight", cur.LaneHighWeight),
+		LaneNormalWeight:         optionalFormInt(r, "lane_normal_weight", cur.LaneNormalWeight),
+		LaneBulkWeight:           optionalFormInt(r, "lane_bulk_weight", cur.LaneBulkWeight),
+		HighBackoffSeconds:       optionalFormInt(r, "high_backoff_seconds", cur.HighBackoffSeconds),
+		BulkBackoffSeconds:       optionalFormInt(r, "bulk_backoff_seconds", cur.BulkBackoffSeconds),
+		FutureReleaseEnabled:     &frEnabled,
+		FutureReleaseMaxSeconds:  optionalFormInt(r, "future_release_max_seconds", cur.FutureReleaseMaxSeconds),
+		FutureReleaseUserQuota:   optionalFormInt(r, "future_release_user_quota", cur.FutureReleaseUserQuota),
+		FutureReleaseSystemQuota: optionalFormInt(r, "future_release_system_quota", cur.FutureReleaseSystemQuota),
+		DeliverByEnabled:         &dbEnabled,
+		DeliverByMinSeconds:      optionalFormInt(r, "deliverby_min_seconds", cur.DeliverByMinSeconds),
+		SMTPMailMax:              optionalFormInt(r, "smtp_mail_max", cur.SMTPMailMax),
+		SMTPRcptMax:              optionalFormInt(r, "smtp_rcpt_max", cur.SMTPRcptMax),
+		SMTPRcptDomainMax:        optionalFormInt(r, "smtp_rcpt_domain_max", cur.SMTPRcptDomainMax),
+	}
 }
 
 func optionalFormInt(r *http.Request, name string, fallback int) int {

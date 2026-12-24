@@ -522,11 +522,7 @@ func TestCLIIntegrationSystemSecurityAndExtras(t *testing.T) {
 }
 
 func verifyRelayAndSizeLimits(t *testing.T, env *cliTestEnv) {
-	env.capture(runSetRelaySettings, "set-relay-settings", "--backoff=60", "--dsn-delay=1800")
-	rs, rOK, rErr := env.dir.GetRelaySettings()
-	if rErr != nil || !rOK || rs.BackoffSeconds != 60 || rs.MaxAttempts != 10 || rs.DSNDelaySeconds != 1800 {
-		t.Fatalf("relay settings = (%+v, ok=%t, err=%v)", rs, rOK, rErr)
-	}
+	verifyRelaySettingsCLI(t, env)
 	env.capture(runSetAntispam, "set-antispam", "--uribl-hit=8", "--uribl-zones=multi.uribl.com,dbl.spamhaus.org")
 	asOut := env.capture(runShowAntispam, "show-antispam")
 	assertContainsAll(t, "show-antispam", asOut, "URIBL Hit Score:     8", "multi.uribl.com,dbl.spamhaus.org")
@@ -535,6 +531,18 @@ func verifyRelayAndSizeLimits(t *testing.T, env *cliTestEnv) {
 	sl, slOK, slErr := env.dir.GetSizeLimits()
 	if slErr != nil || !slOK || sl.IMAPLiteralBytes != 0 {
 		t.Fatalf("size limits after reset to 0 = (%+v, ok=%t, err=%v)", sl, slOK, slErr)
+	}
+}
+
+func verifyRelaySettingsCLI(t *testing.T, env *cliTestEnv) {
+	t.Helper()
+	env.capture(runSetRelaySettings, "set-relay-settings", "--backoff=60", "--dsn-delay=1800", "--future-release=off", "--deliverby-min=120", "--smtp-mail-max=50")
+	rs, rOK, rErr := env.dir.GetRelaySettings()
+	if rErr != nil || !rOK || rs.BackoffSeconds != 60 || rs.MaxAttempts != 10 || rs.DSNDelaySeconds != 1800 {
+		t.Fatalf("relay settings = (%+v, ok=%t, err=%v)", rs, rOK, rErr)
+	}
+	if rs.IsFutureReleaseEnabled() || rs.DeliverByMinSeconds != 120 || rs.SMTPMailMax != 50 {
+		t.Fatalf("relay smtp extensions = (%+v)", rs)
 	}
 }
 

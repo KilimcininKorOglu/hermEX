@@ -82,6 +82,11 @@ type Worker struct {
 	// OnDelayed, if set, is called at most once per queued recipient when a transient
 	// deferral crosses DSNDelay so the sender can be sent an RFC 3464 delayed DSN.
 	OnDelayed func(it Item, cause error) error
+	// OnRelayed, if set, emits an RFC 2852 "relayed" DSN when by-trace="T" or when
+	// a mode-N message is relayed to a server without DELIVERBY support.
+	OnRelayed func(it Item, remoteHost string, hasDeliverBy bool) error
+	// DeliverLocal delivers an RFC 4865 future-release message whose target is local.
+	DeliverLocal func(it Item, now time.Time) error
 	// Guard, if set, is asked for permission before each pass and must report
 	// whether this process may drain the spool right now; the returned function
 	// releases the permission at the end of the pass. It is how a deployment
@@ -336,15 +341,16 @@ type RequireTLSError struct {
 func (e *RequireTLSError) Error() string { return e.Reason }
 
 type deliverOutcome struct {
-	host       string
-	remoteIP   string
-	egressIP   string
-	tlsVersion string
-	tlsCipher  string
-	tlsCurve   string
-	tlsPolicy  string
-	smtpCode   int
-	remoteDSN  bool
+	host            string
+	remoteIP        string
+	egressIP        string
+	tlsVersion      string
+	tlsCipher       string
+	tlsCurve        string
+	tlsPolicy       string
+	smtpCode        int
+	remoteDSN       bool
+	remoteDeliverBy bool
 }
 
 const (
@@ -535,21 +541,22 @@ func (w *Worker) attempt(it Item, now time.Time) (bool, error) {
 	if !claimed {
 		return false, nil
 	}
+	if stop, expErr := w.handleDeliverByExpiry(it, now); stop || expErr != nil {
+		return false, expErr
+	}
 	_, span := observability.StartSpan(context.Background(), "relay.deliver",
 		attribute.String("recipient.domain", rcptDomain(it.Recipient)),
 	)
 	// A panic while delivering this recipient is its failed attempt, not the end of
 	// the daemon: the row is still queued, so a crash would repeat on every start.
-	var out deliverOutcome
-	e := lifecycle.Contain(func() error {
-		var derr error
-		out, derr = w.deliverWithOutcome(it)
-		return derr
-	})
+	out, e := w.containDelivery(it, now)
 	observability.EndSpan(span, e)
 	if e == nil {
 		w.emitAttempt(it, out, "relay_delivered", "delivered", 250, "accepted by remote server", now)
-		w.notifyDelivered(it, out)
+		if !it.LocalRelease {
+			w.notifyRelayed(it, out)
+			w.notifyDelivered(it, out)
+		}
 		if se := w.settleDelivered(it); se != nil {
 			return false, se
 		}
@@ -558,18 +565,39 @@ func (w *Worker) attempt(it Item, now time.Time) (bool, error) {
 	// Delivery answered, so the outcome is known and the stamp has nothing left
 	// to record. Clearing it returns the row to the ordinary retry path instead
 	// of leaving it looking like an interrupted attempt.
+	return false, w.finishFailedAttempt(it, out, now, e)
+}
+
+func (w *Worker) containDelivery(it Item, now time.Time) (deliverOutcome, error) {
+	var out deliverOutcome
+	err := lifecycle.Contain(func() error {
+		if it.LocalRelease {
+			if w.DeliverLocal == nil {
+				return errors.New("relay: no local delivery hook configured for future-release item")
+			}
+			out.host = "local"
+			return w.DeliverLocal(it, now)
+		}
+		var derr error
+		out, derr = w.deliverWithOutcome(it)
+		return derr
+	})
+	return out, err
+}
+
+func (w *Worker) finishFailedAttempt(it Item, out deliverOutcome, now time.Time, e error) error {
 	if ce := w.Spool.ClearStarted(it.RecipientID); ce != nil {
-		return false, ce
+		return ce
 	}
 	if errors.Is(e, lifecycle.ErrPanicked) {
 		w.emitAttempt(it, out, "relay_held", "held", 0, e.Error(), now)
-		return false, w.settleHeld(it, e)
+		return w.settleHeld(it, e)
 	}
 	if defErr, ok := isEgressDefer(e); ok {
 		w.emitAttempt(it, out, "relay_deferred", "deferred", 0, defErr.Reason, now)
-		return false, w.settleEgressDefer(it, defErr)
+		return w.settleEgressDefer(it, defErr)
 	}
-	return false, w.settleFailure(it, now, e, out)
+	return w.settleFailure(it, now, e, out)
 }
 
 func (w *Worker) emitAttempt(it Item, out deliverOutcome, stage, status string, code int, summary string, when time.Time) {
@@ -859,6 +887,9 @@ func isASCII(s string) bool {
 // isPermanent reports whether err is a permanent SMTP rejection (a 5xx reply)
 // or a permanent RFC 8689 REQUIRETLS policy failure, neither of which may be retried.
 func isPermanent(err error) bool {
+	if isDeliverByPermanent(err) {
+		return true
+	}
 	if reqErr, ok := errors.AsType[*RequireTLSError](err); ok && reqErr != nil {
 		return true
 	}
@@ -1043,8 +1074,9 @@ func (w *Worker) runRelayClientSession(c *smtp.Client, conn net.Conn, host strin
 		out.smtpCode = smtpCodeOf(err)
 		return out, err
 	}
-	remoteDSN, err := sendMessage(c, it, host)
+	remoteDSN, remoteDB, err := w.sendMessageWithWorker(c, it, host)
 	out.remoteDSN = remoteDSN
+	out.remoteDeliverBy = remoteDB
 	out.smtpCode = smtpCodeOf(err)
 	return out, err
 }
@@ -1225,8 +1257,9 @@ func (w *Worker) sendVia(gw Gateway, it Item) (out deliverOutcome, err error) {
 		out.smtpCode = smtpCodeOf(err)
 		return out, err
 	}
-	remoteDSN, err := sendMessage(c, it, gw.Host)
+	remoteDSN, remoteDB, err := w.sendMessageWithWorker(c, it, gw.Host)
 	out.remoteDSN = remoteDSN
+	out.remoteDeliverBy = remoteDB
 	out.smtpCode = smtpCodeOf(err)
 	return out, err
 }
@@ -1467,27 +1500,29 @@ func tlsConfigFor(host string, daneRecs []dane.Record, stsEnforce, stsTesting bo
 
 // sendMessage runs the SMTP transaction using ESMTP DSN, REQUIRETLS,
 // PIPELINING (RFC 2920), and CHUNKING/BDAT (RFC 3030) when advertised.
-func sendMessage(c *smtp.Client, it Item, host string) (bool, error) {
-	if err := checkSMTPUTF8(c, it, host); err != nil {
-		return false, err
+func (w *Worker) sendMessageWithWorker(c *smtp.Client, it Item, host string) (remoteDSN, remoteDB bool, err error) {
+	if err = checkSMTPUTF8(c, it, host); err != nil {
+		return false, false, err
 	}
-	remoteDSN := hasExt(c, "DSN")
-	mailCmd := buildMailFromCmd(c, it, remoteDSN)
-	rcptCmd := buildRcptToCmd(it, remoteDSN)
-
+	byParam, hasRemoteDB, byErr := w.checkAndBuildDeliverByParam(c, it, host)
+	if byErr != nil {
+		return false, hasRemoteDB, byErr
+	}
+	remoteDSN = hasExt(c, "DSN")
+	mailCmd := buildMailFromCmd(c, it, remoteDSN) + byParam
+	rcptCmd := buildRcptToCmdWithDeliverBy(it, remoteDSN, hasRemoteDB)
 	if hasExt(c, "CHUNKING") {
-		if err := sendChunked(c, mailCmd, rcptCmd, it.Body); err != nil {
-			return remoteDSN, err
-		}
+		err = sendChunked(c, mailCmd, rcptCmd, it.Body)
 	} else {
-		if err := sendData(c, mailCmd, rcptCmd, it.Body); err != nil {
-			return remoteDSN, err
-		}
+		err = sendData(c, mailCmd, rcptCmd, it.Body)
 	}
-	if err := c.Quit(); err != nil {
-		slog.Info("relay: QUIT after accepted message failed", "host", host, "err", err)
+	if err != nil {
+		return remoteDSN, hasRemoteDB, err
 	}
-	return remoteDSN, nil
+	if qErr := c.Quit(); qErr != nil {
+		slog.Info("relay: QUIT after accepted message failed", "host", host, "err", qErr)
+	}
+	return remoteDSN, hasRemoteDB, nil
 }
 
 func hasExt(c *smtp.Client, name string) bool {
@@ -1530,11 +1565,12 @@ func buildMailFromCmd(c *smtp.Client, it Item, remoteDSN bool) string {
 	return strings.Join(parts, "")
 }
 
-func buildRcptToCmd(it Item, remoteDSN bool) string {
+func buildRcptToCmdWithDeliverBy(it Item, remoteDSN, remoteDeliverBy bool) string {
 	parts := []string{fmt.Sprintf("RCPT TO:<%s>", it.Recipient)}
 	if remoteDSN {
-		if it.Notify != "" {
-			parts = append(parts, fmt.Sprintf(" NOTIFY=%s", it.Notify))
+		notify := deliverByNotifyValue(it.Notify, it.DeliverByMode, remoteDeliverBy)
+		if notify != "" {
+			parts = append(parts, fmt.Sprintf(" NOTIFY=%s", notify))
 		}
 		if it.ORCPT != "" {
 			parts = append(parts, fmt.Sprintf(" ORCPT=%s", it.ORCPT))

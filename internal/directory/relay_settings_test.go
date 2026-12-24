@@ -1,6 +1,9 @@
 package directory
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+)
 
 func setupRelaySettings(t *testing.T) *SQLDirectory {
 	t.Helper()
@@ -35,7 +38,7 @@ func TestRelaySettingsRoundTrip(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("Get after Set = found %v err %v, want found", found, err)
 	}
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("settings = %+v, want %+v", got, want)
 	}
 }
@@ -53,12 +56,18 @@ func TestRelaySettingsRefuseANonPositiveValue(t *testing.T) {
 		{BackoffSeconds: 120, MaxAttempts: 0},
 		{BackoffSeconds: 120, MaxAttempts: -3},
 		{BackoffSeconds: 120, MaxAttempts: 5, DSNDelaySeconds: -1},
+		{BackoffSeconds: 120, MaxAttempts: 5, FutureReleaseUserQuota: 2000, FutureReleaseSystemQuota: 1000},
+		{BackoffSeconds: 120, MaxAttempts: 5, FutureReleaseMaxSeconds: -1},
+		{BackoffSeconds: 120, MaxAttempts: 5, DeliverByMinSeconds: -1},
+		{BackoffSeconds: 120, MaxAttempts: 5, SMTPRcptMax: 1000000},
 	} {
-		wantErr(t, "SetRelaySettings accepted a non-positive value", d.SetRelaySettings(bad))
+		wantErr(t, "SetRelaySettings accepted an invalid value", d.SetRelaySettings(bad))
 		got, found, err := d.GetRelaySettings()
 		mustNoErr(t, "read the settings after a refusal", err)
 		wantEq(t, "settings found after a refusal", found, true)
-		wantEq(t, "settings after a refusal", got, want)
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("settings after a refusal = %+v, want %+v", got, want)
+		}
 	}
 }
 

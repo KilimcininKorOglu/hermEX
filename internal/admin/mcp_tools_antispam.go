@@ -172,7 +172,7 @@ func (s *Server) registerQuarantineAndRelayConfigTools(srv *mcp.Server, sess mcp
 			return jsonResult(rows)
 		})
 	mergeSettingsTool(srv, sess, "set_autoreply_settings", "Configure out-of-office subject prefix", s.dir.GetAutoReplySettings, s.dir.SetAutoReplySettings)
-	mergeSettingsTool(srv, sess, "set_relay_settings", "Configure outbound relay retry backoff and max attempts", s.dir.GetRelaySettings, s.dir.SetRelaySettings)
+	mergeSettingsTool(srv, sess, "set_relay_settings", "Configure outbound relay retry, priority lanes, RFC 4865 FUTURERELEASE, RFC 2852 DELIVERBY, and RFC 9422 LIMITS", s.dir.GetRelaySettings, s.dir.SetRelaySettings)
 	mergeSettingsTool(srv, sess, "set_digest_settings", "Configure quarantine digest interval and base URL", s.dir.GetDigestSettings, s.dir.SetDigestSettings)
 }
 

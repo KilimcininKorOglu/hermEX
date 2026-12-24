@@ -150,6 +150,16 @@
 <label>{{t "antispam.laneBulkWeight"}} <input type="number" name="lane_bulk_weight" value="{{.RelayLaneBulkWeight}}" min="0"></label>
 <label>{{t "antispam.highBackoff"}} <input type="number" name="high_backoff_seconds" value="{{.RelayHighBackoff}}" min="1" data-duration></label>
 <label>{{t "antispam.bulkBackoff"}} <input type="number" name="bulk_backoff_seconds" value="{{.RelayBulkBackoff}}" min="1" data-duration></label>
+<input type="hidden" name="ext_fields_present" value="1">
+<label class="check"><input type="checkbox" name="future_release_enabled" value="1"{{if .RelayFutureReleaseEnabled}} checked{{end}}> {{t "antispam.futureReleaseEnabled"}}</label>
+<label>{{t "antispam.futureReleaseMax"}} <input type="number" name="future_release_max_seconds" value="{{.RelayFutureReleaseMax}}" min="1" max="999999999" data-duration></label>
+<label>{{t "antispam.futureReleaseUserQuota"}} <input type="number" name="future_release_user_quota" value="{{.RelayFutureReleaseUserQuota}}" min="1"></label>
+<label>{{t "antispam.futureReleaseSystemQuota"}} <input type="number" name="future_release_system_quota" value="{{.RelayFutureReleaseSystemQuota}}" min="1"></label>
+<label class="check"><input type="checkbox" name="deliverby_enabled" value="1"{{if .RelayDeliverByEnabled}} checked{{end}}> {{t "antispam.deliverByEnabled"}}</label>
+<label>{{t "antispam.deliverByMin"}} <input type="number" name="deliverby_min_seconds" value="{{.RelayDeliverByMin}}" min="1" max="999999999" data-duration></label>
+<label>{{t "antispam.smtpMailMax"}} <input type="number" name="smtp_mail_max" value="{{.RelaySMTPMailMax}}" min="1" max="999999"></label>
+<label>{{t "antispam.smtpRcptMax"}} <input type="number" name="smtp_rcpt_max" value="{{.RelaySMTPRcptMax}}" min="1" max="999999"></label>
+<label>{{t "antispam.smtpRcptDomainMax"}} <input type="number" name="smtp_rcpt_domain_max" value="{{.RelaySMTPRcptDomainMax}}" min="1" max="999999"></label>
 <button type="submit">{{t "antispam.saveSettings"}}</button>
 </form>
 {{end}}

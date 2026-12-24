@@ -926,7 +926,52 @@ func parseRelaySettingFlag(arg string, st *directory.RelaySettings) error {
 	if handled, err := parseRelayLaneFlag(arg, st); handled {
 		return err
 	}
+	if handled, err := parseRelaySMTPExtFlag(arg, st); handled {
+		return err
+	}
 	return fmt.Errorf("unknown option %q", arg)
+}
+
+func parseRelaySMTPExtFlag(arg string, st *directory.RelaySettings) (bool, error) {
+	switch {
+	case strings.HasPrefix(arg, "--future-release="):
+		v, err := parseOnOffBool(strings.TrimPrefix(arg, "--future-release="))
+		if err != nil {
+			return true, err
+		}
+		st.FutureReleaseEnabled = &v
+		return true, nil
+	case strings.HasPrefix(arg, "--deliverby="):
+		v, err := parseOnOffBool(strings.TrimPrefix(arg, "--deliverby="))
+		if err != nil {
+			return true, err
+		}
+		st.DeliverByEnabled = &v
+		return true, nil
+	default:
+		return parseRelaySMTPExtIntFlag(arg, st)
+	}
+}
+
+func parseRelaySMTPExtIntFlag(arg string, st *directory.RelaySettings) (bool, error) {
+	intFlags := []struct {
+		prefix string
+		dst    *int
+	}{
+		{"--future-release-max=", &st.FutureReleaseMaxSeconds},
+		{"--future-release-user-quota=", &st.FutureReleaseUserQuota},
+		{"--future-release-system-quota=", &st.FutureReleaseSystemQuota},
+		{"--deliverby-min=", &st.DeliverByMinSeconds},
+		{"--smtp-mail-max=", &st.SMTPMailMax},
+		{"--smtp-rcpt-max=", &st.SMTPRcptMax},
+		{"--smtp-rcpt-domain-max=", &st.SMTPRcptDomainMax},
+	}
+	for _, f := range intFlags {
+		if strings.HasPrefix(arg, f.prefix) {
+			return true, parseRelayPosFlag(arg, f.prefix, f.dst)
+		}
+	}
+	return false, nil
 }
 
 func parseRelayRetryFlag(arg string, st *directory.RelaySettings) (bool, error) {
@@ -991,10 +1036,13 @@ func runSetRelaySettings(c *cmdContext) {
 		st = directory.NormalizeRelaySettings(st)
 	}
 	if len(c.args) == 1 {
-		outf("relay settings: backoff=%ds max_attempts=%d dsn_delay=%ds weights=%d/%d/%d high_backoff=%ds bulk_backoff=%ds (configured=%t)\n",
+		outf("relay settings: backoff=%ds max_attempts=%d dsn_delay=%ds weights=%d/%d/%d high_backoff=%ds bulk_backoff=%ds future_release=%t(max=%ds,quota=%d/%d) deliverby=%t(min=%ds) limits=mail:%d/rcpt:%d/domain:%d (configured=%t)\n",
 			st.BackoffSeconds, st.MaxAttempts, st.DSNDelaySeconds,
 			st.LaneHighWeight, st.LaneNormalWeight, st.LaneBulkWeight,
-			st.HighBackoffSeconds, st.BulkBackoffSeconds, found)
+			st.HighBackoffSeconds, st.BulkBackoffSeconds,
+			st.IsFutureReleaseEnabled(), st.FutureReleaseMaxSeconds, st.FutureReleaseUserQuota, st.FutureReleaseSystemQuota,
+			st.IsDeliverByEnabled(), st.DeliverByMinSeconds,
+			st.SMTPMailMax, st.SMTPRcptMax, st.SMTPRcptDomainMax, found)
 		return
 	}
 	for idx := range c.args[1:] {
@@ -1008,10 +1056,13 @@ func runSetRelaySettings(c *cmdContext) {
 	if err := c.dir.SetRelaySettings(st); err != nil {
 		log.Fatalf("hermex-admin: set-relay-settings: %v", err)
 	}
-	outf("relay settings updated: backoff=%ds max_attempts=%d dsn_delay=%ds weights=%d/%d/%d high_backoff=%ds bulk_backoff=%ds\n",
+	outf("relay settings updated: backoff=%ds max_attempts=%d dsn_delay=%ds weights=%d/%d/%d high_backoff=%ds bulk_backoff=%ds future_release=%t(max=%ds,quota=%d/%d) deliverby=%t(min=%ds) limits=mail:%d/rcpt:%d/domain:%d\n",
 		st.BackoffSeconds, st.MaxAttempts, st.DSNDelaySeconds,
 		st.LaneHighWeight, st.LaneNormalWeight, st.LaneBulkWeight,
-		st.HighBackoffSeconds, st.BulkBackoffSeconds)
+		st.HighBackoffSeconds, st.BulkBackoffSeconds,
+		st.IsFutureReleaseEnabled(), st.FutureReleaseMaxSeconds, st.FutureReleaseUserQuota, st.FutureReleaseSystemQuota,
+		st.IsDeliverByEnabled(), st.DeliverByMinSeconds,
+		st.SMTPMailMax, st.SMTPRcptMax, st.SMTPRcptDomainMax)
 }
 
 func validateDigestSettings(st directory.DigestSettings) error {

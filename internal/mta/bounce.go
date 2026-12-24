@@ -30,19 +30,27 @@ func Bounce(reportingMTA, sender, failed, reason string, when time.Time) ([]byte
 // BounceWithStatus builds an RFC 3464 non-delivery report using status as the
 // machine-readable enhanced status code (for example "5.7.1" for policy rejections).
 func BounceWithStatus(reportingMTA, sender, failed, reason, status string, when time.Time) ([]byte, error) {
+	return BounceWithMeta(reportingMTA, sender, failed, reason, status, "", time.Time{}, when)
+}
+
+// BounceWithMeta builds an RFC 3464 non-delivery report carrying optional
+// RFC 4865 Future-Release-Request and RFC 2852 Deliver-By-Date fields.
+func BounceWithMeta(reportingMTA, sender, failed, reason, status, futureReq string, deliverBy time.Time, when time.Time) ([]byte, error) {
 	if status == "" {
 		status = "5.0.0"
 	}
 	return buildReport(reportParams{
-		ReportingMTA: reportingMTA,
-		Sender:       sender,
-		Recipient:    failed,
-		Reason:       reason,
-		Subject:      "Undelivered Mail Returned to Sender",
-		HumanText:    bounceText(failed, reason),
-		Action:       "failed",
-		Status:       status,
-		When:         when,
+		ReportingMTA:         reportingMTA,
+		Sender:               sender,
+		Recipient:            failed,
+		Reason:               reason,
+		Subject:              "Undelivered Mail Returned to Sender",
+		HumanText:            bounceText(failed, reason),
+		Action:               "failed",
+		Status:               status,
+		FutureReleaseRequest: futureReq,
+		DeliverByDate:        deliverBy,
+		When:                 when,
 	})
 }
 
@@ -73,33 +81,66 @@ func SuccessDSN(reportingMTA, sender, recipient, reason, envid, orcpt string, wh
 // DelayDSN builds an RFC 3464 delayed delivery status notification for recipients
 // requesting NOTIFY=DELAY after crossing the operator's delay threshold.
 func DelayDSN(reportingMTA, sender, recipient, reason, envid, orcpt string, when time.Time) ([]byte, error) {
+	return DelayDSNWithMeta(reportingMTA, sender, recipient, reason, "4.0.0", envid, orcpt, "", time.Time{}, when)
+}
+
+// DelayDSNWithMeta builds a delayed DSN carrying optional RFC 3463 status,
+// RFC 4865 Future-Release-Request, and RFC 2852 Deliver-By-Date fields.
+func DelayDSNWithMeta(reportingMTA, sender, recipient, reason, status, envid, orcpt, futureReq string, deliverBy time.Time, when time.Time) ([]byte, error) {
+	if status == "" {
+		status = "4.0.0"
+	}
 	return buildReport(reportParams{
-		ReportingMTA: reportingMTA,
-		Sender:       sender,
-		Recipient:    recipient,
-		Reason:       reason,
-		Subject:      "Delayed Mail (still being retried)",
-		HumanText:    delayText(recipient, reason),
-		Action:       "delayed",
-		Status:       "4.0.0",
-		ENVID:        envid,
-		ORCPT:        orcpt,
-		When:         when,
+		ReportingMTA:         reportingMTA,
+		Sender:               sender,
+		Recipient:            recipient,
+		Reason:               reason,
+		Subject:              "Delayed Mail (still being retried)",
+		HumanText:            delayText(recipient, reason),
+		Action:               "delayed",
+		Status:               status,
+		ENVID:                envid,
+		ORCPT:                orcpt,
+		FutureReleaseRequest: futureReq,
+		DeliverByDate:        deliverBy,
+		When:                 when,
+	})
+}
+
+// RelayedDSN builds an RFC 2852 §4.1.4 "relayed" DSN when by-trace="T" or when
+// a mode-N message is relayed to a server without DELIVERBY support.
+func RelayedDSN(reportingMTA, sender, recipient, reason, envid, orcpt, futureReq string, deliverBy time.Time, when time.Time) ([]byte, error) {
+	return buildReport(reportParams{
+		ReportingMTA:         reportingMTA,
+		Sender:               sender,
+		Recipient:            recipient,
+		Reason:               reason,
+		Subject:              "Relayed Mail Status Report",
+		HumanText:            successText(recipient, reason),
+		Action:               "relayed",
+		Status:               "2.0.0",
+		ENVID:                envid,
+		ORCPT:                orcpt,
+		FutureReleaseRequest: futureReq,
+		DeliverByDate:        deliverBy,
+		When:                 when,
 	})
 }
 
 type reportParams struct {
-	ReportingMTA string
-	Sender       string
-	Recipient    string
-	Reason       string
-	Subject      string
-	HumanText    string
-	Action       string
-	Status       string
-	ENVID        string
-	ORCPT        string
-	When         time.Time
+	ReportingMTA         string
+	Sender               string
+	Recipient            string
+	Reason               string
+	Subject              string
+	HumanText            string
+	Action               string
+	Status               string
+	ENVID                string
+	ORCPT                string
+	FutureReleaseRequest string
+	DeliverByDate        time.Time
+	When                 time.Time
 }
 
 func buildReport(p reportParams) ([]byte, error) {
@@ -186,8 +227,15 @@ func formatDeliveryStatus(p reportParams) string {
 	}
 	lines = append(lines,
 		fmt.Sprintf("Reporting-MTA: dns;%s\r\n", oneLine(reportingMTA)),
-		fmt.Sprintf("Arrival-Date: %s\r\n\r\n", date),
+		fmt.Sprintf("Arrival-Date: %s\r\n", date),
 	)
+	if p.FutureReleaseRequest != "" {
+		lines = append(lines, fmt.Sprintf("Future-Release-Request: %s\r\n", oneLine(p.FutureReleaseRequest)))
+	}
+	if !p.DeliverByDate.IsZero() {
+		lines = append(lines, fmt.Sprintf("Deliver-by-date: %s\r\n", p.DeliverByDate.UTC().Format(dateLayout)))
+	}
+	lines = append(lines, "\r\n")
 	if p.ORCPT != "" {
 		lines = append(lines, fmt.Sprintf("Original-Recipient: %s\r\n", oneLine(p.ORCPT)))
 	}

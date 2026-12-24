@@ -113,7 +113,9 @@ func (s *Spool) claimMariaDBLane(now time.Time, lane string, limit int) (got []I
 	rows, err := tx.Query(`
 SELECT r.id, m.envelope_from, r.recipient, m.body, r.attempts, r.notify,
        r.orcpt, m.ret, m.envid, m.require_tls, m.enqueued_at, r.delay_notified,
-       r.mt_priority, r.priority_lane
+       r.mt_priority, r.priority_lane,
+       m.future_release_request, m.release_at, m.deliver_by_at, m.deliver_by_mode,
+       m.deliver_by_trace, m.is_local_release, r.deliver_by_notified
   FROM relay_recipients r JOIN relay_messages m ON m.id = r.message_id
  WHERE r.priority_lane = ? AND r.next_attempt <= ? AND r.delivery_started = 0 AND r.delivered = 0 AND r.held = 0
  ORDER BY r.mt_priority DESC, r.next_attempt, r.id
@@ -138,16 +140,16 @@ func scanClaimRows(rows *sql.Rows) ([]Item, error) {
 	var items []Item
 	for rows.Next() {
 		var it Item
-		var reqTLS, delayNotif int
-		var enqUnix int64
+		var reqTLS, delayNotif, dbTrace, isLocal, dbNotif int
+		var enqUnix, relUnix, byUnix int64
 		if err := rows.Scan(&it.RecipientID, &it.From, &it.Recipient, &it.Body, &it.Attempts, &it.Notify,
 			&it.ORCPT, &it.RET, &it.ENVID, &reqTLS, &enqUnix, &delayNotif,
-			&it.MTPriority, &it.PriorityLane); err != nil {
+			&it.MTPriority, &it.PriorityLane,
+			&it.FutureReleaseRequest, &relUnix, &byUnix, &it.DeliverByMode,
+			&dbTrace, &isLocal, &dbNotif); err != nil {
 			return nil, err
 		}
-		it.RequireTLS = reqTLS != 0
-		it.EnqueuedAt = time.Unix(enqUnix, 0).UTC()
-		it.DelayNotified = delayNotif != 0
+		applyScannedFlags(&it, reqTLS, delayNotif, 0, enqUnix, relUnix, byUnix, dbTrace, isLocal, dbNotif)
 		items = append(items, it)
 	}
 	return items, rows.Err()
