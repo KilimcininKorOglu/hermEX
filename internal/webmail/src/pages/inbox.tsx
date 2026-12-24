@@ -33,7 +33,7 @@ import { formatAbsolute } from "@/utils/date"
 import { deleteCookie, getCookie, setCookie } from "@/utils/cookies"
 import { useAuth } from "@/contexts/AuthContext"
 import { WELCOME_COOKIE } from "@/components/prefs-sync"
-import { emptyListKey, formatSize, listKeysActive, nextListIndex, rowTone, type ViewMode } from "@/utils/inboxList"
+import { emptyListKey, formatSenderDisplay, formatSize, listKeysActive, nextListIndex, rowTone, type ViewMode } from "@/utils/inboxList"
 import { getMailColumns } from "@/utils/mailListColumns"
 import type { MailListColumns } from "@/utils/api"
 import { cn } from "@/lib/utils"
@@ -137,15 +137,19 @@ type TFunc = (key: string, params?: Record<string, string>) => string
 // RowSender shows the sender, security badges, and in list view the first category.
 function RowSender({ email, viewMode, columns, t }: { email: Email; viewMode: ViewMode; columns: MailListColumns; t: TFunc }) {
   const list = viewMode === "list"
+  const sender = formatSenderDisplay(email.from)
   return (
-    <div className="flex items-center gap-2">
-      <span className={cn("text-sm", !email.read ? "font-semibold" : "font-normal")}>
-        {list ? email.from : email.from.split(" ")[0]}
+    <div className="flex min-w-0 items-center gap-2 overflow-hidden">
+      <span
+        className={cn("min-w-0 truncate text-sm", !email.read ? "font-semibold" : "font-normal")}
+        title={sender}
+      >
+        {list ? sender : sender.split(" ")[0]}
       </span>
       {email.becAlert && (
         <Badge
           variant="destructive"
-          className="text-[10px] px-1.5 py-0"
+          className="shrink-0 text-[10px] px-1.5 py-0"
           title={email.becReason || email.becAlert}
         >
           {t("inbox.becBadge")}
@@ -154,13 +158,13 @@ function RowSender({ email, viewMode, columns, t }: { email: Email; viewMode: Vi
       {email.external && !email.becAlert && (
         <Badge
           variant="outline"
-          className="border-amber-400 bg-amber-50 text-amber-800 dark:border-amber-600 dark:bg-amber-950 dark:text-amber-200 text-[10px] px-1.5 py-0"
+          className="shrink-0 border-amber-400 bg-amber-50 text-amber-800 dark:border-amber-600 dark:bg-amber-950 dark:text-amber-200 text-[10px] px-1.5 py-0"
         >
           {t("inbox.externalBadge")}
         </Badge>
       )}
       {columns.categories && email.labels.slice(0, list ? 1 : 0).map((label) => (
-        <Badge key={label} variant="secondary" className="text-[10px] px-1.5 py-0">
+        <Badge key={label} variant="secondary" className="shrink-0 text-[10px] px-1.5 py-0">
           {label}
         </Badge>
       ))}
@@ -170,14 +174,24 @@ function RowSender({ email, viewMode, columns, t }: { email: Email; viewMode: Vi
 
 // RowSubject shows the subject and the preview snippet (list view only).
 function RowSubject({ email, columns }: { email: Email; columns: MailListColumns }) {
+  const hasPreview = Boolean(columns.preview && email.preview)
   return (
-    <div className="flex items-center gap-2 text-sm text-muted-foreground">
-      <span className={cn(!email.read && "text-foreground font-medium")}>
+    <div className="flex min-w-0 items-center gap-2 overflow-hidden text-sm text-muted-foreground">
+      <span
+        className={cn(
+          "min-w-0 truncate",
+          hasPreview ? "max-w-[65%] shrink-0" : "flex-1",
+          !email.read && "text-foreground font-medium"
+        )}
+        title={email.subject}
+      >
         {email.subject}
       </span>
       {/* A message with no snippet, and one indexed before the column
           existed, would otherwise render a dangling separator. */}
-      {columns.preview && email.preview && <span className="truncate">- {email.preview}</span>}
+      {hasPreview && (
+        <span className="min-w-0 flex-1 truncate">- {email.preview}</span>
+      )}
     </div>
   )
 }
@@ -185,10 +199,10 @@ function RowSubject({ email, columns }: { email: Email; columns: MailListColumns
 // ImportanceMark shows a high or low importance glyph.
 function ImportanceMark({ importance, t }: { importance?: string; t: TFunc }) {
   if (importance === "high") {
-    return <span className="text-red-500 font-bold text-xs" title={t("compose.importanceHigh")}>!</span>
+    return <span className="shrink-0 text-red-500 font-bold text-xs" title={t("compose.importanceHigh")}>!</span>
   }
   if (importance === "low") {
-    return <span className="text-muted-foreground text-xs" title={t("compose.importanceLow")}>↓</span>
+    return <span className="shrink-0 text-muted-foreground text-xs" title={t("compose.importanceLow")}>↓</span>
   }
   return null
 }
@@ -198,14 +212,14 @@ function RowIndicators({ email, columns, t }: { email: Email; columns: MailListC
   return (
     <>
       {columns.attachment && email.hasAttachments && (
-        <Paperclip className="h-4 w-4 text-muted-foreground" />
+        <Paperclip className="h-4 w-4 shrink-0 text-muted-foreground" />
       )}
       {columns.importance && <ImportanceMark importance={email.importance} t={t} />}
       {columns.flag && email.followupStatus === 2 && (
-        <span className="text-red-500 text-xs" title={t("inbox.columns.flag")}>⚑</span>
+        <span className="shrink-0 text-red-500 text-xs" title={t("inbox.columns.flag")}>⚑</span>
       )}
       {columns.size && (
-        <span className="text-xs text-muted-foreground whitespace-nowrap tabular-nums">
+        <span className="shrink-0 text-xs text-muted-foreground whitespace-nowrap tabular-nums">
           {formatSize(email.size)}
         </span>
       )}
@@ -218,10 +232,10 @@ function RowDate({ email, viewMode }: { email: Email; viewMode: ViewMode }) {
   return (
     <>
       {!email.read && viewMode === "list" && (
-        <span className="h-2 w-2 rounded-full bg-primary" />
+        <span className="h-2 w-2 shrink-0 rounded-full bg-primary" />
       )}
       <span className={cn(
-        "text-xs text-muted-foreground whitespace-nowrap",
+        "shrink-0 text-xs text-muted-foreground whitespace-nowrap",
         viewMode === "compact" && "text-right"
       )}>
         {formatAbsolute(email.date)}
@@ -258,7 +272,7 @@ function RowMenu({
         <Button
           variant="ghost"
           size="icon"
-          className="h-8 w-8 opacity-0 group-hover:opacity-100"
+          className="h-8 w-8 shrink-0"
           onClick={(e) => e.stopPropagation()}
         >
           <MoreHorizontal className="h-4 w-4" />
@@ -292,7 +306,7 @@ function RowMenu({
 // and mounts a fresh one for any state change, which loses the scroll position
 // and any open row menu. It therefore takes what it needs as props rather than
 // reading the page's own state.
-function EmailRow({
+export function EmailRow({
   email,
   viewMode,
   columns,
@@ -330,6 +344,7 @@ function EmailRow({
     >
       <Checkbox
         checked={selected}
+        className="shrink-0"
         onCheckedChange={onToggleSelect}
         onClick={(e) => e.stopPropagation()}
       />
@@ -355,7 +370,7 @@ function EmailRow({
             onOpen()
           }
         }}
-        className={cn("flex-1 min-w-0 text-inherit no-underline", compact && "flex items-center gap-4")}
+        className={cn("flex-1 min-w-0 overflow-hidden text-inherit no-underline", compact && "flex items-center gap-4")}
       >
         <RowSender email={email} viewMode={viewMode} columns={columns} t={t} />
         {!compact && <RowSubject email={email} columns={columns} />}
@@ -364,24 +379,27 @@ function EmailRow({
       <div className={cn("flex items-center gap-2 shrink-0", compact && "flex-row-reverse")}>
         <RowIndicators email={email} columns={columns} t={t} />
         <RowDate email={email} viewMode={viewMode} />
-        <div className="opacity-0 group-hover:opacity-100 transition-opacity" onClick={(e) => e.stopPropagation()}>
+        <div
+          className="hidden shrink-0 items-center gap-1 group-hover:flex group-focus-within:flex has-[[data-state=open]]:flex"
+          onClick={(e) => e.stopPropagation()}
+        >
           <SnoozePopover
             onSnooze={onSnooze}
             trigger={
-              <Button variant="ghost" size="icon" className="h-8 w-8" title={t("snoozed.snooze")}>
+              <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" title={t("snoozed.snooze")}>
                 <AlarmClock className="h-4 w-4" />
               </Button>
             }
           />
+          <RowMenu
+            starred={email.starred}
+            t={t}
+            onMarkRead={onMarkRead}
+            onToggleStar={onToggleStar}
+            onArchive={onArchive}
+            onDelete={onDelete}
+          />
         </div>
-        <RowMenu
-          starred={email.starred}
-          t={t}
-          onMarkRead={onMarkRead}
-          onToggleStar={onToggleStar}
-          onArchive={onArchive}
-          onDelete={onDelete}
-        />
       </div>
     </div>
   )
@@ -1198,7 +1216,7 @@ export function InboxPage({ folder = "inbox" }: InboxPageProps) {
       </div>
 
       <div className={cn(previewPane === "right" && "flex items-start gap-4")}>
-        <div className={cn("space-y-4", previewPane === "right" ? "w-2/5 min-w-0 max-h-[calc(100vh-9rem)] overflow-y-auto" : "flex-1")}>
+        <div className={cn("space-y-4", previewPane === "right" ? "w-2/5 min-w-0 max-h-[calc(100vh-9rem)] overflow-y-auto" : "flex-1 min-w-0")}>
       <div className={cn(
         "rounded-lg border bg-card",
         viewMode === "compact" && "divide-y"

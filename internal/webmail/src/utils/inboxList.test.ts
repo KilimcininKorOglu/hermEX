@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest"
-import { emptyListKey, formatSize, listKeysActive, nextListIndex, rowTone } from "./inboxList"
+import { emptyListKey, formatSenderDisplay, formatSize, listKeysActive, nextListIndex, rowTone } from "./inboxList"
 
 describe("formatSize", () => {
   it.each([
@@ -89,5 +89,24 @@ describe("emptyListKey", () => {
     expect(emptyListKey("inbox", "starred")).toBe("inbox.noStarredMessages")
     expect(emptyListKey("inbox", "unread")).toBe("inbox.noUnreadMessages")
     expect(emptyListKey("sent", "all")).toBe("inbox.inboxEmpty")
+  })
+})
+
+describe("formatSenderDisplay", () => {
+  it("collapses identical address and bare angle-bracket senders", () => {
+    // Source: screenshot rows 2-4 showed "addr <addr>" duplicated verbatim.
+    expect(formatSenderDisplay("notifications@mail.hermesdns.com <notifications@mail.hermesdns.com>")).toBe("notifications@mail.hermesdns.com")
+    expect(formatSenderDisplay("\"noreply@google.com\" <NOREPLY@GOOGLE.COM>")).toBe("NOREPLY@GOOGLE.COM")
+    expect(formatSenderDisplay("<notifications@hermesdns.com>")).toBe("notifications@hermesdns.com")
+  })
+
+  it("keeps distinct display names and handles malformed or hostile input", () => {
+    expect(formatSenderDisplay("HermesDNS Mail <notifications@hermesdns.com>")).toBe("HermesDNS Mail <notifications@hermesdns.com>")
+    expect(formatSenderDisplay("\"Alice Kaya\" <alice@hermesdns.com>")).toBe("\"Alice Kaya\" <alice@hermesdns.com>")
+    expect(formatSenderDisplay("Alice Kaya")).toBe("Alice Kaya")
+    expect(formatSenderDisplay("  ")).toBe("")
+    expect(formatSenderDisplay("<>")).toBe("<>")
+    expect(formatSenderDisplay("broken <a@b.test")).toBe("broken <a@b.test")
+    expect(formatSenderDisplay("x <<a@b.test>")).toBe("x <<a@b.test>")
   })
 })

@@ -63,3 +63,24 @@ export function emptyListKey(folder: string, activeFilter: string): string {
   if (activeFilter === "unread") return "inbox.noUnreadMessages"
   return "inbox.inboxEmpty"
 }
+
+function unquoteName(raw: string): string {
+  if (raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"')) {
+    return raw.slice(1, -1).trim()
+  }
+  return raw
+}
+
+// formatSenderDisplay collapses redundant "addr <addr>" and bare "<addr>"
+// sender strings produced when no separate display name is available.
+export function formatSenderDisplay(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed.endsWith(">")) return trimmed
+  const lt = trimmed.lastIndexOf("<")
+  if (lt < 0) return trimmed
+  const addr = trimmed.slice(lt + 1, -1).trim()
+  if (!addr || addr.includes("<")) return trimmed
+  const name = unquoteName(trimmed.slice(0, lt).trim())
+  if (!name || name.toLowerCase() === addr.toLowerCase()) return addr
+  return trimmed
+}
