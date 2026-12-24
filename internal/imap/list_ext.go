@@ -20,6 +20,7 @@ type listQuery struct {
 	retChildren   bool
 	retSpecialUse bool
 	retStatus     bool
+	retMyRights   bool
 	statusItems   []string
 	ref           string
 	patterns      []string
@@ -34,6 +35,7 @@ type listCandidate struct {
 	childInfo     []string
 	matchedDirect bool
 	statusFn      func([]string) (string, bool)
+	myRightsFn    func() (string, bool)
 }
 
 func (c *conn) handleListCommand(tag string, args []token, lsub bool) {
@@ -234,6 +236,8 @@ func applyListReturnOpt(cur *tokenCursor, tok token, q *listQuery) error {
 		q.retChildren = true
 	case "SPECIAL-USE":
 		q.retSpecialUse = true
+	case "MYRIGHTS":
+		q.retMyRights = true
 	case "STATUS":
 		return parseListReturnStatus(cur, q)
 	default:
@@ -294,6 +298,7 @@ func (c *conn) ownListCandidates() []listCandidate {
 			subscribed:  n.info.Subscribed,
 			specialUse:  specialUse(folderID),
 			statusFn:    c.storeStatusFunc(c.st, folderID, false),
+			myRightsFn:  constRightsFn(mapi.RightsAll),
 		})
 	}
 	return out
@@ -320,6 +325,7 @@ func (c *conn) archiveListCandidates() []listCandidate {
 			hasChildren: n.hasChildren,
 			subscribed:  n.info.Subscribed,
 			statusFn:    c.storeStatusFunc(st, folderID, false),
+			myRightsFn:  constRightsFn(mapi.RightsAll),
 		})
 	}
 	return out
@@ -364,6 +370,7 @@ func (c *conn) buildOneOtherUserCandidates(entry otherUserEntry) []listCandidate
 			hasChildren: hasChild[f.node.info.ID],
 			noSelect:    f.rights&mapi.FrightsReadAny == 0,
 			statusFn:    statusFn,
+			myRightsFn:  constRightsFn(f.rights),
 		})
 	}
 	return out
@@ -383,12 +390,16 @@ func (c *conn) publicListCandidates() []listCandidate {
 	}
 	paths := publicFolderPaths(all)
 	visible := c.visiblePublicFolders(st, all)
-	return c.buildPublicCandidates(visible, paths, func(f objectstore.FolderInfo) func([]string) (string, bool) {
+	return c.buildPublicCandidates(visible, paths, func(f objectstore.FolderInfo) (func([]string) (string, bool), func() (string, bool)) {
 		rights, err := st.ResolvePermission(f.ID, c.user)
-		if err != nil || rights&mapi.FrightsReadAny == 0 {
-			return nil
+		if err != nil {
+			return nil, nil
 		}
-		return c.storeStatusFunc(st, f.ID, false)
+		var statusFn func([]string) (string, bool)
+		if rights&mapi.FrightsReadAny != 0 {
+			statusFn = c.storeStatusFunc(st, f.ID, false)
+		}
+		return statusFn, constRightsFn(rights)
 	})
 }
 
@@ -406,14 +417,16 @@ func (c *conn) remotePublicListCandidates(nodeID int, domain string) []listCandi
 		infos[i] = objectstore.FolderInfo{ID: f.ID, ParentID: f.ParentID, DisplayName: f.DisplayName}
 		rightsByID[f.ID] = f.Rights
 	}
-	return c.buildPublicCandidates(infos, paths, func(f objectstore.FolderInfo) func([]string) (string, bool) {
-		if rightsByID[f.ID]&mapi.FrightsReadAny == 0 {
-			return nil
+	return c.buildPublicCandidates(infos, paths, func(f objectstore.FolderInfo) (func([]string) (string, bool), func() (string, bool)) {
+		rights := rightsByID[f.ID]
+		var statusFn func([]string) (string, bool)
+		if rights&mapi.FrightsReadAny != 0 {
+			fid := f.ID
+			statusFn = func(items []string) (string, bool) {
+				return c.remotePublicStatusString(nodeID, domain, fid, items)
+			}
 		}
-		fid := f.ID
-		return func(items []string) (string, bool) {
-			return c.remotePublicStatusString(nodeID, domain, fid, items)
-		}
+		return statusFn, constRightsFn(rights)
 	})
 }
 
@@ -439,7 +452,13 @@ func (c *conn) remotePublicStatusString(nodeID int, domain string, fid int64, it
 	return statusParts(items, d), true
 }
 
-func (c *conn) buildPublicCandidates(visible []objectstore.FolderInfo, paths map[int64]string, makeStatus func(objectstore.FolderInfo) func([]string) (string, bool)) []listCandidate {
+func constRightsFn(rights uint32) func() (string, bool) {
+	return func() (string, bool) {
+		return rightsToACL(rights), true
+	}
+}
+
+func (c *conn) buildPublicCandidates(visible []objectstore.FolderInfo, paths map[int64]string, makeFuncs func(objectstore.FolderInfo) (func([]string) (string, bool), func() (string, bool))) []listCandidate {
 	if len(visible) == 0 {
 		return nil
 	}
@@ -455,12 +474,13 @@ func (c *conn) buildPublicCandidates(visible []objectstore.FolderInfo, paths map
 		if rel == "" {
 			continue
 		}
-		fn := makeStatus(f)
+		statusFn, rightsFn := makeFuncs(f)
 		out = append(out, listCandidate{
 			path:        publicNamespacePrefix + rel,
 			hasChildren: hasChild[f.ID],
-			noSelect:    fn == nil,
-			statusFn:    fn,
+			noSelect:    statusFn == nil,
+			statusFn:    statusFn,
+			myRightsFn:  rightsFn,
 		})
 	}
 	return out
@@ -574,10 +594,19 @@ func (c *conn) emitListResults(verb string, q listQuery, results []listCandidate
 			ext = fmt.Sprintf(` (("CHILDINFO" (%s)))`, strings.Join(quoted, " "))
 		}
 		c.untagged(`%s (%s) "%s" %s%s`, verb, attrs, hierarchySep, c.wireMailbox(e.path), ext)
-		if q.retStatus && !e.noSelect && e.matchedDirect && e.statusFn != nil {
-			if stStr, ok := e.statusFn(q.statusItems); ok {
-				c.untagged("STATUS %s (%s)", c.wireMailbox(e.path), stStr)
-			}
+		c.emitListExtras(e, q)
+	}
+}
+
+func (c *conn) emitListExtras(e listCandidate, q listQuery) {
+	if q.retStatus && !e.noSelect && e.matchedDirect && e.statusFn != nil {
+		if stStr, ok := e.statusFn(q.statusItems); ok {
+			c.untagged("STATUS %s (%s)", c.wireMailbox(e.path), stStr)
+		}
+	}
+	if q.retMyRights && e.matchedDirect && e.myRightsFn != nil {
+		if rights, ok := e.myRightsFn(); ok {
+			c.untagged("MYRIGHTS %s %s", c.wireMailbox(e.path), rights)
 		}
 	}
 }

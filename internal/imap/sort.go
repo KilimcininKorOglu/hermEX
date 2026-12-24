@@ -97,14 +97,16 @@ func (c *conn) cmdSort(tag string, args []token, byUID bool) {
 		c.bad(tag, "SORT requires a charset and search keys")
 		return
 	}
-	m, err := parseSearchKeys(cur)
+	m, err := parseSearchKeysMode(cur, c.uidOnly)
 	if err != nil {
-		c.bad(tag, "invalid SORT criteria")
+		c.replySearchParseErr(tag, err, "invalid SORT criteria")
 		return
 	}
 	needHdr := sortNeedsHeader(crits)
 	var keys []sortKeys
+	pr := newProgressReporter(c, tag, len(c.sel.msgs))
 	for i := range c.sel.msgs {
+		pr.tick(i)
 		sc := &searchCtx{seq: uint32(i + 1), msg: c.sel.msgs[i], c: c}
 		if m(sc) {
 			keys = append(keys, c.sortKeysFor(i, needHdr))
@@ -252,13 +254,15 @@ func (c *conn) cmdThread(tag string, args []token, byUID bool) {
 		c.bad(tag, "THREAD requires a charset and search keys")
 		return
 	}
-	m, err := parseSearchKeys(cur)
+	m, err := parseSearchKeysMode(cur, c.uidOnly)
 	if err != nil {
-		c.bad(tag, "invalid THREAD criteria")
+		c.replySearchParseErr(tag, err, "invalid THREAD criteria")
 		return
 	}
 	var matched []int
+	pr := newProgressReporter(c, tag, len(c.sel.msgs))
 	for i := range c.sel.msgs {
+		pr.tick(i)
 		sc := &searchCtx{seq: uint32(i + 1), msg: c.sel.msgs[i], c: c}
 		if m(sc) {
 			matched = append(matched, i)

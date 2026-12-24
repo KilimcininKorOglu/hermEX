@@ -101,6 +101,7 @@ func main() {
 	applyIMAP := func(s directory.SizeLimits) {
 		srv.SetMaxLiteralSize(s.IMAPLiteralBytes)
 		srv.SetMaxCommandLine(s.IMAPCommandLineBytes)
+		srv.SetLiteralPlus(s.IMAPLiteralPlus)
 	}
 	applyIMAPSizeLimit(logger, dir.GetSizeLimits, applyIMAP)
 	go runIMAPSizeMaintenance(logger, dir.GetSizeLimits, applyIMAP)

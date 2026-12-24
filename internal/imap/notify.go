@@ -641,7 +641,7 @@ func countAddedUIDs(oldSnap map[uint32]int64, msgs []objectstore.MessageInfo) in
 }
 
 func (c *conn) emitNotifyExpunges(vanished []uint32) {
-	if c.qresync {
+	if c.useVanished() {
 		c.untagged("VANISHED %s", esearchSet(vanished))
 		return
 	}
@@ -691,7 +691,8 @@ func (c *conn) writeNotifyFetch(seq uint32, idx int, items []fetchItem, modseqs 
 			fields = append(fields, field)
 		}
 	}
-	c.wf("* %d FETCH (%s)\r\n", seq, strings.Join(fields, " "))
+	c.emitFetchLine(seq, c.sel.msgs[idx].UID, fields)
+	c.flush()
 }
 
 func (r *fetchRenderer) fieldNoSideEffects(it fetchItem, modseqs map[uint32]uint64) (string, bool) {
@@ -718,6 +719,10 @@ func (c *conn) emitNotifyFlagChanges(oldSnap map[uint32]int64) {
 		}
 		if c.condstore {
 			parts = append(parts, fmt.Sprintf("MODSEQ (%d)", c.notify.selModSeqs[m.UID]))
+		}
+		if c.uidOnly {
+			c.untagged("%d UIDFETCH (%s)", m.UID, strings.Join(parts, " "))
+			continue
 		}
 		// #nosec G115 -- sequence number bounded by slice length
 		c.untagged("%d FETCH (%s)", uint32(i+1), strings.Join(parts, " "))

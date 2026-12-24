@@ -385,6 +385,7 @@ func fillCommandLineLimits(data map[string]any, sl directory.SizeLimits, found b
 	data["IMAPCommandLineBytes"] = imap
 	data["POP3CommandLineBytes"] = pop3
 	data["SMTPCommandLineBytes"] = smtp
+	data["IMAPLiteralPlus"] = found && sl.IMAPLiteralPlus
 }
 
 // handleUISaveLimits persists the protocol size limits (entered in whole MB). Each
@@ -446,7 +447,18 @@ func buildScalarSizeLimits(r *http.Request, dir Directory, mb map[string]int) (d
 		EWSSubscriptionTimeoutMinutes: int64(subTimeout),
 		DAVMaxAttachmentBytes:         megabytes(davAttachMB),
 		DAVMaxAttachmentsPerResource:  int64(davAttachCnt),
+		IMAPLiteralPlus:               parseIMAPLiteralPlus(r, dir),
 	}, "", true
+}
+
+func parseIMAPLiteralPlus(r *http.Request, dir Directory) bool {
+	if _, present := r.PostForm["imap_literal_plus_present"]; present {
+		return r.PostFormValue("imap_literal_plus") == "1"
+	}
+	if sl, found, err := dir.GetSizeLimits(); err == nil && found {
+		return sl.IMAPLiteralPlus
+	}
+	return false
 }
 
 // minCommandLineBytes is the smallest command-line cap an operator may save: below

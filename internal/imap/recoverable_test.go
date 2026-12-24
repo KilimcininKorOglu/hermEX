@@ -89,7 +89,7 @@ func TestMoveWhoseSourceDeleteFailsKeepsTheMessage(t *testing.T) {
 	c := &conn{srv: &Server{Logger: logging.New(sink)}, user: "bob@hermex.test", st: closedStore(t), bw: bufio.NewWriter(&out)}
 	c.sel = &selectedMailbox{id: mapi.PrivateFIDInbox, msgs: []objectstore.MessageInfo{{UID: 7}, {UID: 8}}}
 
-	failed := c.expungeMoved([]uint32{7})
+	failed := c.expungeMoved("m1", []uint32{7})
 	c.flush()
 
 	if failed != 1 {

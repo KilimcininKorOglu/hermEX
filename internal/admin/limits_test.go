@@ -76,6 +76,39 @@ func TestSaveLimits(t *testing.T) {
 	wantEq(t, d.sizeLimits.EWSSubscriptionTimeoutMinutes, int64(720), "EWS subscription timeout minutes")
 }
 
+// TestSaveLimitsIMAPLiteralPlus verifies the LITERAL+ toggle persists when the
+// sentinel is present and keeps its prior value on legacy form posts without it.
+func TestSaveLimitsIMAPLiteralPlus(t *testing.T) {
+	d := &fakeDir{authOK: true, uid: 7, roles: []directory.AdminRole{{Role: directory.AdminSystem}}}
+	ts := adminServer(t, d)
+	session, csrf := loginCookies(t, ts)
+
+	baseForm := func() url.Values {
+		return url.Values{
+			"imap_literal_mb": {"10"}, "ews_request_mb": {"4"}, "activesync_request_mb": {"2"},
+			"dav_ical_mb": {"3"}, "dav_vcard_mb": {"5"}, "webmail_request_mb": {"20"},
+			"mapi_request_mb": {"16"}, "freebusy_max_targets": {"25"}, "webmail_preview_mb": {"6"}, "tlsrpt_mb": {"7"},
+			"mapi_upload_mb": {"90"}, "imap_line_bytes": {"32768"}, "pop3_line_bytes": {"4096"},
+			"smtp_line_bytes": {"1024"}, "ews_subscription_timeout_min": {"720"},
+		}
+	}
+
+	on := baseForm()
+	on.Set("imap_literal_plus_present", "1")
+	on.Set("imap_literal_plus", "1")
+	wantBody(t, htmxPOST(t, ts, "/admin/ui/limits", session, csrf, on), http.StatusOK, "enable LITERAL+")
+	wantTrue(t, d.sizeLimits.IMAPLiteralPlus, "LITERAL+ enabled")
+
+	// Legacy post without sentinel must preserve the stored true value.
+	wantBody(t, htmxPOST(t, ts, "/admin/ui/limits", session, csrf, baseForm()), http.StatusOK, "legacy post preserves LITERAL+")
+	wantTrue(t, d.sizeLimits.IMAPLiteralPlus, "LITERAL+ preserved without sentinel")
+
+	off := baseForm()
+	off.Set("imap_literal_plus_present", "1")
+	wantBody(t, htmxPOST(t, ts, "/admin/ui/limits", session, csrf, off), http.StatusOK, "disable LITERAL+")
+	wantFalse(t, d.sizeLimits.IMAPLiteralPlus, "LITERAL+ disabled with sentinel")
+}
+
 // TestSaveLimitsRejectsAnOverflowingSize enters a request cap of 2^44 MB, whose byte
 // value (2^64) does not fit in 64 bits and would wrap to 0: the save is refused
 // and nothing persists, where the wrapped cap would refuse every request body.

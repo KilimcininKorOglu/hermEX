@@ -227,6 +227,7 @@
     "fetchTitle": "Mail fetching",
     "fetchDesc": "Whether a fetchmail source may point at an internal address.",
     "imapLiteral": "IMAP maximum literal (MB)",
+    "imapLiteralPlus": "Enable IMAP LITERAL+ (allow non-synchronizing literals over 4096 bytes)",
     "ewsRequest": "EWS maximum SOAP request (MB)",
     "easRequest": "ActiveSync maximum request (MB)",
     "mapiRequest": "MAPI/HTTP maximum request (MB)",

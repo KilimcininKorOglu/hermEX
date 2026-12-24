@@ -58,6 +58,19 @@ func TestParseSizeLimitFlags(t *testing.T) {
 	}
 }
 
+func TestParseSizeLimitBoolFlags(t *testing.T) {
+	var sl directory.SizeLimits
+	if err := parseSizeLimitFlag("--imap-literal-plus=on", &sl); err != nil || !sl.IMAPLiteralPlus {
+		t.Errorf("parseSizeLimitFlag literal-plus=on failed: %v, %v", err, sl.IMAPLiteralPlus)
+	}
+	if err := parseSizeLimitFlag("--imap-literal-plus=off", &sl); err != nil || sl.IMAPLiteralPlus {
+		t.Errorf("parseSizeLimitFlag literal-plus=off failed: %v, %v", err, sl.IMAPLiteralPlus)
+	}
+	if err := parseSizeLimitFlag("--imap-literal-plus=maybe", &sl); err == nil {
+		t.Error("parseSizeLimitFlag should fail on invalid boolean")
+	}
+}
+
 func TestValidateDigestSettingsAndDefaultAliases(t *testing.T) {
 	if err := validateDigestSettings(directory.DigestSettings{Enabled: true, IntervalHours: 24, BaseURL: "https://mail.example.com"}); err != nil {
 		t.Fatalf("valid digest settings failed: %v", err)

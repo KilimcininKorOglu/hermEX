@@ -23,6 +23,10 @@ const DefaultMaxLiteralSize = 50 << 20 // 50 MiB
 // legitimate. A literal's payload is bounded separately by the literal cap.
 const DefaultMaxCommandLine = 64 << 10 // 64 KiB
 
+// maxNonSyncLiteral is the RFC 7888 section 5 limit for non-synchronizing
+// literals when LITERAL- is advertised instead of LITERAL+.
+const maxNonSyncLiteral = 4096
+
 // errProtocol marks a malformed command line (a client/syntax error), as
 // distinct from an I/O error on the connection.
 var errProtocol = errors.New("imap: protocol error")
@@ -45,6 +49,21 @@ func (e syncLiteralTooBigError) Error() string {
 }
 
 func (e syncLiteralTooBigError) Unwrap() error {
+	return errProtocol
+}
+
+// nonSyncLiteralTooBigError reports a non-synchronizing literal exceeding the
+// RFC 7888 LITERAL- 4096-byte cap on an authenticated APPEND command whose
+// payload was safely drained, so the server sends BAD [TOOBIG] without closing.
+type nonSyncLiteralTooBigError struct {
+	tag string
+}
+
+func (e nonSyncLiteralTooBigError) Error() string {
+	return "imap: non-synchronizing literal exceeds 4096 bytes"
+}
+
+func (e nonSyncLiteralTooBigError) Unwrap() error {
 	return errProtocol
 }
 
@@ -140,7 +159,11 @@ type commandReader struct {
 	// password are all a client sends then, and an anonymous client must not make
 	// the server allocate a mail-sized buffer.
 	authed func() bool
-	cmdTag string
+	// literalPlus points at the server's live RFC 7888 mode toggle; nil or false
+	// enforces LITERAL- (4096-byte cap on non-synchronizing literals).
+	literalPlus *atomic.Bool
+	cmdTag      string
+	cmdVerb     string
 }
 
 // readByte reads one byte of the command line and counts it against the line cap.
@@ -188,35 +211,46 @@ func discardLine(br *bufio.Reader) error {
 // terminating CRLF is consumed and not emitted. An empty line yields no tokens.
 func (r *commandReader) readCommand() ([]token, error) {
 	var toks []token
-	r.lineBytes, r.literalBytes, r.cmdTag = 0, 0, ""
+	r.lineBytes, r.literalBytes, r.cmdTag, r.cmdVerb = 0, 0, "", ""
 	for {
 		b, err := r.readByte()
 		if err != nil {
 			return nil, err
 		}
-		switch b {
-		case '\r':
-			if err := r.expectLF(); err != nil {
-				return nil, err
-			}
-			return toks, nil
-		case '\n':
-			// A bare LF terminates the line too (lenient toward clients).
-			return toks, nil
-		case ' ':
-			// Field separator; collapse runs of spaces.
-		default:
-			t, err := r.readToken(b)
-			if err != nil {
-				return nil, err
-			}
-			if len(toks) == 0 {
-				if tag, ok := t.str(); ok {
-					r.cmdTag = tag
-				}
-			}
-			toks = append(toks, t)
+		if b == '\r' || b == '\n' {
+			return r.finishCommandLine(b, toks)
 		}
+		if b == ' ' {
+			continue
+		}
+		t, err := r.readToken(b)
+		if err != nil {
+			return nil, err
+		}
+		r.recordCommandHeader(len(toks), t)
+		toks = append(toks, t)
+	}
+}
+
+func (r *commandReader) finishCommandLine(term byte, toks []token) ([]token, error) {
+	if term == '\r' {
+		if err := r.expectLF(); err != nil {
+			return nil, err
+		}
+	}
+	return toks, nil
+}
+
+func (r *commandReader) recordCommandHeader(pos int, t token) {
+	val, ok := t.str()
+	if !ok {
+		return
+	}
+	switch pos {
+	case 0:
+		r.cmdTag = val
+	case 1:
+		r.cmdVerb = strings.ToUpper(val)
 	}
 }
 
@@ -388,14 +422,37 @@ func (r *commandReader) readLiteral() (string, error) {
 }
 
 func (r *commandReader) checkLiteralCap(n int, nonSync bool) error {
-	if r.literalBytes+int64(n) <= r.literalLimit() {
-		return nil
-	}
 	authed := r.authed == nil || r.authed()
-	if !nonSync && authed && r.cmdTag != "" {
-		return syncLiteralTooBigError{tag: r.cmdTag}
+	if r.literalBytes+int64(n) > r.literalLimit() {
+		if !nonSync && authed && r.cmdTag != "" {
+			return syncLiteralTooBigError{tag: r.cmdTag}
+		}
+		return fmt.Errorf("%w: literal of %d bytes", errLiteralTooBig, n)
 	}
-	return fmt.Errorf("%w: literal of %d bytes", errLiteralTooBig, n)
+	if nonSync && !r.isLiteralPlus() && n > maxNonSyncLiteral {
+		return r.rejectOversizedNonSync(n, authed)
+	}
+	return nil
+}
+
+func (r *commandReader) isLiteralPlus() bool {
+	return r.literalPlus != nil && r.literalPlus.Load()
+}
+
+// rejectOversizedNonSync implements RFC 7888 section 5: APPEND receives tagged
+// BAD [TOOBIG] when authenticated and within the command literal limit; other
+// commands end with untagged BYE [TOOBIG].
+func (r *commandReader) rejectOversizedNonSync(n int, authed bool) error {
+	if authed && r.cmdVerb == "APPEND" && r.cmdTag != "" {
+		if _, err := io.CopyN(io.Discard, r.br, int64(n)); err != nil {
+			return err
+		}
+		if err := discardLine(r.br); err != nil {
+			return err
+		}
+		return nonSyncLiteralTooBigError{tag: r.cmdTag}
+	}
+	return fmt.Errorf("%w: non-synchronizing literal of %d bytes", errLiteralTooBig, n)
 }
 
 func (r *commandReader) sendLiteralReady() error {

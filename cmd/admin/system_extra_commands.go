@@ -1159,7 +1159,27 @@ func parseSizeLimitFlag(arg string, sl *directory.SizeLimits) error {
 	if handled, err := parseSizeLimitMBFlag(arg, sl); handled || err != nil {
 		return err
 	}
+	if handled, err := parseSizeLimitBoolFlag(arg, sl); handled || err != nil {
+		return err
+	}
 	return parseSizeLimitCountFlag(arg, sl)
+}
+
+func parseSizeLimitBoolFlag(arg string, sl *directory.SizeLimits) (bool, error) {
+	val, ok := strings.CutPrefix(arg, "--imap-literal-plus=")
+	if !ok {
+		return false, nil
+	}
+	switch strings.ToLower(strings.TrimSpace(val)) {
+	case "on", "true", "1":
+		sl.IMAPLiteralPlus = true
+		return true, nil
+	case "off", "false", "0":
+		sl.IMAPLiteralPlus = false
+		return true, nil
+	default:
+		return true, fmt.Errorf("invalid boolean value %q for --imap-literal-plus (use on or off)", val)
+	}
 }
 
 func parseSizeLimitMBFlag(arg string, sl *directory.SizeLimits) (bool, error) {

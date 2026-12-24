@@ -50,6 +50,9 @@ func (c *conn) enableOneCap(name string) string {
 	case "METADATA":
 		c.metadataEnabled = true
 		return "METADATA"
+	case "UIDONLY":
+		c.uidOnly = true
+		return "UIDONLY"
 	}
 	return ""
 }
@@ -97,19 +100,32 @@ func selectEnablesCondstore(args []token) bool {
 // (RFC 7162), returning the client's last-known UIDVALIDITY and modseq. Any
 // known-uid / seq-match data that follows is accepted and ignored, the server
 // resolves VANISHED and changes from the modseq alone.
-func parseQResync(args []token) (uidvalidity uint32, modseq uint64, present bool) {
+func parseQResyncWithSeqMatch(args []token) (uidvalidity uint32, modseq uint64, hasSeqMatch, present bool) {
 	for i, t := range args {
-		if t.kind == tAtom && strings.EqualFold(t.val, "QRESYNC") {
-			if i+3 < len(args) && args[i+1].kind == tLParen {
-				uv, e1 := strconv.ParseUint(args[i+2].val, 10, 32)
-				ms, e2 := strconv.ParseUint(args[i+3].val, 10, 64)
-				if e1 == nil && e2 == nil {
-					return uint32(uv), ms, true
-				}
+		if t.kind != tAtom || !strings.EqualFold(t.val, "QRESYNC") {
+			continue
+		}
+		if i+3 < len(args) && args[i+1].kind == tLParen {
+			uv, e1 := strconv.ParseUint(args[i+2].val, 10, 32)
+			ms, e2 := strconv.ParseUint(args[i+3].val, 10, 64)
+			if e1 == nil && e2 == nil {
+				return uint32(uv), ms, qresyncHasSeqMatch(args[i+4:]), true
 			}
 		}
 	}
-	return 0, 0, false
+	return 0, 0, false, false
+}
+
+func qresyncHasSeqMatch(rest []token) bool {
+	for _, t := range rest {
+		if t.kind == tRParen {
+			return false
+		}
+		if t.kind == tLParen {
+			return true
+		}
+	}
+	return false
 }
 
 // emitQResync emits the QRESYNC SELECT payload (RFC 7162): VANISHED (EARLIER) for
@@ -134,8 +150,13 @@ func (c *conn) emitQResync(sel *selectedMailbox) {
 	}
 	for i := range sel.msgs {
 		if modseqs[sel.msgs[i].UID] > c.qrModSeq {
-			c.untagged("%d FETCH (UID %d FLAGS (%s) MODSEQ (%d))",
-				uint32(i+1), sel.msgs[i].UID, formatFlags(sel.msgs[i].Flags, false), modseqs[sel.msgs[i].UID])
+			if c.uidOnly {
+				c.untagged("%d UIDFETCH (UID %d FLAGS (%s) MODSEQ (%d))",
+					sel.msgs[i].UID, sel.msgs[i].UID, formatFlags(sel.msgs[i].Flags, false), modseqs[sel.msgs[i].UID])
+			} else {
+				c.untagged("%d FETCH (UID %d FLAGS (%s) MODSEQ (%d))",
+					uint32(i+1), sel.msgs[i].UID, formatFlags(sel.msgs[i].Flags, false), modseqs[sel.msgs[i].UID])
+			}
 		}
 	}
 }

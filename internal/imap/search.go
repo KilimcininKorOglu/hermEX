@@ -183,17 +183,25 @@ func (c *conn) cmdSearch(tag string, args []token, byUID bool) {
 		return
 	}
 	rawKeys := cur.toks[cur.i:]
-	m, err := parseSearchKeys(cur)
+	m, err := parseSearchKeysMode(cur, c.uidOnly)
 	if err != nil {
-		c.bad(tag, "invalid SEARCH criteria")
+		c.replySearchParseErr(tag, err, "invalid SEARCH criteria")
 		return
 	}
 	var candIDs map[int64]bool
 	if !c.selRemotePub {
 		candIDs = c.searchFTSCandidateIDs(rawKeys)
 	}
-	results := c.searchMatches(m, byUID, candIDs)
+	results := c.searchMatches(tag, m, byUID, candIDs)
 	c.emitSearchReply(tag, byUID, ro, results)
+}
+
+func (c *conn) replySearchParseErr(tag string, err error, fallback string) {
+	if errors.Is(err, errUIDRequired) {
+		c.bad(tag, "[UIDREQUIRED] Message numbers are not allowed once UIDONLY is enabled")
+		return
+	}
+	c.bad(tag, fallback)
 }
 
 func (c *conn) consumeSearchCharset(cur *tokenCursor) (status, msg string) {
@@ -247,18 +255,20 @@ func (c *conn) emitSearchReply(tag string, byUID bool, ro searchReturnOpts, resu
 
 // searchMatches runs the criteria over the selected mailbox and returns the
 // matching UIDs (byUID) or message numbers.
-func (c *conn) searchMatches(m matcher, byUID bool, candIDs map[int64]bool) []uint32 {
-	return c.searchMatchesInTarget(c.selectedSearchTarget(), m, byUID, candIDs)
+func (c *conn) searchMatches(tag string, m matcher, byUID bool, candIDs map[int64]bool) []uint32 {
+	return c.searchMatchesInTarget(tag, c.selectedSearchTarget(), m, byUID, candIDs)
 }
 
-func (c *conn) searchMatchesInTarget(tgt *searchTarget, m matcher, byUID bool, candIDs map[int64]bool) []uint32 {
+func (c *conn) searchMatchesInTarget(tag string, tgt *searchTarget, m matcher, byUID bool, candIDs map[int64]bool) []uint32 {
 	if tgt == nil {
 		return nil
 	}
 	var results []uint32
 	var cachedThreads map[int64]string
 	var threadsLoaded bool
+	pr := newProgressReporter(c, tag, len(tgt.msgs))
 	for i := range tgt.msgs {
+		pr.tick(i)
 		if candIDs != nil && !candIDs[tgt.msgs[i].ID] {
 			continue
 		}
@@ -638,16 +648,28 @@ func esearchSet(ns []uint32) string {
 	return strings.Join(parts, ",")
 }
 
-// parseSearchKeys parses a sequence of search keys joined by implicit AND, up to
-// the end of input or a closing parenthesis.
-func parseSearchKeys(cur *tokenCursor) (matcher, error) {
+// errUIDRequired marks a sequence-set search key used when UIDONLY is enabled
+// (RFC 9586 section 3.5).
+var errUIDRequired = fmt.Errorf("%w: UIDREQUIRED", errProtocol)
+
+type searchParser struct {
+	rejectSeq bool
+}
+
+// parseSearchKeysMode parses a sequence of search keys joined by implicit AND,
+// up to the end of input or a closing parenthesis.
+func parseSearchKeysMode(cur *tokenCursor, rejectSeq bool) (matcher, error) {
+	return (searchParser{rejectSeq: rejectSeq}).parseKeys(cur)
+}
+
+func (p searchParser) parseKeys(cur *tokenCursor) (matcher, error) {
 	var ms []matcher
 	for {
 		t, ok := cur.peek()
 		if !ok || t.kind == tRParen {
 			break
 		}
-		m, err := parseSearchKey(cur)
+		m, err := p.parseKey(cur)
 		if err != nil {
 			return nil, err
 		}
@@ -666,28 +688,34 @@ func parseSearchKeys(cur *tokenCursor) (matcher, error) {
 	}, nil
 }
 
-// parseSearchKey parses one search key (RFC 3501 §6.4.4), recursing for NOT, OR,
-// and parenthesized groups.
-func parseSearchKey(cur *tokenCursor) (matcher, error) {
+// parseKey parses one search key (RFC 3501 §6.4.4), recursing for NOT, OR, and
+// parenthesized groups while preserving UIDONLY sequence-set rejection.
+func (p searchParser) parseKey(cur *tokenCursor) (matcher, error) {
 	t, ok := cur.next()
 	if !ok {
 		return nil, errProtocol
 	}
 	if t.kind == tLParen {
-		return parseParenSearchKey(cur)
+		return p.parseParen(cur)
 	}
 	key := strings.ToUpper(t.val)
 	if m, ok := constantSearchKeys[key]; ok {
 		return m, nil
 	}
+	if key == "NOT" {
+		return p.parseNot(cur)
+	}
+	if key == "OR" {
+		return p.parseOr(cur)
+	}
 	if parse, ok := searchKeyParsers[key]; ok {
 		return parse(cur, key)
 	}
-	return parseBareSeqSearchKey(t.val)
+	return p.parseBareSeq(t.val)
 }
 
-func parseParenSearchKey(cur *tokenCursor) (matcher, error) {
-	inner, err := parseSearchKeys(cur)
+func (p searchParser) parseParen(cur *tokenCursor) (matcher, error) {
+	inner, err := p.parseKeys(cur)
 	if err != nil {
 		return nil, err
 	}
@@ -697,7 +725,27 @@ func parseParenSearchKey(cur *tokenCursor) (matcher, error) {
 	return inner, nil
 }
 
-func parseBareSeqSearchKey(raw string) (matcher, error) {
+func (p searchParser) parseNot(cur *tokenCursor) (matcher, error) {
+	sub, err := p.parseKey(cur)
+	if err != nil {
+		return nil, err
+	}
+	return func(s *searchCtx) bool { return !sub(s) }, nil
+}
+
+func (p searchParser) parseOr(cur *tokenCursor) (matcher, error) {
+	a, err := p.parseKey(cur)
+	if err != nil {
+		return nil, err
+	}
+	b, err := p.parseKey(cur)
+	if err != nil {
+		return nil, err
+	}
+	return func(s *searchCtx) bool { return a(s) || b(s) }, nil
+}
+
+func (p searchParser) parseBareSeq(raw string) (matcher, error) {
 	if raw == "$" {
 		return func(s *searchCtx) bool {
 			return s.c.savedSearchValid && slices.Contains(s.c.savedSearch, s.msg.UID)
@@ -706,6 +754,9 @@ func parseBareSeqSearchKey(raw string) (matcher, error) {
 	set, err := parseSeqSet(raw)
 	if err != nil {
 		return nil, errProtocol
+	}
+	if p.rejectSeq {
+		return nil, errUIDRequired
 	}
 	return func(s *searchCtx) bool { return set.contains(s.seq, s.resolveTarget().maxSeq()) }, nil
 }
@@ -790,26 +841,13 @@ func parseKeywordKey(cur *tokenCursor, key string) (matcher, error) {
 	return matchAll, nil
 }
 
-// parseNotKey inverts the key that follows.
+// NOT and OR are dispatched in searchParser.parseKey so UIDONLY propagates.
 func parseNotKey(cur *tokenCursor, _ string) (matcher, error) {
-	sub, err := parseSearchKey(cur)
-	if err != nil {
-		return nil, err
-	}
-	return func(s *searchCtx) bool { return !sub(s) }, nil
+	return (searchParser{}).parseNot(cur)
 }
 
-// parseOrKey matches either of the two keys that follow.
 func parseOrKey(cur *tokenCursor, _ string) (matcher, error) {
-	a, err := parseSearchKey(cur)
-	if err != nil {
-		return nil, err
-	}
-	b, err := parseSearchKey(cur)
-	if err != nil {
-		return nil, err
-	}
-	return func(s *searchCtx) bool { return a(s) || b(s) }, nil
+	return (searchParser{}).parseOr(cur)
 }
 
 // parseHeaderKey matches a client-named header against a value.

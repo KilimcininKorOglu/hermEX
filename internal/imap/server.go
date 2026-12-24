@@ -32,11 +32,11 @@ import (
 	"hermex/internal/sasl"
 )
 
-// capabilities is the untagged CAPABILITY list. LITERAL+ is advertised because
-// the lexer accepts non-synchronizing literals; AUTH=PLAIN because the server
-// implements the SASL PLAIN mechanism; IDLE (RFC 2177) because the server pushes
-// real-time mailbox updates while a client idles.
-const capabilities = "IMAP4rev1 IMAP4rev2 LITERAL+ SASL-IR NAMESPACE AUTH=PLAIN AUTH=LOGIN IDLE CHILDREN ID UNSELECT UIDPLUS MOVE SPECIAL-USE QUOTA ESEARCH SEARCHRES MULTIAPPEND SORT THREAD=ORDEREDSUBJECT THREAD=REFERENCES BINARY ENABLE CONDSTORE QRESYNC ACL RIGHTS=texk UTF8=ACCEPT OBJECTID SAVEDATE PREVIEW STATUS=SIZE LIST-EXTENDED LIST-STATUS PARTIAL METADATA NOTIFY MULTISEARCH REPLACE"
+// capabilities is the untagged CAPABILITY list. Either LITERAL- (default) or
+// LITERAL+ is appended dynamically in caps() because RFC 7888 section 5 forbids
+// advertising both simultaneously. AUTH=PLAIN advertises SASL PLAIN; IDLE
+// (RFC 2177) advertises real-time mailbox updates while a client idles.
+const capabilities = "IMAP4rev1 IMAP4rev2 SASL-IR NAMESPACE AUTH=PLAIN AUTH=LOGIN IDLE CHILDREN ID UNSELECT UIDPLUS MOVE SPECIAL-USE QUOTA ESEARCH SEARCHRES MULTIAPPEND SORT THREAD=ORDEREDSUBJECT THREAD=REFERENCES BINARY ENABLE CONDSTORE QRESYNC ACL RIGHTS=texk UTF8=ACCEPT OBJECTID SAVEDATE PREVIEW STATUS=SIZE LIST-EXTENDED LIST-STATUS LIST-MYRIGHTS PARTIAL METADATA NOTIFY MULTISEARCH REPLACE UIDONLY INPROGRESS"
 
 // idlePollCadence is the fallback poll interval during IDLE when the push relay is
 // absent or a wake is missed, the degradation floor that keeps IDLE emitting
@@ -82,6 +82,11 @@ type Server struct {
 	// DefaultMaxCommandLine), held atomically like maxLiteral. A literal's payload is
 	// not counted against it, because a literal carries its own cap.
 	maxCommandLine atomic.Int64
+	// literalPlus switches RFC 7888 between LITERAL- (false, default) and
+	// LITERAL+ (true). Applied live without restarting active connections.
+	literalPlus atomic.Bool
+	// inprogressInterval overrides the RFC 9585 notification cadence (0 = 10s).
+	inprogressInterval atomic.Int64
 
 	waker             notify.Registrar // push wake source for IDLE/NOTIFY; nil keeps poll cadence only
 	notifyPollCadence time.Duration    // optional override for NOTIFY fallback cadence (0 = 30s)
@@ -134,6 +139,28 @@ func (s *Server) SetMaxCommandLine(n int64) {
 		n = 0
 	}
 	s.maxCommandLine.Store(n)
+}
+
+// SetLiteralPlus toggles RFC 7888 LITERAL+ (true) vs LITERAL- (false, default).
+func (s *Server) SetLiteralPlus(enabled bool) {
+	s.literalPlus.Store(enabled)
+}
+
+// SetInProgressInterval overrides the RFC 9585 INPROGRESS notification interval.
+// A non-positive duration restores defaultInProgressInterval (10 seconds).
+func (s *Server) SetInProgressInterval(d time.Duration) {
+	if d <= 0 {
+		s.inprogressInterval.Store(0)
+		return
+	}
+	s.inprogressInterval.Store(int64(d))
+}
+
+func (s *Server) effectiveInProgressInterval() time.Duration {
+	if n := s.inprogressInterval.Load(); n > 0 {
+		return time.Duration(n)
+	}
+	return defaultInProgressInterval
 }
 
 // SetConnLimiter caps how many connections this daemon serves at once, in total
@@ -305,6 +332,11 @@ func (c *conn) handleReadError(err error) bool {
 		c.no(tooBig.tag, "[TOOBIG] Message exceeds APPENDLIMIT")
 		return true
 	}
+	if tooBig, ok := errors.AsType[nonSyncLiteralTooBigError](err); ok {
+		c.event(logging.LevelWarn, "command.literal.too-big", logging.Fields{"limit": maxNonSyncLiteral})
+		c.bad(tooBig.tag, "[TOOBIG] Non-synchronizing literal exceeds 4096 bytes")
+		return true
+	}
 	return false
 }
 
@@ -334,6 +366,7 @@ type conn struct {
 	fw                   *flate.Writer // DEFLATE writer wrapping nc when compressed; nil otherwise
 	condstore            bool          // CONDSTORE/QRESYNC enabled: FETCH/STORE carry MODSEQ
 	qresync              bool          // QRESYNC enabled: EXPUNGE is reported as VANISHED
+	uidOnly              bool          // RFC 9586 UIDONLY enabled: UIDFETCH/VANISHED only, no seqnums
 	utf8Accept           bool          // RFC 6855 UTF8=ACCEPT (or rev2) enabled
 	imap4rev2            bool          // RFC 9051 IMAP4rev2 enabled
 	metadataEnabled      bool          // RFC 5464 ENABLE METADATA unsolicited updates
@@ -359,6 +392,11 @@ type conn struct {
 // already encrypted (RFC 3501 §6.2.1).
 func (c *conn) caps() string {
 	caps := capabilities
+	if c.srv != nil && c.srv.literalPlus.Load() {
+		caps += " LITERAL+"
+	} else {
+		caps += " LITERAL-"
+	}
 	if directory.OAuthAvailable(c.srv.Auth) {
 		caps = strings.Replace(caps, "AUTH=PLAIN AUTH=LOGIN", "AUTH=PLAIN AUTH=LOGIN AUTH=OAUTHBEARER AUTH=XOAUTH2", 1)
 	}
@@ -451,8 +489,22 @@ func (c *conn) resetReader(src io.Reader) {
 	c.rd = &commandReader{
 		br: bufio.NewReader(src), bw: c.bw,
 		maxLiteral: &c.srv.maxLiteral, maxLine: &c.srv.maxCommandLine,
-		authed: func() bool { return c.state != stateNotAuth },
+		literalPlus: &c.srv.literalPlus,
+		authed:      func() bool { return c.state != stateNotAuth },
 	}
+}
+
+// uidOnlyForbidden lists commands that accept message sequence numbers and are
+// prohibited under RFC 9586 sections 3.2 and 3.8 once ENABLE UIDONLY succeeds.
+var uidOnlyForbidden = map[string]bool{
+	"FETCH":   true,
+	"STORE":   true,
+	"SEARCH":  true,
+	"SORT":    true,
+	"THREAD":  true,
+	"COPY":    true,
+	"MOVE":    true,
+	"REPLACE": true,
 }
 
 // dispatch routes one lexed command to its handler.
@@ -474,18 +526,18 @@ func (c *conn) dispatch(toks []token) {
 		c.bad(tag, "invalid command")
 		return
 	}
-	args := toks[2:]
-
-	// Per-command audit at debug level, the command name only, never its
-	// arguments (LOGIN/AUTHENTICATE arguments carry credentials).
-	c.event(logging.LevelDebug, "command", logging.Fields{"cmd": strings.ToUpper(name)})
-
-	handler, ok := imapCommands[strings.ToUpper(name)]
+	upper := strings.ToUpper(name)
+	c.event(logging.LevelDebug, "command", logging.Fields{"cmd": upper})
+	if c.uidOnly && uidOnlyForbidden[upper] {
+		c.bad(tag, "[UIDREQUIRED] Message numbers are not allowed once UIDONLY is enabled")
+		return
+	}
+	handler, ok := imapCommands[upper]
 	if !ok {
 		c.bad(tag, "unknown or unimplemented command")
 		return
 	}
-	handler(c, tag, args)
+	handler(c, tag, toks[2:])
 }
 
 // imapCommands is the single routing source from a command name to its handler.
@@ -955,7 +1007,11 @@ func (c *conn) parseSelectTarget(tag string, args []token) (string, bool) {
 	if selectEnablesCondstore(args) {
 		c.condstore = true
 	}
-	if uv, ms, ok := parseQResync(args); ok {
+	if uv, ms, hasSeqMatch, ok := parseQResyncWithSeqMatch(args); ok {
+		if c.uidOnly && hasSeqMatch {
+			c.bad(tag, "[UIDREQUIRED] QRESYNC sequence match data is not allowed once UIDONLY is enabled")
+			return "", false
+		}
 		c.qresync = true
 		c.qrActive, c.qrUIDValidity, c.qrModSeq = true, uv, ms
 	}
@@ -1442,18 +1498,7 @@ func (c *conn) poll() {
 	for i := range fresh.msgs {
 		live[fresh.msgs[i].UID] = true
 	}
-	// Emit EXPUNGE for each vanished UID. Sequence numbers are reported against
-	// the shrinking view, so removing index i renumbers everything after it.
-	view := make([]objectstore.MessageInfo, len(c.sel.msgs))
-	copy(view, c.sel.msgs)
-	for i := 0; i < len(view); {
-		if live[view[i].UID] {
-			i++
-			continue
-		}
-		c.untagged("%d EXPUNGE", i+1)
-		view = append(view[:i], view[i+1:]...)
-	}
+	view := c.emitPolledExpunges(live)
 	if len(fresh.msgs) != len(view) {
 		c.untagged("%d EXISTS", fresh.maxSeq())
 		if !c.imap4rev2 {
@@ -1461,6 +1506,30 @@ func (c *conn) poll() {
 		}
 	}
 	c.sel = fresh
+}
+
+func (c *conn) emitPolledExpunges(live map[uint32]bool) []objectstore.MessageInfo {
+	// Emit EXPUNGE (or VANISHED under QRESYNC/UIDONLY) for each vanished UID.
+	// Sequence numbers are reported against the shrinking view, so removing index i
+	// renumbers everything after it.
+	view := make([]objectstore.MessageInfo, len(c.sel.msgs))
+	copy(view, c.sel.msgs)
+	var vanished []uint32
+	for i := 0; i < len(view); {
+		if live[view[i].UID] {
+			i++
+			continue
+		}
+		vanished = append(vanished, view[i].UID)
+		if !c.useVanished() {
+			c.untagged("%d EXPUNGE", i+1)
+		}
+		view = append(view[:i], view[i+1:]...)
+	}
+	if c.useVanished() && len(vanished) > 0 {
+		c.untagged("VANISHED %s", esearchSet(vanished))
+	}
+	return view
 }
 
 // cmdIdle implements IMAP IDLE (RFC 2177): it acknowledges with a continuation,

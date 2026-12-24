@@ -59,7 +59,7 @@ func (c *conn) cmdFetch(tag string, args []token, byUID bool) {
 		return
 	}
 	threadIDs := c.loadFetchThreadIDs(items)
-	c.writeFetches(set, byUID, items, modseqs, threadIDs, mods)
+	c.writeFetches(tag, set, byUID, items, modseqs, threadIDs, mods)
 	c.auditMailboxAction(directory.MailboxAuditActionRead, map[string]any{
 		"folder": c.sel.path,
 		"count":  len(c.sel.msgs),
@@ -151,9 +151,23 @@ func (c *conn) completeFetchItems(items []fetchItem, byUID bool, changedSince ui
 	return items
 }
 
-// writeFetches emits one FETCH response per message in the set, applying PARTIAL
-// first (RFC 9394 §3.4) and CHANGEDSINCE afterward.
-func (c *conn) writeFetches(set seqSet, byUID bool, items []fetchItem, modseqs map[uint32]uint64, threadIDs map[int64]string, mods fetchModifiers) {
+// writeFetches emits one FETCH (or UIDFETCH under UIDONLY) response per message
+// in the set, applying PARTIAL first (RFC 9394 §3.4) and CHANGEDSINCE afterward.
+func (c *conn) writeFetches(tag string, set seqSet, byUID bool, items []fetchItem, modseqs map[uint32]uint64, threadIDs map[int64]string, mods fetchModifiers) {
+	idxs := c.matchingFetchIndices(set, byUID, mods)
+	pr := newProgressReporter(c, tag, len(idxs))
+	for pos, i := range idxs {
+		pr.tick(pos)
+		// #nosec G115 -- an IMAP sequence number, an index into the selected mailbox's in-memory message list
+		seq := uint32(i + 1)
+		if mods.changedSince > 0 && modseqs[c.sel.msgs[i].UID] <= mods.changedSince {
+			continue // unchanged since the client's modseq
+		}
+		c.writeFetch(seq, i, items, modseqs, threadIDs)
+	}
+}
+
+func (c *conn) matchingFetchIndices(set seqSet, byUID bool, mods fetchModifiers) []int {
 	maxVal := c.sel.maxSeq()
 	if byUID {
 		maxVal = c.sel.maxUID()
@@ -172,14 +186,7 @@ func (c *conn) writeFetches(set seqSet, byUID bool, items []fetchItem, modseqs m
 	if mods.hasPartial {
 		idxs = slicePartial(idxs, mods.partial)
 	}
-	for _, i := range idxs {
-		// #nosec G115 -- an IMAP sequence number, an index into the selected mailbox's in-memory message list
-		seq := uint32(i + 1)
-		if mods.changedSince > 0 && modseqs[c.sel.msgs[i].UID] <= mods.changedSince {
-			continue // unchanged since the client's modseq
-		}
-		c.writeFetch(seq, i, items, modseqs, threadIDs)
-	}
+	return idxs
 }
 
 // cmdUID dispatches the UID variant of a data command (RFC 3501 §6.4.8), where
@@ -256,8 +263,16 @@ func (c *conn) writeFetch(seq uint32, idx int, items []fetchItem, modseqs map[ui
 		}
 	}
 
-	c.wf("* %d FETCH (%s)\r\n", seq, strings.Join(fields, " "))
+	c.emitFetchLine(seq, msg.UID, fields)
 	c.flush()
+}
+
+func (c *conn) emitFetchLine(seq, uid uint32, fields []string) {
+	if c.uidOnly {
+		c.wf("* %d UIDFETCH (%s)\r\n", uid, strings.Join(fields, " "))
+		return
+	}
+	c.wf("* %d FETCH (%s)\r\n", seq, strings.Join(fields, " "))
 }
 
 // fetchRenderer renders one message's FETCH fields, loading the raw message and

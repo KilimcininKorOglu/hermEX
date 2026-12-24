@@ -169,6 +169,8 @@
 {{with index .ReadFailed "limits"}}<p class="error">{{t .}}</p>{{else}}
 <form class="form-grid" hx-post="/admin/ui/limits" hx-target="#limits-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <label>{{t "limits.imapLiteral"}}{{template "help" "help.limits.imapLiteral"}} <input type="number" name="imap_literal_mb" value="{{.IMAPLiteralMB}}" min="1"></label>
+<input type="hidden" name="imap_literal_plus_present" value="1">
+<label class="check"><input type="checkbox" name="imap_literal_plus" value="1"{{if .IMAPLiteralPlus}} checked{{end}}> {{t "limits.imapLiteralPlus"}}</label>
 <label>{{t "limits.ewsRequest"}} <input type="number" name="ews_request_mb" value="{{.EWSRequestMB}}" min="1"></label>
 <label>{{t "limits.easRequest"}} <input type="number" name="activesync_request_mb" value="{{.ActiveSyncRequestMB}}" min="1"></label>
 <label>{{t "limits.mapiRequest"}} <input type="number" name="mapi_request_mb" value="{{.MapiRequestMB}}" min="1"></label>

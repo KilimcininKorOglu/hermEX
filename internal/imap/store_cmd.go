@@ -40,7 +40,7 @@ func (c *conn) cmdStore(tag string, args []token, byUID bool) {
 		c.bad(tag, problem)
 		return
 	}
-	modified, reported, storeChanges, denied, err := c.applyStore(set, byUID, req)
+	modified, reported, storeChanges, denied, err := c.applyStore(tag, set, byUID, req)
 	if err != nil {
 		c.no(tag, "cannot read message modseqs")
 		return
@@ -84,10 +84,20 @@ func (c *conn) emitStoreFetches(reported []int, byUID bool) error {
 		}
 	}
 	for _, i := range reported {
-		// #nosec G115 -- an IMAP sequence number, an index into the selected mailbox's in-memory message list
-		c.untagged("%d FETCH (%s)", uint32(i+1), storeFetchFields(c.sel.msgs[i], byUID, c.condstore, postModseqs))
+		c.emitOneStoreFetch(i, byUID, postModseqs)
 	}
 	return nil
+}
+
+func (c *conn) emitOneStoreFetch(i int, byUID bool, postModseqs map[uint32]uint64) {
+	msg := c.sel.msgs[i]
+	fields := storeFetchFields(msg, byUID, c.condstore, postModseqs)
+	if c.uidOnly {
+		c.untagged("%d UIDFETCH (%s)", msg.UID, fields)
+		return
+	}
+	// #nosec G115 -- an IMAP sequence number, an index into the selected mailbox's in-memory message list
+	c.untagged("%d FETCH (%s)", uint32(i+1), fields)
 }
 
 // parseStoreRequest reads the part of a STORE after its sequence set: an optional
@@ -139,32 +149,49 @@ type flagChangeItem struct {
 	changedMask int64
 }
 
-func (c *conn) applyStore(set seqSet, byUID bool, req storeRequest) (modified []uint32, reported []int, changes []flagChangeItem, denied bool, err error) {
+func (c *conn) applyStore(tag string, set seqSet, byUID bool, req storeRequest) (modified []uint32, reported []int, changes []flagChangeItem, denied bool, err error) {
 	preModseqs, err := c.loadPreModseqs(req.condUsed)
 	if err != nil {
 		return nil, nil, nil, false, err
 	}
-	max := c.storeMaxID(byUID)
+	maxID := c.storeMaxID(byUID)
+	pr := newProgressReporter(c, tag, len(c.sel.msgs))
 	for i := range c.sel.msgs {
-		if !set.contains(c.storeMsgKey(i, byUID), max) {
+		pr.tick(i)
+		if !set.contains(c.storeMsgKey(i, byUID), maxID) {
 			continue
 		}
-		if req.condUsed && preModseqs[c.sel.msgs[i].UID] > req.unchangedSince {
+		if isModSeqStale(req, preModseqs, c.sel.msgs[i].UID) {
 			modified = append(modified, c.sel.msgs[i].UID)
-			continue // changed since the client's modseq; do not touch it
-		}
-		if !c.canEditSelected(c.sel.msgs[i]) {
-			denied = true
 			continue
 		}
-		if diff := c.storeFlags(i, req); diff != 0 {
-			changes = append(changes, flagChangeItem{uid: c.sel.msgs[i].UID, changedMask: diff})
+		ch, ok, wasDenied := c.applyStoreOne(i, req)
+		denied = denied || wasDenied
+		if wasDenied {
+			continue
+		}
+		if ok {
+			changes = append(changes, ch)
 		}
 		if !req.silent || req.condUsed {
 			reported = append(reported, i)
 		}
 	}
 	return modified, reported, changes, denied, nil
+}
+
+func isModSeqStale(req storeRequest, preModseqs map[uint32]uint64, uid uint32) bool {
+	return req.condUsed && preModseqs[uid] > req.unchangedSince
+}
+
+func (c *conn) applyStoreOne(i int, req storeRequest) (flagChangeItem, bool, bool) {
+	if !c.canEditSelected(c.sel.msgs[i]) {
+		return flagChangeItem{}, false, true
+	}
+	if diff := c.storeFlags(i, req); diff != 0 {
+		return flagChangeItem{uid: c.sel.msgs[i].UID, changedMask: diff}, true, false
+	}
+	return flagChangeItem{}, false, false
 }
 
 func (c *conn) loadPreModseqs(condUsed bool) (map[uint32]uint64, error) {
@@ -259,7 +286,7 @@ func (c *conn) cmdExpunge(tag string) {
 		c.no(tag, "mailbox is read-only")
 		return
 	}
-	c.answerExpunge(tag, "EXPUNGE", c.doExpunge(true))
+	c.answerExpunge(tag, "EXPUNGE", c.doExpunge(tag, true))
 }
 
 // isDeleted reports whether a message carries \Deleted, the mark EXPUNGE acts on.
@@ -275,20 +302,23 @@ func (c *conn) answerExpunge(tag, cmd string, failed int) {
 	c.ok(tag, cmd+" completed")
 }
 
+func (c *conn) useVanished() bool {
+	return c.qresync || c.uidOnly
+}
+
 // doExpunge soft-deletes every \Deleted message into the Recoverable Items
 // dumpster and rebuilds the snapshot, reporting how many the store refused. When
 // emit is true it announces each removal (see expungeWhere).
-func (c *conn) doExpunge(emit bool) int {
-	vanished, failed := c.expungeWhere(isDeleted, emit)
+func (c *conn) doExpunge(tag string, emit bool) int {
+	vanished, failed := c.expungeWhere(tag, isDeleted, emit)
 	if len(vanished) > 0 {
 		c.auditMailboxAction(directory.MailboxAuditActionDelete, map[string]any{
 			"folder": c.sel.path,
 			"count":  len(vanished),
 		})
 	}
-	// QRESYNC (RFC 7162): one VANISHED line carries the expunged UIDs in place of the
-	// per-message EXPUNGE responses.
-	if emit && c.qresync && len(vanished) > 0 {
+	// QRESYNC/UIDONLY: one VANISHED line replaces per-message EXPUNGE replies.
+	if emit && c.useVanished() && len(vanished) > 0 {
 		c.untagged("VANISHED %s", esearchSet(vanished))
 	}
 	c.flush()
@@ -316,10 +346,10 @@ func (c *conn) cmdUIDExpunge(tag string, args []token) {
 		return
 	}
 	max := c.sel.maxUID()
-	vanished, failed := c.expungeWhere(func(m objectstore.MessageInfo) bool {
+	vanished, failed := c.expungeWhere(tag, func(m objectstore.MessageInfo) bool {
 		return isDeleted(m) && set.contains(m.UID, max)
 	}, true)
-	if c.qresync && len(vanished) > 0 {
+	if c.useVanished() && len(vanished) > 0 {
 		c.untagged("VANISHED %s", esearchSet(vanished))
 	}
 	c.flush()
@@ -329,38 +359,42 @@ func (c *conn) cmdUIDExpunge(tag string, args []token) {
 
 // expungeWhere soft-deletes every message match selects and returns the UIDs that went plus how many the store refused. When
 // emit is set, each removal gets an EXPUNGE numbered against the shrinking mailbox
-// (RFC 3501 7.4.1); QRESYNC clients get one VANISHED from the caller instead. A
-// message the store refused stays in the snapshot and keeps its number, so the
-// client and the server keep counting the same mailbox, and the failure is logged.
-func (c *conn) expungeWhere(match func(objectstore.MessageInfo) bool, emit bool) (vanished []uint32, failed int) {
+// (RFC 3501 7.4.1); QRESYNC/UIDONLY clients get one VANISHED from the caller instead.
+func (c *conn) expungeWhere(tag string, match func(objectstore.MessageInfo) bool, emit bool) (vanished []uint32, failed int) {
 	var survivors []objectstore.MessageInfo
 	seq := uint32(1)
-	for _, m := range c.sel.msgs {
+	pr := newProgressReporter(c, tag, len(c.sel.msgs))
+	for i, m := range c.sel.msgs {
+		pr.tick(i)
 		if !match(m) {
 			survivors = append(survivors, m)
 			seq++
 			continue
 		}
-		if !c.canDeleteSelected(m) {
-			failed++
-			survivors = append(survivors, m)
-			seq++
-			continue
-		}
-		if err := c.selSoftDelete(m.UID); err != nil {
-			c.event(logging.LevelError, "expunge.fail", logging.Fields{"folder": c.sel.id, "uid": m.UID, "error": err.Error()})
+		if !c.deleteOneForExpunge(m) {
 			failed++
 			survivors = append(survivors, m)
 			seq++
 			continue
 		}
 		vanished = append(vanished, m.UID)
-		if emit && !c.qresync {
+		if emit && !c.useVanished() {
 			c.untagged("%d EXPUNGE", seq) // removed; the next message takes this slot
 		}
 	}
 	c.sel.msgs = survivors
 	return vanished, failed
+}
+
+func (c *conn) deleteOneForExpunge(m objectstore.MessageInfo) bool {
+	if !c.canDeleteSelected(m) {
+		return false
+	}
+	if err := c.selSoftDelete(m.UID); err != nil {
+		c.event(logging.LevelError, "expunge.fail", logging.Fields{"folder": c.sel.id, "uid": m.UID, "error": err.Error()})
+		return false
+	}
+	return true
 }
 
 // uidList renders a comma-separated UID set for an APPENDUID/COPYUID response code.
@@ -380,7 +414,7 @@ func (c *conn) cmdClose(tag string) {
 		return
 	}
 	if !c.readOnly {
-		c.doExpunge(false)
+		c.doExpunge(tag, false)
 	}
 	c.resetSelection()
 	c.state = stateAuth
@@ -456,7 +490,7 @@ func (c *conn) cmdCopy(tag string, args []token, byUID bool) {
 	if !tgt.remote && c.refuseOverQuota(tag, tgt.st) {
 		return
 	}
-	srcUIDs, dstUIDs, err := c.copyToTargetWithErr(set, byUID, tgt)
+	srcUIDs, dstUIDs, err := c.copyToTargetWithErr(tag, set, byUID, tgt)
 	if err != nil {
 		c.no(tag, copyTargetErrText(err, "copy failed"))
 		return
@@ -527,7 +561,7 @@ func (c *conn) cmdMove(tag string, args []token, byUID bool) {
 		verb = "UID MOVE"
 	}
 	// First pass: copy each matching message to the destination.
-	srcUIDs, dstUIDs, err := c.copyToTargetWithErr(set, byUID, tgt)
+	srcUIDs, dstUIDs, err := c.copyToTargetWithErr(tag, set, byUID, tgt)
 	if err != nil {
 		c.no(tag, copyTargetErrText(err, "move failed"))
 		return
@@ -541,7 +575,7 @@ func (c *conn) cmdMove(tag string, args []token, byUID bool) {
 	if uidv, ok := c.targetUIDValidity(tgt); ok {
 		c.untagged("OK [COPYUID %d %s %s]", uidv, uidList(srcUIDs), uidList(dstUIDs))
 	}
-	failed := c.expungeMoved(srcUIDs)
+	failed := c.expungeMoved(tag, srcUIDs)
 	c.auditMailboxAction(directory.MailboxAuditActionMove, map[string]any{
 		"folder":      c.sel.path,
 		"destination": strconv.FormatInt(tgt.fid, 10),
@@ -568,17 +602,19 @@ func (c *conn) copyToDest(set seqSet, byUID bool, destStore *objectstore.Store, 
 }
 
 func (c *conn) copyToTarget(set seqSet, byUID bool, tgt appendTarget) (srcUIDs, dstUIDs []uint32, ok bool) {
-	srcUIDs, dstUIDs, err := c.copyToTargetWithErr(set, byUID, tgt)
+	srcUIDs, dstUIDs, err := c.copyToTargetWithErr("", set, byUID, tgt)
 	return srcUIDs, dstUIDs, err == nil
 }
 
-func (c *conn) copyToTargetWithErr(set seqSet, byUID bool, tgt appendTarget) (srcUIDs, dstUIDs []uint32, err error) {
+func (c *conn) copyToTargetWithErr(tag string, set seqSet, byUID bool, tgt appendTarget) (srcUIDs, dstUIDs []uint32, err error) {
 	max := c.sel.maxSeq()
 	if byUID {
 		max = c.sel.maxUID()
 	}
 	crossOwnStore := !tgt.remote && !c.selRemotePub && !c.selPublic && !tgt.isPublic && c.curStore() != tgt.st
+	pr := newProgressReporter(c, tag, len(c.sel.msgs))
 	for i := range c.sel.msgs {
+		pr.tick(i)
 		// #nosec G115 -- an IMAP sequence number, an index into the selected mailbox's in-memory message list
 		key := uint32(i + 1)
 		if byUID {
@@ -619,14 +655,14 @@ func (c *conn) copyOneToTarget(tgt appendTarget, msg objectstore.MessageInfo, cr
 
 // expungeMoved soft-deletes each moved source message through expungeWhere, so a
 // message the store refused keeps its slot, and returns how many were refused.
-func (c *conn) expungeMoved(srcUIDs []uint32) int {
+func (c *conn) expungeMoved(tag string, srcUIDs []uint32) int {
 	moved := make(map[uint32]bool, len(srcUIDs))
 	for _, uid := range srcUIDs {
 		moved[uid] = true
 	}
-	vanished, failed := c.expungeWhere(func(m objectstore.MessageInfo) bool { return moved[m.UID] }, true)
-	if c.qresync && len(vanished) > 0 {
-		c.untagged("VANISHED %s", esearchSet(vanished)) // RFC 7162 3.2.10, in place of EXPUNGE
+	vanished, failed := c.expungeWhere(tag, func(m objectstore.MessageInfo) bool { return moved[m.UID] }, true)
+	if c.useVanished() && len(vanished) > 0 {
+		c.untagged("VANISHED %s", esearchSet(vanished)) // RFC 7162 3.2.10 / RFC 9586 3.6
 	}
 	return failed
 }

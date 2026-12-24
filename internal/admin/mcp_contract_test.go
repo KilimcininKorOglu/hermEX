@@ -1378,6 +1378,20 @@ func (e *contractEnv) exerciseEgressAssignmentsAndSPF(poolID, ipID int64) {
 	e.callOK("delete_egress_pool", map[string]any{"id": poolID})
 }
 
+func (e *contractEnv) verifySizeLimitsContract() {
+	e.t.Helper()
+	e.callOK("set_size_limits", map[string]any{"settings": map[string]any{
+		"imap_command_line_bytes":          8192,
+		"dav_max_attachment_bytes":         10485760,
+		"dav_max_attachments_per_resource": 12,
+		"imap_literal_plus":                true,
+	}})
+	sl, found, err := e.dir.GetSizeLimits()
+	if err != nil || !found || !sl.IMAPLiteralPlus {
+		e.t.Fatalf("set_size_limits imap_literal_plus mismatch: found=%v err=%v sl=%+v", found, err, sl)
+	}
+}
+
 func (e *contractEnv) runSystemLimitsTLSAndReportContracts() {
 	e.t.Helper()
 	e.callOK("set_autoreply_settings", map[string]any{"settings": map[string]any{"subject_prefix": "Auto:"}})
@@ -1395,11 +1409,7 @@ func (e *contractEnv) runSystemLimitsTLSAndReportContracts() {
 	e.callOK("set_login_lockout", map[string]any{"settings": map[string]any{"max_fails": 5, "window_seconds": 300, "lockout_seconds": 900}})
 	e.callOK("set_password_policy", map[string]any{"settings": map[string]any{"min_length": 10}})
 	e.callOK("set_fetch_policy", map[string]any{"settings": map[string]any{"allow_internal_sources": false}})
-	e.callOK("set_size_limits", map[string]any{"settings": map[string]any{
-		"imap_command_line_bytes":          8192,
-		"dav_max_attachment_bytes":         10485760,
-		"dav_max_attachments_per_resource": 12,
-	}})
+	e.verifySizeLimitsContract()
 	e.callOK("set_sieve_settings", map[string]any{"settings": map[string]any{
 		"rule_mode":                "rules_first",
 		"max_scripts":              30,

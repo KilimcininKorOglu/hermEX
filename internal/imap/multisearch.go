@@ -82,7 +82,9 @@ func (c *conn) cmdESearch(tag string, args []token) {
 		c.no(tag, "[LIMIT] too many mailboxes to search")
 		return
 	}
+	pr := newProgressReporter(c, tag, len(targets))
 	for i := range targets {
+		pr.tick(i)
 		c.runOneMultiSearch(tag, targets[i], rawKeys, m, ro, onlySelected)
 	}
 	c.ok(tag, "ESEARCH completed")
@@ -111,9 +113,9 @@ func (c *conn) parseESearchTail(tag string, cur *tokenCursor, onlySelected bool)
 		return searchReturnOpts{}, nil, nil, false
 	}
 	rawKeys := cur.toks[cur.i:]
-	m, err := parseSearchKeys(cur)
+	m, err := parseSearchKeysMode(cur, c.uidOnly)
 	if err != nil {
-		c.bad(tag, "invalid SEARCH criteria")
+		c.replySearchParseErr(tag, err, "invalid SEARCH criteria")
 		return searchReturnOpts{}, nil, nil, false
 	}
 	return ro, rawKeys, m, true
@@ -536,7 +538,7 @@ func (c *conn) runOneMultiSearch(tag string, t multiSearchTarget, rawKeys []toke
 		return
 	}
 	candIDs := c.searchFTSCandidateIDsInTarget(stgt, rawKeys)
-	results := c.searchMatchesInTarget(stgt, m, true, candIDs)
+	results := c.searchMatchesInTarget(tag, stgt, m, true, candIDs)
 	if ro.save && saveAllowed {
 		c.saveSearchResults(results, true, ro)
 	}

@@ -237,7 +237,7 @@ func (c *conn) emitReplaceResponses(tag string, byUID bool, tgt appendTarget, sr
 		}
 	}
 	c.sel.msgs = append(c.sel.msgs[:srcIdx], c.sel.msgs[srcIdx+1:]...)
-	if c.qresync {
+	if c.useVanished() {
 		c.untagged("VANISHED %d", srcMsg.UID)
 	} else {
 		c.untagged("%d EXPUNGE", srcIdx+1)
