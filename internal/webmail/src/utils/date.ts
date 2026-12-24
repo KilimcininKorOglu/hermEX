@@ -143,6 +143,11 @@ function uiLang(): string {
   return document.documentElement.lang === 'tr' ? 'tr' : 'en'
 }
 
+// intlLocale returns the BCP 47 tag matching the active interface language.
+function intlLocale(): string {
+  return uiLang() === 'tr' ? 'tr-TR' : 'en-US'
+}
+
 // zonedParts splits an instant into its calendar fields in the display zone.
 function zonedParts(date: Date): Record<string, string> {
   const parts = new Intl.DateTimeFormat('en-US', withTz({
@@ -216,22 +221,23 @@ export function formatDate(dateString: string): string {
   const date = new Date(dateString)
   const now = new Date()
   const diff = now.getTime() - date.getTime()
+  const locale = intlLocale()
 
   if (diff < 86400000) {
     // Less than 24 hours
-    return date.toLocaleTimeString([], withTz({ hour: '2-digit', minute: '2-digit' }))
+    return date.toLocaleTimeString(locale, withTz({ hour: '2-digit', minute: '2-digit' }))
   } else if (diff < 604800000) {
     // Less than 7 days
-    return date.toLocaleDateString([], withTz({ weekday: 'short' }))
+    return date.toLocaleDateString(locale, withTz({ weekday: 'short' }))
   } else {
-    return date.toLocaleDateString([], withTz({ month: 'short', day: 'numeric' }))
+    return date.toLocaleDateString(locale, withTz({ month: 'short', day: 'numeric' }))
   }
 }
 
 // formatFullDate is the long date+time used in detail/header contexts.
 export function formatFullDate(dateString: string): string {
   const date = new Date(dateString)
-  return date.toLocaleString([], withTz({
+  return date.toLocaleString(intlLocale(), withTz({
     year: 'numeric',
     month: 'long',
     day: 'numeric',
@@ -247,7 +253,7 @@ export function formatFullDate(dateString: string): string {
 export function formatAbsolute(dateString: string): string {
   const date = new Date(dateString)
   if (isNaN(date.getTime())) return dateString
-  return date.toLocaleString([], withTz({
+  return date.toLocaleString(intlLocale(), withTz({
     year: 'numeric',
     month: 'short',
     day: 'numeric',

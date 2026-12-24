@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import { formatAbsolute, formatDate, formatDay, formatFullDate, formatWhen, setDisplayTimeZone, withTz, zonedInputToISO, zonedInputFromISO, zonedDayKey, zonedDayStartISO, addDaysToKey, weekdayOfKey, eventDayKey } from './date'
 
 describe('without a chosen time zone', () => {
@@ -127,5 +127,46 @@ describe('formatWhen and formatDay', () => {
     document.documentElement.lang = 'tr'
     expect(formatDay('2026-03-28')).toBe('28.03.2026')
     expect(formatWhen('garbage', t, now)).toBe('garbage')
+  })
+})
+
+describe('interface language formatting', () => {
+  afterEach(() => {
+    setDisplayTimeZone('')
+    document.documentElement.lang = 'en'
+  })
+
+  it('formats formatAbsolute, formatFullDate, and formatDate in Turkish when uiLang is tr', () => {
+    // Source: user report (Turkish UI showed English "Dec 24, 2026, 08:06 PM").
+    setDisplayTimeZone('Europe/Istanbul')
+    document.documentElement.lang = 'tr'
+    const abs = formatAbsolute('2026-12-24T17:06:00Z')
+    expect(abs).toContain('24')
+    expect(abs).toContain('Ara')
+    expect(abs).toContain('2026')
+    expect(abs).toContain('20:06')
+    expect(abs).not.toMatch(/\b(Dec|AM|PM)\b/)
+
+    const full = formatFullDate('2026-12-24T17:06:00Z')
+    expect(full).toContain('Aralık')
+    expect(full).toContain('20:06')
+    expect(full).not.toMatch(/\b(December|AM|PM)\b/)
+
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2026-12-24T18:06:00Z'))
+      const rel = formatDate('2026-12-24T17:06:00Z')
+      expect(rel).toContain('20:06')
+      expect(rel).not.toMatch(/\b(AM|PM)\b/)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('formats formatAbsolute and formatFullDate in English when uiLang is en', () => {
+    setDisplayTimeZone('Europe/Istanbul')
+    document.documentElement.lang = 'en'
+    expect(formatAbsolute('2026-12-24T17:06:00Z')).toContain('Dec')
+    expect(formatFullDate('2026-12-24T17:06:00Z')).toContain('December')
   })
 })
