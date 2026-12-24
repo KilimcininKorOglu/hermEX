@@ -199,7 +199,7 @@ func TestOpenPGPServerGenerateSignEncryptTrustAndWKD(t *testing.T) {
 
 	// Server-side PGP/MIME sign+encrypt by Alice, decrypted & verified by Bob.
 	built := []byte("From: alice@hermex.test\r\nTo: bob@hermex.test\r\nSubject: PGP Test\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nHello Bob\r\n")
-	sealed, err := srv.applyOpenPGP(aliceDir, built, []string{"bob@hermex.test"}, true, true)
+	sealed, err := srv.applyOpenPGP(aliceDir, built, []string{"bob@hermex.test"}, []string{"bob@hermex.test"}, true, true)
 	mustNoErr(t, "applyOpenPGP sign+encrypt", err)
 
 	bobSt, err := objectstore.OpenExisting(bobDir)

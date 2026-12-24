@@ -205,7 +205,7 @@ func (s *Server) handleUIDomainDetail(w http.ResponseWriter, r *http.Request) {
 	maps.Copy(data, s.dkimData(dd.Name))
 	s.addDomainGateway(data, failed, dd.Name)
 	s.addDomainEgress(data, failed, dd)
-	s.addDomainDNSRecords(data, dd.Name, dd.MTASTSEnabled, dd.WKDEnabled, dd.DANEEnabled)
+	s.addDomainDNSRecords(data, dd.Name, dd.MTASTSEnabled, dd.WKDEnabled, dd.HKPEnabled, dd.DANEEnabled)
 	s.addDomainAliasesData(data, id)
 	s.render(w, r, "domain_detail.html", data)
 }
@@ -310,7 +310,7 @@ func (s *Server) addDomainPolicies(data map[string]any, failed readFailures, dd 
 // the MTA-STS/TLSRPT records when publishing is enabled globally and for this domain.
 // When either input could not be read no list is built, because it would tell the
 // owner to generate a key that may exist, or leave out the MTA-STS records the domain needs.
-func (s *Server) addDomainDNSRecords(data map[string]any, domain string, domainSTSEnabled, domainWKDEnabled, domainDANEEnabled bool) {
+func (s *Server) addDomainDNSRecords(data map[string]any, domain string, domainSTSEnabled, domainWKDEnabled, domainHKPEnabled, domainDANEEnabled bool) {
 	sts, stsFound, err := s.dir.GetMTASTSSettings()
 	if !stsFound {
 		sts = directory.MTASTSSettings{}
@@ -336,6 +336,7 @@ func (s *Server) addDomainDNSRecords(data map[string]any, domain string, domainS
 		opts := DomainDNSOptions{
 			MTASTSEnabled:       domainSTSEnabled,
 			WKDEnabled:          domainWKDEnabled,
+			HKPEnabled:          domainHKPEnabled,
 			DANEEnabled:         domainDANEEnabled,
 			TLSAValue:           ComputeServerTLSA(s.dir, s.paths.ServerHostname(), ""),
 			EgressIPs:           s.domainEgressIPs(domain),
@@ -433,6 +434,8 @@ func buildUIDomainUpdate(r *http.Request, hs int, sieveMode string, defaultPrio 
 		PlusAddressing:       formChecked(r, "plusAddressing"),
 		MTASTSEnabled:        formChecked(r, "mtaSTSEnabled"),
 		WKDEnabled:           formChecked(r, "wkdEnabled"),
+		AutocryptEnabled:     formChecked(r, "autocryptEnabled"),
+		HKPEnabled:           formChecked(r, "hkpEnabled"),
 		DANEEnabled:          formChecked(r, "daneEnabled"),
 		SieveRuleMode:        sieveMode,
 		DefaultRelayPriority: defaultPrio,

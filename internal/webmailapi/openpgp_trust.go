@@ -52,7 +52,10 @@ func (s *Server) resolveRecipientOpenPGPKey(callerSt *objectstore.Store, address
 	if pub, ok := callerKeyringKey(callerSt, addr); ok {
 		return pub, true
 	}
-	return s.publishedOpenPGPKey(addr)
+	if pub, ok := s.publishedOpenPGPKey(addr); ok {
+		return pub, true
+	}
+	return s.autocryptPeerKey(callerSt, addr)
 }
 
 func openpgpInfoMatchesAddress(info pgplib.KeyInfo, address string) bool {

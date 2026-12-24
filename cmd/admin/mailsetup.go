@@ -243,6 +243,19 @@ func domainRecordFlags(d mailSetupDir, domain string) (stsEnabled, wkdEnabled bo
 	return false, false
 }
 
+func domainHKPEnabled(d mailSetupDir, domain string) bool {
+	domains, listErr := d.ListDomains()
+	if listErr != nil {
+		return false
+	}
+	for idx := range domains {
+		if strings.EqualFold(domains[idx].Name, domain) {
+			return domains[idx].HKPEnabled
+		}
+	}
+	return false
+}
+
 func domainDANEEnabled(d mailSetupDir, domain string) bool {
 	domains, listErr := d.ListDomains()
 	if listErr != nil {
@@ -301,6 +314,7 @@ func writeDNSRecordsWithCert(w io.Writer, d mailSetupDir, domain, hostname, tlsC
 		opts := admin.DomainDNSOptions{
 			MTASTSEnabled:       domainSTSEnabled,
 			WKDEnabled:          domainWKDEnabled,
+			HKPEnabled:          domainHKPEnabled(d, domain),
 			DANEEnabled:         domainDANEEnabled(d, domain),
 			TLSAValue:           admin.ComputeServerTLSA(d, hostname, tlsCertFile),
 			EgressIPs:           resolveCLIDomainEgressIPs(d, domain),

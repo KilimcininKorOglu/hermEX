@@ -166,6 +166,8 @@ type DomainSpec struct {
 	PlusAddressing         bool   `yaml:"plus_addressing" json:"plus_addressing"`
 	MTASTSEnabled          bool   `yaml:"mta_sts_enabled" json:"mta_sts_enabled"`
 	WKDEnabled             bool   `yaml:"wkd_enabled" json:"wkd_enabled"`
+	AutocryptEnabled       bool   `yaml:"autocrypt_enabled" json:"autocrypt_enabled"`
+	HKPEnabled             bool   `yaml:"hkp_enabled" json:"hkp_enabled"`
 	DANEEnabled            bool   `yaml:"dane_enabled" json:"dane_enabled"`
 	SieveRuleMode          string `yaml:"sieve_rule_mode,omitempty" json:"sieve_rule_mode,omitempty"`
 	DefaultRetentionPolicy string `yaml:"default_retention_policy,omitempty" json:"default_retention_policy,omitempty"`

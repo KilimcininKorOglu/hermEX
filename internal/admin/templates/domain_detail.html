@@ -73,6 +73,8 @@
 <label class="check"><input type="checkbox" name="plusAddressing" value="1" {{if .Domain.PlusAddressing}}checked{{end}}> {{t "domainDetail.plusAddressing"}}</label>
 <label class="check"><input type="checkbox" name="mtaSTSEnabled" value="1" {{if .Domain.MTASTSEnabled}}checked{{end}}> {{t "domainDetail.mtaSTS"}}</label>
 <label class="check"><input type="checkbox" name="wkdEnabled" value="1" {{if .Domain.WKDEnabled}}checked{{end}}> {{t "domainDetail.wkdEnabled"}}</label>
+<label class="check"><input type="checkbox" name="autocryptEnabled" value="1" {{if .Domain.AutocryptEnabled}}checked{{end}}> {{t "domainDetail.autocryptEnabled"}}</label>
+<label class="check"><input type="checkbox" name="hkpEnabled" value="1" {{if .Domain.HKPEnabled}}checked{{end}}> {{t "domainDetail.hkpEnabled"}}</label>
 <label class="check"><input type="checkbox" name="daneEnabled" value="1" {{if .Domain.DANEEnabled}}checked{{end}}> {{t "domainDetail.daneEnabled"}}</label>
 <button type="submit">{{t "domainDetail.save"}}</button>
 </form>

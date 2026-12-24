@@ -130,6 +130,8 @@ func (s *Server) handleUpdateDomain(w http.ResponseWriter, r *http.Request) {
 		PlusAddressing            *bool   `json:"plusAddressing"`
 		MTASTSEnabled             *bool   `json:"mtaSTSEnabled"`
 		WKDEnabled                *bool   `json:"wkdEnabled"`
+		AutocryptEnabled          *bool   `json:"autocryptEnabled"`
+		HKPEnabled                *bool   `json:"hkpEnabled"`
 		DANEEnabled               *bool   `json:"daneEnabled"`
 		SieveRuleMode             *string `json:"sieveRuleMode"`
 		DefaultRetentionPolicyID  *int64  `json:"defaultRetentionPolicyId"`
@@ -166,6 +168,8 @@ func (s *Server) handleUpdateDomain(w http.ResponseWriter, r *http.Request) {
 		PlusAddressing:       orKeep(req.PlusAddressing, cur.PlusAddressing),
 		MTASTSEnabled:        orKeep(req.MTASTSEnabled, cur.MTASTSEnabled),
 		WKDEnabled:           orKeep(req.WKDEnabled, cur.WKDEnabled),
+		AutocryptEnabled:     orKeep(req.AutocryptEnabled, cur.AutocryptEnabled),
+		HKPEnabled:           orKeep(req.HKPEnabled, cur.HKPEnabled),
 		DANEEnabled:          orKeep(req.DANEEnabled, cur.DANEEnabled),
 		SieveRuleMode:        sieveMode,
 		DefaultRelayPriority: defaultPrio,

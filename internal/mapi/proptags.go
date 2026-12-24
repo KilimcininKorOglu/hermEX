@@ -233,6 +233,9 @@ const (
 	// holding trusted/imported recipient OpenPGP public keys as a JSON map of
 	// lowercased email address to ASCII-armored public key block.
 	PrOpenPGPKeyStore = PropTag(0x678A001F) // PtUnicode
+	// PrAutocryptPeers is the provider-defined store-root property (0x678B)
+	// holding Autocrypt Level 1.1 peer state keyed by lowercased email address.
+	PrAutocryptPeers = PropTag(0x678B001F) // PtUnicode
 )
 
 // Folder properties the store computes rather than stores ([MS-OXCFOLD]

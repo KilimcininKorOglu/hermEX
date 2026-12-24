@@ -15,7 +15,7 @@ import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { useAuth } from "@/contexts/AuthContext"
 import { useI18n } from "@/hooks/useI18n"
-import api, { type OpenPGPKeyInfo, type OpenPGPKeyringEntry } from "@/utils/api"
+import api, { type AutocryptPeer, type OpenPGPKeyInfo, type OpenPGPKeyringEntry } from "@/utils/api"
 import { formatDay } from "@/utils/date"
 import { inspectOpenPGPPublicKey, isOpenPGPUnlocked, type OpenPGPAlgorithmOption } from "@/utils/openpgp"
 import * as openpgpIdentity from "@/utils/openpgpIdentity"
@@ -57,6 +57,7 @@ function useOpenPGP(userEmail: string) {
   const [deleting, setDeleting] = useState(false)
   const [revocationBanner, setRevocationBanner] = useState<string | null>(null)
   const [keyring, setKeyring] = useState<OpenPGPKeyringEntry[]>([])
+  const [autocryptPeers, setAutocryptPeers] = useState<AutocryptPeer[]>([])
 
   const applyView = useCallback((info: OpenPGPKeyInfo | null, m: OpenPGPMode | null, open: boolean, canUnlock: boolean) => {
     setKeyInfo(info)
@@ -89,6 +90,38 @@ function useOpenPGP(userEmail: string) {
       setKeyring([])
     }
   }, [])
+
+  const loadAutocryptPeers = useCallback(async () => {
+    try {
+      const res = await api.listAutocryptPeers()
+      setAutocryptPeers(res.peers ?? [])
+    } catch {
+      setAutocryptPeers([])
+    }
+  }, [])
+
+  const updateAutocrypt = async (params: { autocryptEnabled?: boolean; preferEncrypt?: "nopreference" | "mutual" }) => {
+    setSaving(true)
+    try {
+      const updated = await api.updateAutocryptSettings(params)
+      setKeyInfo(updated)
+      toast.success(t("settings.privacy.autocryptSaved"))
+    } catch {
+      toast.error(t("settings.privacy.autocryptSaveFailed"))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const removeAutocryptPeer = async (address: string) => {
+    try {
+      await api.deleteAutocryptPeer(address)
+      await loadAutocryptPeers()
+      toast.success(t("settings.privacy.autocryptPeerRemoved"))
+    } catch {
+      toast.error(t("settings.privacy.openpgpDeleteFailed"))
+    }
+  }
 
   const generateKey = async (params: {
     algorithm: OpenPGPAlgorithmOption
@@ -237,6 +270,10 @@ function useOpenPGP(userEmail: string) {
     revocationBanner,
     keyring,
     loadKeyring,
+    autocryptPeers,
+    loadAutocryptPeers,
+    updateAutocrypt,
+    removeAutocryptPeer,
     generateKey,
     importKey,
     unlock,
@@ -599,13 +636,89 @@ function KeyringDialog({ state, open, onOpenChange }: { state: OpenPGPState; ope
   )
 }
 
-type OpenPGPDialog = "generate" | "import" | "unlock" | "delete" | "keyring" | null
+type OpenPGPDialog = "generate" | "import" | "unlock" | "delete" | "keyring" | "autocrypt" | null
+
+function AutocryptPeersDialog({ state, open, onOpenChange }: { state: OpenPGPState; open: boolean; onOpenChange: (o: boolean) => void }) {
+  const { t } = useI18n()
+  useEffect(() => {
+    if (open) void state.loadAutocryptPeers()
+  }, [open, state.loadAutocryptPeers])
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>{t("settings.privacy.autocryptPeersTitle")}</DialogTitle>
+          <DialogDescription>{t("settings.privacy.autocryptPeersDesc")}</DialogDescription>
+        </DialogHeader>
+        {state.autocryptPeers.length === 0 ? (
+          <p className="text-xs text-muted-foreground">{t("settings.privacy.autocryptPeersEmpty")}</p>
+        ) : (
+          <div className="space-y-2 max-h-64 overflow-y-auto">
+            {state.autocryptPeers.map((peer) => (
+              <div key={peer.addr} className="flex items-center justify-between rounded border px-3 py-2 text-xs">
+                <div className="min-w-0">
+                  <div className="font-medium truncate">{peer.addr}</div>
+                  <div className="text-muted-foreground truncate">
+                    {peer.preferEncrypt === "mutual" ? t("settings.privacy.autocryptMutual") : t("settings.privacy.autocryptNoPref")}
+                    {peer.hasDirectKey ? " · direct" : ""}
+                    {peer.hasGossipKey ? " · gossip" : ""}
+                  </div>
+                  {peer.fingerprint && <div className="font-mono text-[11px] text-muted-foreground truncate">{peer.fingerprint}</div>}
+                </div>
+                <Button type="button" variant="ghost" size="icon" onClick={() => void state.removeAutocryptPeer(peer.addr)}>
+                  <Trash2 className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            ))}
+          </div>
+        )}
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>{t("common.close")}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function AutocryptSettingsRow({ state }: { state: OpenPGPState }) {
+  const { t } = useI18n()
+  if (!state.keyInfo) return null
+  const enabled = state.keyInfo.autocryptEnabled !== false
+  const pref = state.keyInfo.preferEncrypt === "mutual" ? "mutual" : "nopreference"
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-3 text-xs">
+      <label className="flex items-center gap-1.5">
+        <input
+          type="checkbox"
+          checked={enabled}
+          disabled={state.saving}
+          onChange={(e) => void state.updateAutocrypt({ autocryptEnabled: e.target.checked })}
+        />
+        <span>{t("settings.privacy.autocryptEnabled")}</span>
+      </label>
+      <label className="flex items-center gap-1.5">
+        <span className="text-muted-foreground">{t("settings.privacy.autocryptPreferLabel")}</span>
+        <select
+          className="rounded border bg-background px-1.5 py-0.5 text-xs"
+          value={pref}
+          disabled={state.saving || !enabled}
+          onChange={(e) => void state.updateAutocrypt({ preferEncrypt: e.target.value === "mutual" ? "mutual" : "nopreference" })}
+        >
+          <option value="nopreference">{t("settings.privacy.autocryptNoPref")}</option>
+          <option value="mutual">{t("settings.privacy.autocryptMutual")}</option>
+        </select>
+      </label>
+    </div>
+  )
+}
 
 function OpenPGPActions({ state, onOpen }: { state: OpenPGPState; onOpen: (d: OpenPGPDialog) => void }) {
   const { t } = useI18n()
   const locked = state.keyInfo !== null && state.reachable && !state.unlocked
   return (
     <div className="flex flex-wrap items-center gap-2 ml-4">
+      <Button variant="outline" size="sm" onClick={() => onOpen("autocrypt")}>{t("settings.privacy.autocryptPeersButton")}</Button>
       <Button variant="outline" size="sm" onClick={() => onOpen("keyring")}>{t("settings.privacy.openpgpKeyring")}</Button>
       {locked && <Button variant="outline" size="sm" onClick={() => onOpen("unlock")}>{t("settings.privacy.openpgpUnlock")}</Button>}
       {state.mode === "browser" && state.unlocked && (
@@ -639,6 +752,7 @@ export function OpenPGPControls() {
           </div>
           <p className="text-xs text-muted-foreground mt-0.5">{t("settings.privacy.openpgpDescription")}</p>
           <OpenPGPStatus state={state} />
+          <AutocryptSettingsRow state={state} />
           {state.revocationBanner && (
             <div className="mt-2 flex flex-wrap items-center gap-2 rounded border bg-amber-50 dark:bg-amber-950/30 px-2.5 py-1.5 text-xs">
               <span>{t("settings.privacy.openpgpRevocationReminder")}</span>
@@ -660,6 +774,7 @@ export function OpenPGPControls() {
       <UnlockDialog state={state} open={dialog === "unlock"} onOpenChange={openChange("unlock")} />
       <DeleteDialog state={state} open={dialog === "delete"} onOpenChange={openChange("delete")} />
       <KeyringDialog state={state} open={dialog === "keyring"} onOpenChange={openChange("keyring")} />
+      <AutocryptPeersDialog state={state} open={dialog === "autocrypt"} onOpenChange={openChange("autocrypt")} />
     </>
   )
 }

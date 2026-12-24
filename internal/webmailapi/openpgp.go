@@ -16,21 +16,25 @@ import (
 
 type openpgpKeyResponse struct {
 	pgplib.KeyInfo
-	Mode          string `json:"mode"`
-	HasVault      bool   `json:"hasVault"`
-	HasRevocation bool   `json:"hasRevocation"`
-	PublicKey     string `json:"publicKey"`
-	WKDURL        string `json:"wkdUrl,omitempty"`
+	Mode             string `json:"mode"`
+	HasVault         bool   `json:"hasVault"`
+	HasRevocation    bool   `json:"hasRevocation"`
+	PublicKey        string `json:"publicKey"`
+	WKDURL           string `json:"wkdUrl,omitempty"`
+	AutocryptEnabled bool   `json:"autocryptEnabled"`
+	PreferEncrypt    string `json:"preferEncrypt"`
 }
 
 func buildOpenPGPKeyResponse(id objectstore.OpenPGPIdentity, info pgplib.KeyInfo, wkdURL string) openpgpKeyResponse {
 	return openpgpKeyResponse{
-		KeyInfo:       info,
-		Mode:          id.Mode,
-		HasVault:      len(id.Vault) > 0,
-		HasRevocation: id.Revocation != "",
-		PublicKey:     id.PublicKey,
-		WKDURL:        wkdURL,
+		KeyInfo:          info,
+		Mode:             id.Mode,
+		HasVault:         len(id.Vault) > 0,
+		HasRevocation:    id.Revocation != "",
+		PublicKey:        id.PublicKey,
+		WKDURL:           wkdURL,
+		AutocryptEnabled: id.IsAutocryptEnabled(),
+		PreferEncrypt:    id.EffectivePreferEncrypt(),
 	}
 }
 
@@ -77,13 +81,15 @@ func (s *Server) handleGetOpenPGPKey(w http.ResponseWriter, r *http.Request) {
 }
 
 type openpgpUploadReq struct {
-	Mode       string          `json:"mode"`
-	PublicKey  string          `json:"publicKey"`
-	PrivateKey string          `json:"privateKey"`
-	Passphrase string          `json:"passphrase"`
-	Vault      json.RawMessage `json:"vault"`
-	Revocation string          `json:"revocation"`
-	Key        string          `json:"key"`
+	Mode             string          `json:"mode"`
+	PublicKey        string          `json:"publicKey"`
+	PrivateKey       string          `json:"privateKey"`
+	Passphrase       string          `json:"passphrase"`
+	Vault            json.RawMessage `json:"vault"`
+	Revocation       string          `json:"revocation"`
+	Key              string          `json:"key"`
+	AutocryptEnabled *bool           `json:"autocryptEnabled"`
+	PreferEncrypt    string          `json:"preferEncrypt"`
 }
 
 // handleUploadOpenPGPKey publishes either a browser-mode OpenPGP public key +
@@ -134,7 +140,12 @@ func (s *Server) storeBrowserOpenPGPIdentity(w http.ResponseWriter, st *objectst
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid revocation certificate"})
 		return
 	}
-	id := objectstore.OpenPGPIdentity{Mode: "browser", PublicKey: pubArmor, Vault: sealed, Revocation: revArmor}
+	pref, prefOK := normalizePreferEncrypt(req.PreferEncrypt)
+	if !prefOK {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid preferEncrypt"})
+		return
+	}
+	id := objectstore.OpenPGPIdentity{Mode: "browser", PublicKey: pubArmor, Vault: sealed, Revocation: revArmor, AutocryptEnabled: req.AutocryptEnabled, PreferEncrypt: pref}
 	if err := st.SetOpenPGPIdentity(id); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not store OpenPGP identity"})
 		return
@@ -168,7 +179,12 @@ func (s *Server) storeServerOpenPGPIdentity(w http.ResponseWriter, st *objectsto
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid revocation certificate"})
 		return
 	}
-	id := objectstore.OpenPGPIdentity{Mode: "server", PublicKey: pubArmor, PrivateKey: rePriv, Revocation: revArmor}
+	pref, prefOK := normalizePreferEncrypt(req.PreferEncrypt)
+	if !prefOK {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid preferEncrypt"})
+		return
+	}
+	id := objectstore.OpenPGPIdentity{Mode: "server", PublicKey: pubArmor, PrivateKey: rePriv, Revocation: revArmor, AutocryptEnabled: req.AutocryptEnabled, PreferEncrypt: pref}
 	if err := st.SetOpenPGPIdentity(id); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not store OpenPGP identity"})
 		return

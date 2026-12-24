@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/ProtonMail/go-crypto/openpgp"
 
@@ -83,26 +84,21 @@ func (s *Server) collectEncryptKeys(st *objectstore.Store, recipients []string) 
 	return keys, nil
 }
 
-func (s *Server) applyOpenPGP(mailbox string, raw []byte, recipients []string, sign, encrypt bool) ([]byte, error) {
+func (s *Server) applyOpenPGP(mailbox string, raw []byte, recipients, gossipRecipients []string, sign, encrypt bool) ([]byte, error) {
 	st, err := objectstore.OpenExisting(mailbox)
 	if err != nil {
 		return nil, errors.New("mailbox unavailable")
 	}
 	defer closeStore(st)
 	identity, inner := splitForSmime(raw)
+	if encrypt && len(gossipRecipients) >= 2 {
+		inner = s.injectAutocryptGossipHeaders(st, inner, gossipRecipients)
+	}
 	if sign && encrypt {
 		return s.applyOpenPGPSignAndEncrypt(st, identity, inner, recipients)
 	}
 	if sign {
-		signer, ok := unlockOpenPGPIdentity(st, s.secret)
-		if !ok {
-			return nil, errors.New("no server-side OpenPGP identity configured")
-		}
-		signed, err := pgplib.Sign(inner, signer)
-		if err != nil {
-			return nil, err
-		}
-		return append(identity, signed...), nil
+		return s.applyOpenPGPSignOnly(st, identity, inner)
 	}
 	keys, err := s.collectEncryptKeys(st, recipients)
 	if err != nil {
@@ -113,6 +109,18 @@ func (s *Server) applyOpenPGP(mailbox string, raw []byte, recipients []string, s
 		return nil, err
 	}
 	return append(identity, enc...), nil
+}
+
+func (s *Server) applyOpenPGPSignOnly(st *objectstore.Store, identity, inner []byte) ([]byte, error) {
+	signer, ok := unlockOpenPGPIdentity(st, s.secret)
+	if !ok {
+		return nil, errors.New("no server-side OpenPGP identity configured")
+	}
+	signed, err := pgplib.Sign(inner, signer)
+	if err != nil {
+		return nil, err
+	}
+	return append(identity, signed...), nil
 }
 
 func (s *Server) applyOpenPGPSignAndEncrypt(st *objectstore.Store, identity, inner []byte, recipients []string) ([]byte, error) {
@@ -178,6 +186,7 @@ func (s *Server) openpgpDecryptAndVerify(st *objectstore.Store, raw []byte, from
 			status.SignedBy = dr.SignerEmails[0]
 		}
 	}
+	s.ingestDecryptedAutocryptGossip(st, raw, dr.Plaintext, time.Now().UTC())
 	return dr.Plaintext, status
 }
 

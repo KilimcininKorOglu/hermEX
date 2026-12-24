@@ -303,6 +303,9 @@ func runCreateDomain(c *cmdContext) {
 			PlusAddressing:       cur.PlusAddressing,
 			MTASTSEnabled:        cur.MTASTSEnabled,
 			WKDEnabled:           cur.WKDEnabled,
+			AutocryptEnabled:     cur.AutocryptEnabled,
+			HKPEnabled:           cur.HKPEnabled,
+			DANEEnabled:          cur.DANEEnabled,
 			SieveRuleMode:        cur.SieveRuleMode,
 			DefaultRelayPriority: cur.DefaultRelayPriority,
 		}

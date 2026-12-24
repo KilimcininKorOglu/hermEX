@@ -22,6 +22,7 @@ var exactLabelGroups = map[string]string{
 	"tls reporting":    directory.DNSSyncGroupMTASTS,
 	"openpgpkey":       directory.DNSSyncGroupWKD,
 	"openpgp wkd host": directory.DNSSyncGroupWKD,
+	"openpgp hkp srv":  directory.DNSSyncGroupHKP,
 }
 
 var prefixLabelGroups = []struct {

@@ -15,6 +15,7 @@ import (
 type DomainDNSOptions struct {
 	MTASTSEnabled       bool
 	WKDEnabled          bool
+	HKPEnabled          bool
 	DANEEnabled         bool
 	TLSAValue           string
 	EgressIPs           []directory.EgressIP
@@ -195,6 +196,12 @@ func appendOptionalFeatureDNS(recs []PrescribedRecord, domain, hostname string, 
 		recs = append(recs, PrescribedRecord{
 			Label: "OpenPGP WKD host", Name: "openpgpkey." + domain, Type: "CNAME", Value: hostname,
 			Note: "Points openpgpkey." + domain + " at the server to serve OpenPGP Web Key Directory (WKD) lookups over HTTPS; lets the server obtain a TLS certificate for this host automatically in ACME mode.",
+		})
+	}
+	if opts.HKPEnabled {
+		recs = append(recs, PrescribedRecord{
+			Label: "OpenPGP HKP SRV", Name: "_hkp._tcp." + domain, Type: "SRV", Value: "0 1 443 " + hostname,
+			Note: "Advertises the read-only OpenPGP HTTP Keyserver Protocol (HKP) endpoint at /pks/lookup and /.well-known/pks/lookup (draft-shaw-openpgp-hkp-00 §7).",
 		})
 	}
 	if opts.DANEEnabled {

@@ -38,6 +38,8 @@ type mcpUpdateDomainIn struct {
 	PlusAddressing            *bool   `json:"plus_addressing,omitempty"`
 	MTASTSEnabled             *bool   `json:"mta_sts_enabled,omitempty"`
 	WKDEnabled                *bool   `json:"wkd_enabled,omitempty"`
+	AutocryptEnabled          *bool   `json:"autocrypt_enabled,omitempty"`
+	HKPEnabled                *bool   `json:"hkp_enabled,omitempty"`
 	DANEEnabled               *bool   `json:"dane_enabled,omitempty"`
 	SieveRuleMode             *string `json:"sieve_rule_mode,omitempty" jsonschema:"domain sieve order: empty to inherit, sieve_first, sieve_only, or rules_first"`
 	DefaultRelayPriority      *int    `json:"default_relay_priority,omitempty" jsonschema:"default RFC 6710 MT-PRIORITY (-9 to 9) for outbound mail from this domain"`
@@ -560,6 +562,7 @@ func (s *Server) mcpDNSRecords(sess mcpSession, in mcpDomainIn) (*mcp.CallToolRe
 	opts := DomainDNSOptions{
 		MTASTSEnabled:       dd.MTASTSEnabled,
 		WKDEnabled:          dd.WKDEnabled,
+		HKPEnabled:          dd.HKPEnabled,
 		DANEEnabled:         dd.DANEEnabled,
 		TLSAValue:           ComputeServerTLSA(s.dir, s.paths.ServerHostname(), ""),
 		EgressIPs:           s.domainEgressIPs(dd.Name),
@@ -598,6 +601,7 @@ func (s *Server) mcpCheckDNS(ctx context.Context, sess mcpSession, in mcpDomainI
 	opts := DomainCheckOptions{
 		MTASTSEnabled:       s.mtaSTSEnabled(),
 		WKDEnabled:          dd.WKDEnabled,
+		HKPEnabled:          dd.HKPEnabled,
 		DANEEnabled:         dd.DANEEnabled,
 		ExpectedTLSA:        ComputeServerTLSA(s.dir, s.paths.ServerHostname(), ""),
 		EgressIPs:           s.domainEgressIPs(dd.Name),
@@ -633,6 +637,8 @@ func (s *Server) mcpUpdateDomain(sess mcpSession, in mcpUpdateDomainIn) (*mcp.Ca
 		PlusAddressing:       orKeep(in.PlusAddressing, dd.PlusAddressing),
 		MTASTSEnabled:        orKeep(in.MTASTSEnabled, dd.MTASTSEnabled),
 		WKDEnabled:           orKeep(in.WKDEnabled, dd.WKDEnabled),
+		AutocryptEnabled:     orKeep(in.AutocryptEnabled, dd.AutocryptEnabled),
+		HKPEnabled:           orKeep(in.HKPEnabled, dd.HKPEnabled),
 		DANEEnabled:          orKeep(in.DANEEnabled, dd.DANEEnabled),
 		SieveRuleMode:        sieveMode,
 		DefaultRelayPriority: defaultPrio,

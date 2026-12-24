@@ -196,6 +196,54 @@ async function recipientOpenPGPKeys(t: TFunc, addresses: string[]): Promise<stri
   return keys
 }
 
+function useAutocryptRecommendation(active: boolean, emails: string[], explicitEncrypt: boolean): string {
+  const [rec, setRec] = useState("disable")
+  const key = emails.join(",")
+  useEffect(() => {
+    if (!active || !key) {
+      setRec("disable")
+      return
+    }
+    let alive = true
+    void api
+      .recommendAutocrypt(key.split(",").filter(Boolean), explicitEncrypt, false)
+      .then((res) => {
+        if (alive) setRec(res.recommendation)
+      })
+      .catch(() => {
+        if (alive) setRec("disable")
+      })
+    return () => {
+      alive = false
+    }
+  }, [active, key, explicitEncrypt])
+  return rec
+}
+
+function AutocryptBanner({ rec }: { rec: string }) {
+  const { t } = useI18n()
+  if (rec === "disable") return null
+  const labelKey =
+    rec === "encrypt"
+      ? "compose.autocryptEncrypt"
+      : rec === "discourage"
+        ? "compose.autocryptDiscourage"
+        : "compose.autocryptAvailable"
+  const tone =
+    rec === "encrypt"
+      ? "border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200"
+      : rec === "discourage"
+        ? "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+        : "border-border bg-muted/50 text-muted-foreground"
+  return (
+    <div className={`flex items-center gap-2 rounded-md border px-3 py-1.5 text-xs ${tone}`} data-testid="autocrypt-banner">
+      <KeyRound className="h-3.5 w-3.5 shrink-0" />
+      <span className="font-medium">{t("compose.autocryptLabel")}:</span>
+      <span>{t(labelKey)}</span>
+    </div>
+  )
+}
+
 // useSenderIdentities loads the identities the user may send as and picks the
 // one a new message starts from.
 function useSenderIdentities() {
@@ -1161,6 +1209,7 @@ export function ComposePage() {
   )
   const pickers = usePickers(attachments.add)
   const options = useMailOptions()
+  const autocryptRec = useAutocryptRecommendation(options.hasOpenPGP && options.protocol === "openpgp", allRecipientEmails, options.encrypt)
   const drafts = useDraftSaving(content, recipients, senders.selected)
   const formatting = useFormatting(content)
   const sender = useSend({
@@ -1291,6 +1340,7 @@ export function ComposePage() {
         {recipients.showCc && <RecipientRow field="cc" label={t("common.cc")} rec={recipients} />}
         {recipients.showBcc && <RecipientRow field="bcc" label={t("common.bcc")} rec={recipients} />}
         <MailTipsBanner items={mailTips.items} signature={mailTips.signature} attachmentBytes={totalAttachmentBytes} />
+        <AutocryptBanner rec={autocryptRec} />
         {diagnostics.show && diagnostics.diagnostics.length > 0 && (
           <DiagnosticsPanel entries={diagnostics.diagnostics} onClose={() => diagnostics.setShow(false)} />
         )}

@@ -418,6 +418,7 @@ func (s *Server) buildDesiredDNSRecords(dd directory.DomainDetail) ([]dnssync.De
 	opts := DomainDNSOptions{
 		MTASTSEnabled:       dd.MTASTSEnabled,
 		WKDEnabled:          dd.WKDEnabled,
+		HKPEnabled:          dd.HKPEnabled,
 		DANEEnabled:         dd.DANEEnabled,
 		TLSAValue:           ComputeServerTLSA(s.dir, s.paths.ServerHostname(), ""),
 		EgressIPs:           s.domainEgressIPs(dd.Name),

@@ -30,6 +30,7 @@ type CNAMELookup interface {
 type DomainCheckOptions struct {
 	MTASTSEnabled       bool
 	WKDEnabled          bool
+	HKPEnabled          bool
 	DANEEnabled         bool
 	ExpectedTLSA        string
 	EgressIPs           []directory.EgressIP
@@ -103,6 +104,7 @@ func checkDomainDNSWithOptions(ctx context.Context, r dnsResolver, domain, hostn
 	c.checkExtraDKIM(opts.ExtraDKIMKeys)
 	c.checkMTASTS(opts.MTASTSEnabled)
 	c.checkWKD(opts.WKDEnabled)
+	c.checkHKP(opts.HKPEnabled)
 	c.checkDANE(hostname, opts.ExpectedTLSA, opts.DANEEnabled)
 	c.checkEgress(opts.EgressIPs, opts.DNSBLStatuses)
 	c.checkACMEDNS01(opts.ACMEChallengeTarget)
@@ -270,6 +272,13 @@ func (c *dnsChecker) checkWKD(enabled bool) {
 		return
 	}
 	c.host("OpenPGP WKD host", "openpgpkey."+c.domain)
+}
+
+func (c *dnsChecker) checkHKP(enabled bool) {
+	if !enabled {
+		return
+	}
+	c.srv("OpenPGP HKP SRV", "hkp", "_hkp._tcp → ", "no _hkp._tcp SRV record")
 }
 
 func (c *dnsChecker) checkDANE(hostname, expectedTLSA string, enabled bool) {
@@ -530,28 +539,28 @@ func findTXT(records []string, prefix string) string {
 
 // resolveDomainName maps the route's domain id to its name, writing the matching
 // error response and returning ok=false when the id is bad or unknown.
-func (s *Server) resolveDomainDetail(w http.ResponseWriter, r *http.Request) (domainName string, wkdEnabled, daneEnabled bool, ok bool) {
+func (s *Server) resolveDomainDetail(w http.ResponseWriter, r *http.Request) (domainName string, wkdEnabled, hkpEnabled, daneEnabled bool, ok bool) {
 	id, err := strconv.ParseInt(r.PathValue("domainID"), 10, 64)
 	if err != nil {
 		http.Error(w, "invalid domain id", http.StatusBadRequest)
-		return "", false, false, false
+		return "", false, false, false, false
 	}
 	dd, found, err := s.dir.GetDomain(id)
 	if err != nil {
 		s.fail(w, "server error", err, http.StatusInternalServerError)
-		return "", false, false, false
+		return "", false, false, false, false
 	}
 	if !found {
 		http.Error(w, "no such domain", http.StatusNotFound)
-		return "", false, false, false
+		return "", false, false, false, false
 	}
-	return dd.Name, dd.WKDEnabled, dd.DANEEnabled, true
+	return dd.Name, dd.WKDEnabled, dd.HKPEnabled, dd.DANEEnabled, true
 }
 
 // handleGetDomainDNS runs the DNS health check for a domain and returns the report
 // as JSON (system administrators only).
 func (s *Server) handleGetDomainDNS(w http.ResponseWriter, r *http.Request) {
-	name, wkdEnabled, daneEnabled, ok := s.resolveDomainDetail(w, r)
+	name, wkdEnabled, hkpEnabled, daneEnabled, ok := s.resolveDomainDetail(w, r)
 	if !ok {
 		return
 	}
@@ -565,6 +574,7 @@ func (s *Server) handleGetDomainDNS(w http.ResponseWriter, r *http.Request) {
 	opts := DomainCheckOptions{
 		MTASTSEnabled:       s.mtaSTSEnabled(),
 		WKDEnabled:          wkdEnabled,
+		HKPEnabled:          hkpEnabled,
 		DANEEnabled:         daneEnabled,
 		ExpectedTLSA:        ComputeServerTLSA(s.dir, s.paths.ServerHostname(), ""),
 		EgressIPs:           s.domainEgressIPs(name),
@@ -582,7 +592,7 @@ func (s *Server) handleUIDomainDNS(w http.ResponseWriter, r *http.Request) {
 	if !s.uiRequireSystemPage(w, r) {
 		return
 	}
-	name, wkdEnabled, daneEnabled, ok := s.resolveDomainDetail(w, r)
+	name, wkdEnabled, hkpEnabled, daneEnabled, ok := s.resolveDomainDetail(w, r)
 	if !ok {
 		return
 	}
@@ -596,6 +606,7 @@ func (s *Server) handleUIDomainDNS(w http.ResponseWriter, r *http.Request) {
 	opts := DomainCheckOptions{
 		MTASTSEnabled:       s.mtaSTSEnabled(),
 		WKDEnabled:          wkdEnabled,
+		HKPEnabled:          hkpEnabled,
 		DANEEnabled:         daneEnabled,
 		ExpectedTLSA:        ComputeServerTLSA(s.dir, s.paths.ServerHostname(), ""),
 		EgressIPs:           s.domainEgressIPs(name),

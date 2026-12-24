@@ -337,6 +337,7 @@ func buildDomainSpec(store Store, idx exportIndex, dd directory.DomainDetail) Do
 		Name: dd.Name, Org: idx.orgByID[dd.OrgID], Status: dd.Status, Homeserver: dd.Homeserver,
 		MaxUser: dd.MaxUser, Title: dd.Title, Address: dd.Address, AdminName: dd.AdminName, Tel: dd.Tel,
 		PlusAddressing: dd.PlusAddressing, MTASTSEnabled: dd.MTASTSEnabled, WKDEnabled: dd.WKDEnabled,
+		AutocryptEnabled: dd.AutocryptEnabled, HKPEnabled: dd.HKPEnabled,
 		DANEEnabled: dd.DANEEnabled, SieveRuleMode: dd.SieveRuleMode,
 		DefaultRetentionPolicy: idx.polByID[dd.DefaultRetentionPolicyID],
 		EgressPool:             poolName, AVInbound: avIn, AVOutbound: avOut, CatchAll: catchAll,

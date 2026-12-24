@@ -1502,6 +1502,31 @@ export interface OpenPGPKeyInfo extends OpenPGPKeyMeta {
   hasRevocation: boolean
   publicKey: string
   wkdUrl?: string
+  autocryptEnabled?: boolean
+  preferEncrypt?: 'nopreference' | 'mutual'
+}
+
+export interface AutocryptPeer {
+  addr: string
+  preferEncrypt: 'nopreference' | 'mutual'
+  autocryptTimestamp?: number
+  lastSeen?: number
+  gossipTimestamp?: number
+  hasDirectKey: boolean
+  hasGossipKey: boolean
+  fingerprint?: string
+}
+
+export interface AutocryptRecommendResponse {
+  recommendation: 'disable' | 'discourage' | 'available' | 'encrypt'
+  preferEncrypt: 'nopreference' | 'mutual'
+  recipients: Array<{
+    addr: string
+    preferEncrypt: string
+    hasDirectKey: boolean
+    hasGossipKey: boolean
+    hasFallbackKey: boolean
+  }>
 }
 
 export interface OpenPGPKeyringEntry {
@@ -4777,6 +4802,26 @@ class API {
 
   async deleteOpenPGPKeyring(address: string): Promise<{ status: string }> {
     return this.delete<{ status: string }>(`/openpgp/keyring?address=${encodeURIComponent(address)}`)
+  }
+
+  async updateAutocryptSettings(params: { autocryptEnabled?: boolean; preferEncrypt?: 'nopreference' | 'mutual' }): Promise<OpenPGPKeyInfo> {
+    return this.put<OpenPGPKeyInfo>('/openpgp/autocrypt/settings', params)
+  }
+
+  async listAutocryptPeers(): Promise<{ peers: AutocryptPeer[] }> {
+    return this.get<{ peers: AutocryptPeer[] }>('/openpgp/autocrypt/peers')
+  }
+
+  async deleteAutocryptPeer(address: string): Promise<{ status: string }> {
+    return this.delete<{ status: string }>(`/openpgp/autocrypt/peers?address=${encodeURIComponent(address)}`)
+  }
+
+  async recommendAutocrypt(recipients: string[], explicitEncrypt = false, replyToEncrypted = false): Promise<AutocryptRecommendResponse> {
+    return this.post<AutocryptRecommendResponse>('/openpgp/autocrypt/recommend', { recipients, explicitEncrypt, replyToEncrypted })
+  }
+
+  async ingestAutocryptGossip(params: { outerHeaders?: string; innerHeaders: string; to?: string[]; cc?: string[]; replyTo?: string[]; date?: string }): Promise<{ updated: number }> {
+    return this.post<{ updated: number }>('/openpgp/autocrypt/gossip', params)
   }
 
   async getQuarantineSummary(): Promise<QuarantineSummary> {

@@ -466,7 +466,7 @@ func updateDomainFieldsAndLinks(store Store, lk *applyLookup, domID int64, d Dom
 	upd := directory.DomainUpdate{
 		Status: d.Status, Homeserver: d.Homeserver, MaxUser: d.MaxUser, Title: d.Title,
 		Address: d.Address, AdminName: d.AdminName, Tel: d.Tel, PlusAddressing: d.PlusAddressing,
-		MTASTSEnabled: d.MTASTSEnabled, WKDEnabled: d.WKDEnabled, DANEEnabled: d.DANEEnabled,
+		MTASTSEnabled: d.MTASTSEnabled, WKDEnabled: d.WKDEnabled, AutocryptEnabled: d.AutocryptEnabled, HKPEnabled: d.HKPEnabled, DANEEnabled: d.DANEEnabled,
 		SieveRuleMode: d.SieveRuleMode, DefaultRetentionPolicyID: polID,
 		ACMEDNSProviderID: cur.ACMEDNSProviderID, ACMEWildcard: cur.ACMEWildcard,
 		DefaultRelayPriority: cur.DefaultRelayPriority,

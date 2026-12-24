@@ -32,7 +32,7 @@ var domainCommands = []command{
 	{
 		name:    "update-domain",
 		args:    "<domain> [options]...",
-		note:    "update domain: --status, --homeserver, --max-users, --plus-addressing, --mta-sts, --wkd, --sieve-rule-mode, --org, --title, --address, --admin-name, --tel",
+		note:    "update domain: --status, --homeserver, --max-users, --plus-addressing, --mta-sts, --wkd, --autocrypt, --hkp, --sieve-rule-mode, --org, --title, --address, --admin-name, --tel",
 		minArgs: 2, maxArgs: 0,
 		run: runUpdateDomain,
 	},
@@ -233,6 +233,8 @@ func runShowDomain(c *cmdContext) {
 	outf("Plus Addressing:  %t\n", detail.PlusAddressing)
 	outf("MTA-STS Enabled:  %t\n", detail.MTASTSEnabled)
 	outf("WKD Enabled:      %t\n", detail.WKDEnabled)
+	outf("Autocrypt:        %t\n", detail.AutocryptEnabled)
+	outf("HKP Enabled:      %t\n", detail.HKPEnabled)
 	outf("DANE Enabled:     %t\n", detail.DANEEnabled)
 	outf("Sieve Rule Mode:  %s\n", domainSieveRuleLabel(detail.SieveRuleMode))
 	showDomainMeta(detail)
@@ -345,6 +347,8 @@ type domainUpdateOpts struct {
 	plusAddressing       *bool
 	mtaSTS               *bool
 	wkd                  *bool
+	autocrypt            *bool
+	hkp                  *bool
 	dane                 *bool
 	orgID                *int64
 	title                *string
@@ -400,6 +404,8 @@ func parseDomainUpdateBoolFlag(arg string, opts *domainUpdateOpts) error {
 		{"--plus-addressing=", &opts.plusAddressing},
 		{"--mta-sts=", &opts.mtaSTS},
 		{"--wkd=", &opts.wkd},
+		{"--autocrypt=", &opts.autocrypt},
+		{"--hkp=", &opts.hkp},
 		{"--dane=", &opts.dane},
 	} {
 		if val, ok := strings.CutPrefix(arg, bf.prefix); ok {
@@ -523,6 +529,12 @@ func applyDomainBoolOpts(upd *directory.DomainUpdate, opts domainUpdateOpts) {
 	if opts.wkd != nil {
 		upd.WKDEnabled = *opts.wkd
 	}
+	if opts.autocrypt != nil {
+		upd.AutocryptEnabled = *opts.autocrypt
+	}
+	if opts.hkp != nil {
+		upd.HKPEnabled = *opts.hkp
+	}
 	if opts.dane != nil {
 		upd.DANEEnabled = *opts.dane
 	}
@@ -581,6 +593,8 @@ func runUpdateDomain(c *cmdContext) {
 		PlusAddressing:       cur.PlusAddressing,
 		MTASTSEnabled:        cur.MTASTSEnabled,
 		WKDEnabled:           cur.WKDEnabled,
+		AutocryptEnabled:     cur.AutocryptEnabled,
+		HKPEnabled:           cur.HKPEnabled,
 		DANEEnabled:          cur.DANEEnabled,
 		SieveRuleMode:        cur.SieveRuleMode,
 		DefaultRelayPriority: cur.DefaultRelayPriority,
@@ -836,32 +850,33 @@ func applyGatewayUpdateArgs(stored directory.SMTPGateway, found bool, args []str
 	return gw, remove, err
 }
 
-func domainDNSCheckFlags(dir *directory.SQLDirectory, domain string) (stsOn, wkdOn, daneOn bool) {
+func domainDNSCheckFlags(dir *directory.SQLDirectory, domain string) (stsOn, wkdOn, hkpOn, daneOn bool) {
 	id, err := resolveDomainID(dir, domain)
 	if err != nil {
-		return false, false, false
+		return false, false, false, false
 	}
 	det, ok, err := dir.GetDomain(id)
 	if err != nil || !ok {
-		return false, false, false
+		return false, false, false, false
 	}
 	wkdOn = det.WKDEnabled
+	hkpOn = det.HKPEnabled
 	daneOn = det.DANEEnabled
 	if det.MTASTSEnabled {
 		sts, found, err := dir.GetMTASTSSettings()
 		stsOn = err == nil && found && sts.Enabled
 	}
-	return stsOn, wkdOn, daneOn
+	return stsOn, wkdOn, hkpOn, daneOn
 }
 
-func resolveCheckDNSFlagsAndEgress(dir *directory.SQLDirectory, domain string, alias *directory.DomainAlias) (bool, bool, bool, string) {
+func resolveCheckDNSFlagsAndEgress(dir *directory.SQLDirectory, domain string, alias *directory.DomainAlias) (bool, bool, bool, bool, string) {
 	if alias == nil {
-		stsEnabled, wkdEnabled, daneEnabled := domainDNSCheckFlags(dir, domain)
-		return stsEnabled, wkdEnabled, daneEnabled, domain
+		stsEnabled, wkdEnabled, hkpEnabled, daneEnabled := domainDNSCheckFlags(dir, domain)
+		return stsEnabled, wkdEnabled, hkpEnabled, daneEnabled, domain
 	}
 	sts, found, sErr := dir.GetMTASTSSettings()
 	stsEnabled := alias.MTASTSEnabled && sErr == nil && found && sts.Enabled
-	return stsEnabled, alias.WKDEnabled, alias.DANEEnabled, alias.TargetDomain
+	return stsEnabled, alias.WKDEnabled, false, alias.DANEEnabled, alias.TargetDomain
 }
 
 func runCheckDNS(c *cmdContext) {
@@ -875,12 +890,13 @@ func runCheckDNS(c *cmdContext) {
 	if err == nil && ok {
 		selector = keyInfo.Selector
 	}
-	stsEnabled, wkdEnabled, daneEnabled, egressDom := resolveCheckDNSFlagsAndEgress(c.dir, domain, alias)
+	stsEnabled, wkdEnabled, hkpEnabled, daneEnabled, egressDom := resolveCheckDNSFlagsAndEgress(c.dir, domain, alias)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	opts := admin.DomainCheckOptions{
 		MTASTSEnabled:       stsEnabled,
 		WKDEnabled:          wkdEnabled,
+		HKPEnabled:          hkpEnabled,
 		DANEEnabled:         daneEnabled,
 		ExpectedTLSA:        admin.ComputeServerTLSA(c.dir, c.cfg.Hostname, c.cfg.TLSCert),
 		EgressIPs:           resolveCLIDomainEgressIPs(c.dir, egressDom),

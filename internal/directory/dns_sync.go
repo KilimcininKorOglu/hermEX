@@ -27,6 +27,7 @@ const (
 	DNSSyncGroupMTASTS       = "mtasts"
 	DNSSyncGroupAutodiscover = "autodiscover"
 	DNSSyncGroupWKD          = "wkd"
+	DNSSyncGroupHKP          = "hkp"
 	DNSSyncGroupDANE         = "dane"
 	DNSSyncGroupACME         = "acme"
 	DNSSyncGroupEgress       = "egress"
@@ -61,6 +62,7 @@ func AllDNSSyncGroups() []string {
 		DNSSyncGroupMTASTS,
 		DNSSyncGroupAutodiscover,
 		DNSSyncGroupWKD,
+		DNSSyncGroupHKP,
 		DNSSyncGroupDANE,
 		DNSSyncGroupACME,
 		DNSSyncGroupEgress,

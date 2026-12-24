@@ -1046,6 +1046,7 @@ func (s *session) deliverOneSessionTarget(batches map[int][]DeliverItem, t targe
 		return &smtp.TempError{Message: "4.3.0 could not deliver the message, please retry later"}
 	}
 	traceLocalDelivery(s.traceIDs, t.addr, tFolder, 0, nil, received)
+	processInboundAutocrypt(s.accounts, t.addr, t.path, sc.original, received, tFolder == int64(mapi.PrivateFIDJunk), s.logger)
 	observability.RecordMTADelivery("delivered", addrDomain(t.addr))
 	s.logger.Emit(logging.Event{Level: logging.LevelInfo, Subsystem: logging.MTA, Name: "delivery.ok", User: t.addr, RemoteAddr: s.remoteAddr, Fields: logging.Fields{"from": s.from}})
 	return nil
@@ -1248,6 +1249,8 @@ func (s *session) queueRelay(raw []byte, received time.Time) error {
 	enqueue := s.spool.EnqueueDSNWithOptions
 	if s.authUser == "" {
 		enqueue = s.spool.EnqueueForwardWithOptions
+	} else {
+		raw = injectOutboundAutocrypt(s.accounts, s.from, raw)
 	}
 	prio := s.transactionalQueuePriority(raw)
 	verpRcpts, plainRcpts := splitVERPTargets(s.relayTargets, s.verpSources)
@@ -1772,6 +1775,8 @@ func finishSubmissionDeliveryOpts(accounts directory.Accounts, spool *relay.Spoo
 	}
 	leaves = applySubmissionInboundRoutes(accounts, from, leaves, raw, received)
 	localRaw, relayRaw := outgoingCopies(accounts, from, raw)
+	localRaw = injectOutboundAutocrypt(accounts, from, localRaw)
+	relayRaw = injectOutboundAutocrypt(accounts, from, relayRaw)
 	localRaw, relayRaw, sigErr := applySubmissionCentralSignatures(accounts, from, leaves, localRaw, relayRaw, received)
 	if sigErr != nil {
 		return deliverResult{unresolved: append(leaves, refused...)}, sigErr

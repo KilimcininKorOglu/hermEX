@@ -272,7 +272,8 @@ func (s *Server) signOutgoing(w http.ResponseWriter, c sessionClaims, raw []byte
 	var signed []byte
 	var err error
 	if strings.EqualFold(strings.TrimSpace(req.CryptoProtocol), "openpgp") {
-		signed, err = s.applyOpenPGP(c.Mailbox, raw, recipients, req.SignMessage, req.EncryptMessage)
+		gossipRcpts := append(append([]string(nil), req.To...), req.Cc...)
+		signed, err = s.applyOpenPGP(c.Mailbox, raw, recipients, gossipRcpts, req.SignMessage, req.EncryptMessage)
 	} else {
 		signed, err = s.applySmime(c.Mailbox, raw, recipients, req.SignMessage, req.EncryptMessage)
 	}

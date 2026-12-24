@@ -101,6 +101,8 @@
     "plusAddressing": "Plus addressing özelliğini etkinleştir (user+tag@domain)",
     "mtaSTS": "Bu alan adı için MTA-STS ilkesini etkinleştir",
     "wkdEnabled": "OpenPGP Web Key Directory (WKD) yayınını etkinleştir",
+    "autocryptEnabled": "Autocrypt v1.1 başlık değişimini etkinleştir",
+    "hkpEnabled": "Salt-okunur HKP keyserver (/pks/lookup) yayınını etkinleştir",
     "daneEnabled": "Gelen posta için DANE TLSA DNS kaydı önerisi ve denetimini etkinleştir",
     "sieveRuleMode": "Sieve ve gelen kutusu kuralları değerlendirme sırası",
     "sieveModeInherit": "Sistem varsayılanını devral",
