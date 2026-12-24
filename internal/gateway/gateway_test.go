@@ -218,6 +218,32 @@ func TestGatewayForwardsW3CTraceparentAndRecordsErrors(t *testing.T) {
 	}
 }
 
+func TestGatewayPreservesTrustedForwardedForFromClusterHop(t *testing.T) {
+	// Source: inter-pod proxy contract requiring real client IP to survive gateway-to-backend hop behind stripForwardedFor.
+	var got string
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Get("X-Forwarded-For")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer backend.Close()
+
+	h, err := Handler([]Route{{Prefix: "/", Target: backend.URL}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/Microsoft-Server-ActiveSync", nil)
+	req.RemoteAddr = "10.77.0.2:44321"
+	req.Header.Set("X-Forwarded-For", "52.97.246.213:19964")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if got != "52.97.246.213:19964" {
+		t.Fatalf("backend X-Forwarded-For = %q, want 52.97.246.213:19964 (must not collapse to pod IP 10.77.0.2)", got)
+	}
+}
+
 func TestGatewayPreservesClientHostHeader(t *testing.T) {
 	var gotHost string
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

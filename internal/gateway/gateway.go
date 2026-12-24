@@ -120,6 +120,9 @@ func compileProxyRoute(r Route, transport *http.Transport) (*httputil.ReversePro
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(u)
 			pr.SetXForwarded()
+			if xff := pr.In.Header.Get("X-Forwarded-For"); xff != "" {
+				pr.Out.Header.Set("X-Forwarded-For", xff)
+			}
 			pr.Out.Host = pr.In.Host
 			observability.InjectHTTPHeaders(pr.In.Context(), pr.Out.Header)
 		},
