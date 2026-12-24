@@ -33,12 +33,40 @@ type SystemEmailTemplate struct {
 	ScopeType       string `json:"scope_type"`
 	ScopeID         int64  `json:"scope_id"`
 	Kind            string `json:"kind"`
+	Lang            string `json:"lang"`
 	Enabled         bool   `json:"enabled"`
 	SubjectTemplate string `json:"subject_template"`
 	HTMLTemplate    string `json:"html_template"`
 	TextTemplate    string `json:"text_template"`
 	UpdatedBy       string `json:"updated_by"`
 	UpdatedAt       int64  `json:"updated_at"`
+}
+
+// System email template language constants.
+const (
+	SystemTemplateLangDefault = ""
+	SystemTemplateLangEN      = "en"
+	SystemTemplateLangTR      = "tr"
+)
+
+// NormalizeSystemTemplateLang normalizes a template language code ("", "en", "tr").
+func NormalizeSystemTemplateLang(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "default":
+		return SystemTemplateLangDefault, true
+	case SystemTemplateLangEN:
+		return SystemTemplateLangEN, true
+	case SystemTemplateLangTR:
+		return SystemTemplateLangTR, true
+	default:
+		return "", false
+	}
+}
+
+// IsValidSystemTemplateLang reports whether raw is a supported template language ("", "en", "tr").
+func IsValidSystemTemplateLang(raw string) bool {
+	_, ok := NormalizeSystemTemplateLang(raw)
+	return ok
 }
 
 // SystemEmailSettings holds global automation controls for welcome and quota warning emails.
@@ -112,24 +140,22 @@ func IsValidSystemTemplateKind(kind string) bool {
 	}
 }
 
-// Validate checks scope, kind, UTF-8 validity, and byte limits for a template.
+// Validate checks scope, kind, language, UTF-8 validity, and byte limits for a template.
 func (t SystemEmailTemplate) Validate() error {
-	if !IsValidSystemTemplateScope(t.ScopeType, t.ScopeID) || !IsValidSystemTemplateKind(t.Kind) {
+	if !IsValidSystemTemplateScope(t.ScopeType, t.ScopeID) || !IsValidSystemTemplateKind(t.Kind) || !IsValidSystemTemplateLang(t.Lang) {
 		return ErrInvalidSystemEmailTemplate
 	}
-	if !utf8.ValidString(t.SubjectTemplate) || len(t.SubjectTemplate) > MaxSystemTemplateSubjectBytes {
+	if !validTemplateField(t.SubjectTemplate, MaxSystemTemplateSubjectBytes) || strings.ContainsAny(t.SubjectTemplate, "\r\n") {
 		return ErrInvalidSystemEmailTemplate
 	}
-	if strings.ContainsAny(t.SubjectTemplate, "\r\n") {
-		return ErrInvalidSystemEmailTemplate
-	}
-	if !utf8.ValidString(t.HTMLTemplate) || len(t.HTMLTemplate) > MaxSystemTemplateBodyBytes {
-		return ErrInvalidSystemEmailTemplate
-	}
-	if !utf8.ValidString(t.TextTemplate) || len(t.TextTemplate) > MaxSystemTemplateBodyBytes {
+	if !validTemplateField(t.HTMLTemplate, MaxSystemTemplateBodyBytes) || !validTemplateField(t.TextTemplate, MaxSystemTemplateBodyBytes) {
 		return ErrInvalidSystemEmailTemplate
 	}
 	return nil
+}
+
+func validTemplateField(raw string, maxBytes int) bool {
+	return utf8.ValidString(raw) && len(raw) <= maxBytes
 }
 
 // NormalizeQuotaWarnThresholds validates and sorts 1..5 unique percentage thresholds in [50, 100].
@@ -247,10 +273,15 @@ func validateQuotaTimingSettings(s SystemEmailSettings) error {
 	return nil
 }
 
-// UpsertSystemEmailTemplate creates or updates a scoped system email template.
+// UpsertSystemEmailTemplate creates or updates a scoped, optionally localized system email template.
 func (d *SQLDirectory) UpsertSystemEmailTemplate(tpl SystemEmailTemplate) (SystemEmailTemplate, error) {
 	tpl.ScopeType = strings.ToLower(strings.TrimSpace(tpl.ScopeType))
 	tpl.Kind = strings.ToLower(strings.TrimSpace(tpl.Kind))
+	lang, langOK := NormalizeSystemTemplateLang(tpl.Lang)
+	if !langOK {
+		return SystemEmailTemplate{}, ErrInvalidSystemEmailTemplate
+	}
+	tpl.Lang = lang
 	tpl.UpdatedBy = strings.TrimSpace(tpl.UpdatedBy)
 	if err := tpl.Validate(); err != nil {
 		return SystemEmailTemplate{}, err
@@ -262,8 +293,8 @@ func (d *SQLDirectory) UpsertSystemEmailTemplate(tpl SystemEmailTemplate) (Syste
 	}
 	_, err := d.db.Exec(
 		`INSERT INTO system_email_templates
-		   (scope_type, scope_id, kind, enabled, subject_template, html_template, text_template, updated_by, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		   (scope_type, scope_id, kind, lang, enabled, subject_template, html_template, text_template, updated_by, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON DUPLICATE KEY UPDATE
 		   enabled = VALUES(enabled),
 		   subject_template = VALUES(subject_template),
@@ -271,36 +302,37 @@ func (d *SQLDirectory) UpsertSystemEmailTemplate(tpl SystemEmailTemplate) (Syste
 		   text_template = VALUES(text_template),
 		   updated_by = VALUES(updated_by),
 		   updated_at = VALUES(updated_at)`,
-		tpl.ScopeType, tpl.ScopeID, tpl.Kind, enabled, tpl.SubjectTemplate, tpl.HTMLTemplate, tpl.TextTemplate, tpl.UpdatedBy, now,
+		tpl.ScopeType, tpl.ScopeID, tpl.Kind, tpl.Lang, enabled, tpl.SubjectTemplate, tpl.HTMLTemplate, tpl.TextTemplate, tpl.UpdatedBy, now,
 	)
 	if err != nil {
 		return SystemEmailTemplate{}, err
 	}
-	saved, ok, err := d.GetSystemEmailTemplate(tpl.ScopeType, tpl.ScopeID, tpl.Kind)
+	saved, ok, err := d.GetSystemEmailTemplate(tpl.ScopeType, tpl.ScopeID, tpl.Kind, tpl.Lang)
 	if err != nil {
 		return SystemEmailTemplate{}, err
 	}
 	if !ok {
-		return SystemEmailTemplate{}, fmt.Errorf("directory: saved template %s/%d/%s missing", tpl.ScopeType, tpl.ScopeID, tpl.Kind)
+		return SystemEmailTemplate{}, fmt.Errorf("directory: saved template %s/%d/%s/%s missing", tpl.ScopeType, tpl.ScopeID, tpl.Kind, tpl.Lang)
 	}
 	return saved, nil
 }
 
-// GetSystemEmailTemplate returns one exact scoped template override.
-func (d *SQLDirectory) GetSystemEmailTemplate(scopeType string, scopeID int64, kind string) (SystemEmailTemplate, bool, error) {
+// GetSystemEmailTemplate returns one exact scoped and localized template override.
+func (d *SQLDirectory) GetSystemEmailTemplate(scopeType string, scopeID int64, kind, lang string) (SystemEmailTemplate, bool, error) {
 	scopeType = strings.ToLower(strings.TrimSpace(scopeType))
 	kind = strings.ToLower(strings.TrimSpace(kind))
-	if !IsValidSystemTemplateScope(scopeType, scopeID) || !IsValidSystemTemplateKind(kind) {
+	normLang, langOK := NormalizeSystemTemplateLang(lang)
+	if !langOK || !IsValidSystemTemplateScope(scopeType, scopeID) || !IsValidSystemTemplateKind(kind) {
 		return SystemEmailTemplate{}, false, nil
 	}
 	var t SystemEmailTemplate
 	var enabled int
 	err := d.db.QueryRow(
-		`SELECT id, scope_type, scope_id, kind, enabled, subject_template, html_template, text_template, updated_by, updated_at
+		`SELECT id, scope_type, scope_id, kind, lang, enabled, subject_template, html_template, text_template, updated_by, updated_at
 		   FROM system_email_templates
-		  WHERE scope_type = ? AND scope_id = ? AND kind = ?`,
-		scopeType, scopeID, kind,
-	).Scan(&t.ID, &t.ScopeType, &t.ScopeID, &t.Kind, &enabled, &t.SubjectTemplate, &t.HTMLTemplate, &t.TextTemplate, &t.UpdatedBy, &t.UpdatedAt)
+		  WHERE scope_type = ? AND scope_id = ? AND kind = ? AND lang = ?`,
+		scopeType, scopeID, kind, normLang,
+	).Scan(&t.ID, &t.ScopeType, &t.ScopeID, &t.Kind, &t.Lang, &enabled, &t.SubjectTemplate, &t.HTMLTemplate, &t.TextTemplate, &t.UpdatedBy, &t.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SystemEmailTemplate{}, false, nil
 	}
@@ -311,8 +343,37 @@ func (d *SQLDirectory) GetSystemEmailTemplate(scopeType string, scopeID int64, k
 	return t, true, nil
 }
 
-// ListSystemEmailTemplates returns stored templates optionally filtered by scope or kind.
-func (d *SQLDirectory) ListSystemEmailTemplates(scopeType string, scopeID int64, kind string) (out []SystemEmailTemplate, err error) {
+// ListSystemEmailTemplates returns stored templates optionally filtered by scope, kind, or language.
+// Passing lang="" returns all languages; passing "default" returns only language-agnostic fallback rows.
+func (d *SQLDirectory) ListSystemEmailTemplates(scopeType string, scopeID int64, kind, lang string) (out []SystemEmailTemplate, err error) {
+	clauses, args, ok := buildSystemTemplateListFilter(scopeType, scopeID, kind, lang)
+	if !ok {
+		return nil, ErrInvalidSystemEmailTemplate
+	}
+	rows, err := d.db.Query(
+		`SELECT id, scope_type, scope_id, kind, lang, enabled, subject_template, html_template, text_template, updated_by, updated_at
+		   FROM system_email_templates
+		  WHERE `+strings.Join(clauses, " AND ")+`
+		  ORDER BY kind, scope_type, scope_id, lang`,
+		args...,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer closeRows(rows, &err)
+	for rows.Next() {
+		var t SystemEmailTemplate
+		var enabled int
+		if err := rows.Scan(&t.ID, &t.ScopeType, &t.ScopeID, &t.Kind, &t.Lang, &enabled, &t.SubjectTemplate, &t.HTMLTemplate, &t.TextTemplate, &t.UpdatedBy, &t.UpdatedAt); err != nil {
+			return nil, err
+		}
+		t.Enabled = enabled != 0
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+func buildSystemTemplateListFilter(scopeType string, scopeID int64, kind, lang string) ([]string, []any, bool) {
 	clauses := []string{"1=1"}
 	var args []any
 	if s := strings.ToLower(strings.TrimSpace(scopeType)); s != "" {
@@ -327,39 +388,28 @@ func (d *SQLDirectory) ListSystemEmailTemplates(scopeType string, scopeID int64,
 		clauses = append(clauses, "kind = ?")
 		args = append(args, k)
 	}
-	rows, err := d.db.Query(
-		`SELECT id, scope_type, scope_id, kind, enabled, subject_template, html_template, text_template, updated_by, updated_at
-		   FROM system_email_templates
-		  WHERE `+strings.Join(clauses, " AND ")+`
-		  ORDER BY kind, scope_type, scope_id`,
-		args...,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer closeRows(rows, &err)
-	for rows.Next() {
-		var t SystemEmailTemplate
-		var enabled int
-		if err := rows.Scan(&t.ID, &t.ScopeType, &t.ScopeID, &t.Kind, &enabled, &t.SubjectTemplate, &t.HTMLTemplate, &t.TextTemplate, &t.UpdatedBy, &t.UpdatedAt); err != nil {
-			return nil, err
+	if l := strings.TrimSpace(lang); l != "" {
+		normLang, ok := NormalizeSystemTemplateLang(l)
+		if !ok {
+			return nil, nil, false
 		}
-		t.Enabled = enabled != 0
-		out = append(out, t)
+		clauses = append(clauses, "lang = ?")
+		args = append(args, normLang)
 	}
-	return out, rows.Err()
+	return clauses, args, true
 }
 
-// DeleteSystemEmailTemplate deletes a scoped template override.
-func (d *SQLDirectory) DeleteSystemEmailTemplate(scopeType string, scopeID int64, kind string) (bool, error) {
+// DeleteSystemEmailTemplate deletes a scoped and localized template override.
+func (d *SQLDirectory) DeleteSystemEmailTemplate(scopeType string, scopeID int64, kind, lang string) (bool, error) {
 	scopeType = strings.ToLower(strings.TrimSpace(scopeType))
 	kind = strings.ToLower(strings.TrimSpace(kind))
-	if !IsValidSystemTemplateScope(scopeType, scopeID) || !IsValidSystemTemplateKind(kind) {
+	normLang, langOK := NormalizeSystemTemplateLang(lang)
+	if !langOK || !IsValidSystemTemplateScope(scopeType, scopeID) || !IsValidSystemTemplateKind(kind) {
 		return false, ErrInvalidSystemEmailTemplate
 	}
 	res, err := d.db.Exec(
-		`DELETE FROM system_email_templates WHERE scope_type = ? AND scope_id = ? AND kind = ?`,
-		scopeType, scopeID, kind,
+		`DELETE FROM system_email_templates WHERE scope_type = ? AND scope_id = ? AND kind = ? AND lang = ?`,
+		scopeType, scopeID, kind, normLang,
 	)
 	if err != nil {
 		return false, err
@@ -368,11 +418,22 @@ func (d *SQLDirectory) DeleteSystemEmailTemplate(scopeType string, scopeID int64
 	return n > 0, err
 }
 
+func (d *SQLDirectory) getTemplateWithLangFallback(scopeType string, scopeID int64, kind, lang string) (SystemEmailTemplate, bool, error) {
+	if lang != "" {
+		if tpl, ok, err := d.GetSystemEmailTemplate(scopeType, scopeID, kind, lang); err != nil || ok {
+			return tpl, ok, err
+		}
+	}
+	return d.GetSystemEmailTemplate(scopeType, scopeID, kind, SystemTemplateLangDefault)
+}
+
 // ResolveSystemEmailTemplate resolves the winning template override along
-// domain alias -> canonical domain -> organization -> global.
-func (d *SQLDirectory) ResolveSystemEmailTemplate(domain, kind string) (SystemEmailTemplate, bool, error) {
+// domain alias -> canonical domain -> organization -> global, checking the
+// requested language before the language-agnostic fallback at each scope.
+func (d *SQLDirectory) ResolveSystemEmailTemplate(domain, kind, lang string) (SystemEmailTemplate, bool, error) {
 	kind = strings.ToLower(strings.TrimSpace(kind))
-	if !IsValidSystemTemplateKind(kind) {
+	normLang, langOK := NormalizeSystemTemplateLang(lang)
+	if !langOK || !IsValidSystemTemplateKind(kind) {
 		return SystemEmailTemplate{}, false, ErrInvalidSystemEmailTemplate
 	}
 	domID, orgID, _, foundDom, err := d.lookupBrandingDomainRow(domain)
@@ -380,16 +441,16 @@ func (d *SQLDirectory) ResolveSystemEmailTemplate(domain, kind string) (SystemEm
 		return SystemEmailTemplate{}, false, err
 	}
 	if foundDom {
-		if tpl, ok, tErr := d.GetSystemEmailTemplate(BrandingScopeDomain, domID, kind); tErr != nil || ok {
+		if tpl, ok, tErr := d.getTemplateWithLangFallback(BrandingScopeDomain, domID, kind, normLang); tErr != nil || ok {
 			return tpl, ok, tErr
 		}
 		if orgID > 0 {
-			if tpl, ok, oErr := d.GetSystemEmailTemplate(BrandingScopeOrg, orgID, kind); oErr != nil || ok {
+			if tpl, ok, oErr := d.getTemplateWithLangFallback(BrandingScopeOrg, orgID, kind, normLang); oErr != nil || ok {
 				return tpl, ok, oErr
 			}
 		}
 	}
-	return d.GetSystemEmailTemplate(BrandingScopeGlobal, 0, kind)
+	return d.getTemplateWithLangFallback(BrandingScopeGlobal, 0, kind, normLang)
 }
 
 // GetSystemEmailSettings reads global system email settings or defaults.

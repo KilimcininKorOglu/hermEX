@@ -11,11 +11,54 @@ import (
 // TemplateDirectory is the narrow directory surface needed to resolve branding and templates.
 type TemplateDirectory interface {
 	GetEffectiveDomainBranding(domain string) (directory.DomainBranding, bool, error)
-	ResolveSystemEmailTemplate(domain, kind string) (directory.SystemEmailTemplate, bool, error)
+	ResolveSystemEmailTemplate(domain, kind, lang string) (directory.SystemEmailTemplate, bool, error)
 }
 
-// ResolveForDomain loads effective branding and resolved template set for a domain and kind.
-func ResolveForDomain(dir TemplateDirectory, domain, kind string) (BrandingData, TemplateSet, error) {
+type domainDefaultsDirectory interface {
+	ListDomains() ([]directory.DomainInfo, error)
+	EffectiveUserDefaults(domainID int64) (directory.ResolvedUserDefaults, error)
+}
+
+// ResolveRecipientLang returns the recipient's preferred template language ("tr" or "en")
+// using user preferences, then domain create defaults, falling back to "en".
+func ResolveRecipientLang(dir any, email string) string {
+	if ps, ok := dir.(directory.UserPrefsStore); ok {
+		if prefs, found, err := ps.GetUserPrefs(email); err == nil && found {
+			if raw := strings.TrimSpace(prefs.Lang); raw != "" {
+				return normalizeAlertLang(raw)
+			}
+		}
+	}
+	if dd, ok := dir.(domainDefaultsDirectory); ok {
+		if raw := lookupDomainDefaultLang(dd, directory.AddressDomain(email)); raw != "" {
+			return normalizeAlertLang(raw)
+		}
+	}
+	return directory.SystemTemplateLangEN
+}
+
+func lookupDomainDefaultLang(dd domainDefaultsDirectory, dom string) string {
+	if dom == "" {
+		return ""
+	}
+	domains, err := dd.ListDomains()
+	if err != nil {
+		return ""
+	}
+	for i := range domains {
+		if strings.EqualFold(domains[i].Name, dom) {
+			if rd, dErr := dd.EffectiveUserDefaults(domains[i].ID); dErr == nil {
+				return strings.TrimSpace(rd.Lang)
+			}
+			return ""
+		}
+	}
+	return ""
+}
+
+// ResolveForDomain loads effective branding and resolved template set for a domain, kind, and language.
+func ResolveForDomain(dir TemplateDirectory, domain, kind, lang string) (BrandingData, TemplateSet, error) {
+	normLang := normalizeAlertLang(lang)
 	var brand directory.DomainBranding
 	var tpl directory.SystemEmailTemplate
 	var foundTpl bool
@@ -27,20 +70,21 @@ func ResolveForDomain(dir TemplateDirectory, domain, kind string) (BrandingData,
 		if hasBrand {
 			brand = b
 		}
-		t, hasTpl, tErr := dir.ResolveSystemEmailTemplate(domain, kind)
+		t, hasTpl, tErr := dir.ResolveSystemEmailTemplate(domain, kind, normLang)
 		if tErr != nil {
 			return BrandingData{}, TemplateSet{}, tErr
 		}
 		tpl = t
 		foundTpl = hasTpl
 	}
-	return FromDirectoryBranding(brand), ResolveTemplateSet(kind, tpl, foundTpl), nil
+	return FromDirectoryBranding(brand), ResolveTemplateSetForLang(kind, normLang, tpl, foundTpl), nil
 }
 
 // RenderOOF renders an out-of-office auto-reply using domain branding and template override.
 func RenderOOF(dir TemplateDirectory, selfAddr, sender, subject, body string, when time.Time) (RenderedEmail, bool, error) {
 	dom := addrDomain(selfAddr)
-	brand, set, err := ResolveForDomain(dir, dom, directory.SystemTemplateOOF)
+	lang := ResolveRecipientLang(dir, selfAddr)
+	brand, set, err := ResolveForDomain(dir, dom, directory.SystemTemplateOOF, lang)
 	if err != nil {
 		return RenderedEmail{}, false, err
 	}
@@ -64,7 +108,8 @@ func RenderOOF(dir TemplateDirectory, selfAddr, sender, subject, body string, wh
 // RenderQuarantine renders the quarantine summary digest email.
 func RenderQuarantine(dir TemplateDirectory, email string, items []QuarantineItem, expiry, when time.Time, baseURL string) (RenderedEmail, bool, error) {
 	dom := addrDomain(email)
-	brand, set, err := ResolveForDomain(dir, dom, directory.SystemTemplateQuarantine)
+	lang := ResolveRecipientLang(dir, email)
+	brand, set, err := ResolveForDomain(dir, dom, directory.SystemTemplateQuarantine, lang)
 	if err != nil {
 		return RenderedEmail{}, false, err
 	}
@@ -88,7 +133,8 @@ func RenderQuarantine(dir TemplateDirectory, email string, items []QuarantineIte
 // RenderWelcome renders a welcome message for a newly provisioned mailbox.
 func RenderWelcome(dir TemplateDirectory, userEmail, userName, webmailURL string, when time.Time) (RenderedEmail, bool, error) {
 	dom := addrDomain(userEmail)
-	brand, set, err := ResolveForDomain(dir, dom, directory.SystemTemplateWelcome)
+	lang := ResolveRecipientLang(dir, userEmail)
+	brand, set, err := ResolveForDomain(dir, dom, directory.SystemTemplateWelcome, lang)
 	if err != nil {
 		return RenderedEmail{}, false, err
 	}
@@ -113,7 +159,8 @@ func RenderWelcome(dir TemplateDirectory, userEmail, userName, webmailURL string
 // RenderQuotaWarning renders a mailbox quota warning email.
 func RenderQuotaWarning(dir TemplateDirectory, userEmail, userName, webmailURL, quotaKind string, usedBytes, limitBytes int64, pct, thresholdPct int, when time.Time) (RenderedEmail, bool, error) {
 	dom := addrDomain(userEmail)
-	brand, set, err := ResolveForDomain(dir, dom, directory.SystemTemplateQuotaWarn)
+	lang := ResolveRecipientLang(dir, userEmail)
+	brand, set, err := ResolveForDomain(dir, dom, directory.SystemTemplateQuotaWarn, lang)
 	if err != nil {
 		return RenderedEmail{}, false, err
 	}
@@ -128,12 +175,7 @@ func RenderQuotaWarning(dir TemplateDirectory, userEmail, userName, webmailURL, 
 	if base != "" {
 		storageURL = base + "/storage"
 	}
-	severity := "warning"
-	if thresholdPct >= 95 {
-		severity = "critical"
-	} else if thresholdPct >= 90 {
-		severity = "high"
-	}
+	severity := quotaSeverity(thresholdPct)
 	data := TemplateData{
 		Branding:         brand,
 		UserName:         userName,
@@ -141,16 +183,54 @@ func RenderQuotaWarning(dir TemplateDirectory, userEmail, userName, webmailURL, 
 		Domain:           dom,
 		WebmailURL:       base,
 		StorageURL:       storageURL,
-		Severity:         severity,
+		Severity:         formatSeverityLabel(severity, lang),
 		UsedDisplay:      formatBytes(usedBytes),
 		LimitDisplay:     formatBytes(limitBytes),
 		Percent:          pct,
 		ThresholdPercent: thresholdPct,
-		QuotaKind:        quotaKind,
+		QuotaKind:        formatQuotaKindLabel(quotaKind, lang),
 		Date:             when.UTC().Format(dateLayout),
 	}
 	out, err := Render(set, data)
 	return out, err == nil, err
+}
+
+func quotaSeverity(thresholdPct int) string {
+	if thresholdPct >= 95 {
+		return "critical"
+	}
+	if thresholdPct >= 90 {
+		return "high"
+	}
+	return "warning"
+}
+
+func formatSeverityLabel(severity, lang string) string {
+	if lang != directory.SystemTemplateLangTR {
+		return severity
+	}
+	switch severity {
+	case "critical":
+		return "kritik"
+	case "high":
+		return "yüksek"
+	default:
+		return "uyarı"
+	}
+}
+
+func formatQuotaKindLabel(kind, lang string) string {
+	if lang != directory.SystemTemplateLangTR {
+		return kind
+	}
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "receive":
+		return "alım"
+	case "warning", "":
+		return "uyarı"
+	default:
+		return kind
+	}
 }
 
 // SecurityAlertInput carries the event fields rendered into a localized security alert email.
@@ -173,7 +253,11 @@ type SecurityAlertInput struct {
 // domain overrides when present or the built-in TR/EN defaults otherwise.
 func RenderSecurityAlert(dir TemplateDirectory, in SecurityAlertInput) (RenderedEmail, bool, error) {
 	dom := addrDomain(in.UserEmail)
-	lang := normalizeAlertLang(in.Lang)
+	lang := in.Lang
+	if strings.TrimSpace(lang) == "" {
+		lang = ResolveRecipientLang(dir, in.UserEmail)
+	}
+	lang = normalizeAlertLang(lang)
 	brand, set, err := resolveSecurityAlertTemplate(dir, dom, lang)
 	if err != nil {
 		return RenderedEmail{}, false, err
@@ -216,7 +300,7 @@ func resolveSecurityAlertTemplate(dir TemplateDirectory, dom, lang string) (Bran
 		if hasBrand {
 			brand = b
 		}
-		t, hasTpl, tErr := dir.ResolveSystemEmailTemplate(dom, directory.SystemTemplateSecurityAlert)
+		t, hasTpl, tErr := dir.ResolveSystemEmailTemplate(dom, directory.SystemTemplateSecurityAlert, lang)
 		if tErr != nil {
 			return BrandingData{}, TemplateSet{}, tErr
 		}
@@ -378,17 +462,24 @@ func formatAlertReasonLabel(reason, lang string) string {
 	}
 }
 
-// Preview renders sample output using branding and optional unsaved template text.
-func Preview(dir TemplateDirectory, domain, kind, subjectTpl, htmlTpl, textTpl string) (RenderedEmail, error) {
-	brand, _, err := ResolveForDomain(dir, domain, kind)
+// Preview renders sample output using branding, language defaults, and optional unsaved template text.
+func Preview(dir TemplateDirectory, domain, kind, lang, subjectTpl, htmlTpl, textTpl string) (RenderedEmail, error) {
+	if !directory.IsValidSystemTemplateLang(lang) {
+		return RenderedEmail{}, fmt.Errorf("%w: unsupported language %q", ErrUnsafeTemplate, lang)
+	}
+	renderLang := directory.SystemTemplateLangEN
+	if strings.EqualFold(strings.TrimSpace(lang), directory.SystemTemplateLangTR) {
+		renderLang = directory.SystemTemplateLangTR
+	}
+	brand, _, err := ResolveForDomain(dir, domain, kind, renderLang)
 	if err != nil {
 		return RenderedEmail{}, err
 	}
-	if err := ValidateTemplate(kind, subjectTpl, htmlTpl, textTpl); err != nil {
+	if err := ValidateTemplateForLang(kind, lang, subjectTpl, htmlTpl, textTpl); err != nil {
 		return RenderedEmail{}, err
 	}
-	set := effectiveTemplateSet(kind, subjectTpl, htmlTpl, textTpl)
-	data := SampleData(kind)
+	set := effectiveTemplateSetForLang(kind, renderLang, subjectTpl, htmlTpl, textTpl)
+	data := SampleDataForLang(kind, renderLang)
 	data.Branding = brand
 	if strings.TrimSpace(domain) != "" {
 		data.Domain = domain

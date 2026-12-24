@@ -141,7 +141,7 @@ func TestSystemEmailTemplatesAndQuotaState(t *testing.T) {
 		SubjectTemplate: "Org Welcome", HTMLTemplate: "<p>Org</p>", TextTemplate: "Org",
 	})
 	mustNoErr(t, "upsert org welcome", err)
-	resolved, ok, err := d.ResolveSystemEmailTemplate("tpl-alias.test", SystemTemplateWelcome)
+	resolved, ok, err := d.ResolveSystemEmailTemplate("tpl-alias.test", SystemTemplateWelcome, "")
 	mustNoErr(t, "resolve org via alias", err)
 	wantEq(t, "resolved org found", ok, true)
 	wantEq(t, "resolved org subject", resolved.SubjectTemplate, "Org Welcome")
@@ -151,10 +151,12 @@ func TestSystemEmailTemplatesAndQuotaState(t *testing.T) {
 		SubjectTemplate: "Domain Welcome", HTMLTemplate: "<p>Domain</p>", TextTemplate: "Domain",
 	})
 	mustNoErr(t, "upsert domain welcome", err)
-	resolved, ok, err = d.ResolveSystemEmailTemplate("tpl-alias.test", SystemTemplateWelcome)
+	resolved, ok, err = d.ResolveSystemEmailTemplate("tpl-alias.test", SystemTemplateWelcome, "")
 	mustNoErr(t, "resolve domain via alias", err)
 	wantEq(t, "resolved domain found", ok, true)
 	wantEq(t, "resolved domain subject", resolved.SubjectTemplate, "Domain Welcome")
+
+	assertSystemTemplateLangPrecedence(t, d, domID)
 
 	badTpl := SystemEmailTemplate{
 		ScopeType: BrandingScopeGlobal, ScopeID: 0, Kind: SystemTemplateOOF, Enabled: true,
@@ -205,4 +207,44 @@ func TestSystemEmailTemplatesAndQuotaState(t *testing.T) {
 	if !strings.Contains(resolved.SubjectTemplate, "Domain") {
 		t.Fatal("unexpected resolved subject")
 	}
+}
+
+func assertSystemTemplateLangPrecedence(t *testing.T, d *SQLDirectory, domID int64) {
+	t.Helper()
+	if _, err := d.UpsertSystemEmailTemplate(SystemEmailTemplate{
+		ScopeType: BrandingScopeDomain, ScopeID: domID, Kind: SystemTemplateWelcome, Lang: "tr", Enabled: true,
+		SubjectTemplate: "Domain Hoş Geldiniz", HTMLTemplate: "<p>TR</p>", TextTemplate: "TR",
+	}); err != nil {
+		t.Fatalf("upsert domain TR welcome: %v", err)
+	}
+	if _, err := d.UpsertSystemEmailTemplate(SystemEmailTemplate{
+		ScopeType: BrandingScopeDomain, ScopeID: domID, Kind: SystemTemplateWelcome, Lang: "en", Enabled: true,
+		SubjectTemplate: "Domain EN Welcome", HTMLTemplate: "<p>EN</p>", TextTemplate: "EN",
+	}); err != nil {
+		t.Fatalf("upsert domain EN welcome: %v", err)
+	}
+	if _, err := d.UpsertSystemEmailTemplate(SystemEmailTemplate{
+		ScopeType: BrandingScopeDomain, ScopeID: domID, Kind: SystemTemplateWelcome, Lang: "de", Enabled: true,
+		SubjectTemplate: "Bad Lang", HTMLTemplate: "<p>DE</p>", TextTemplate: "DE",
+	}); !errors.Is(err, ErrInvalidSystemEmailTemplate) {
+		t.Fatalf("invalid lang err = %v, want ErrInvalidSystemEmailTemplate", err)
+	}
+	resTR, ok, err := d.ResolveSystemEmailTemplate("tpl-alias.test", SystemTemplateWelcome, "tr")
+	mustNoErr(t, "resolve TR", err)
+	wantEq(t, "TR found", ok, true)
+	wantEq(t, "TR subject", resTR.SubjectTemplate, "Domain Hoş Geldiniz")
+	resEN, ok, err := d.ResolveSystemEmailTemplate("tpl-alias.test", SystemTemplateWelcome, "en")
+	mustNoErr(t, "resolve EN", err)
+	wantEq(t, "EN found", ok, true)
+	wantEq(t, "EN subject", resEN.SubjectTemplate, "Domain EN Welcome")
+	deleted, err := d.DeleteSystemEmailTemplate(BrandingScopeDomain, domID, SystemTemplateWelcome, "tr")
+	mustNoErr(t, "delete TR", err)
+	wantEq(t, "TR deleted", deleted, true)
+	resFallback, ok, err := d.ResolveSystemEmailTemplate("tpl-alias.test", SystemTemplateWelcome, "tr")
+	mustNoErr(t, "resolve TR fallback", err)
+	wantEq(t, "TR fallback found", ok, true)
+	wantEq(t, "TR fell back to domain default", resFallback.SubjectTemplate, "Domain Welcome")
+	enRows, err := d.ListSystemEmailTemplates(BrandingScopeDomain, domID, SystemTemplateWelcome, "en")
+	mustNoErr(t, "list EN", err)
+	wantEq(t, "EN row preserved", len(enRows), 1)
 }

@@ -1,7 +1,7 @@
 {
   "whitelabel": {
     "pageTitle": "Sistem E-posta Şablonları",
-    "pageDesc": "Kurum ve domain kalıtımı ile OOF, karantina özeti, hoş geldiniz ve kota uyarı HTML/metin şablonlarını özelleştirin.",
+    "pageDesc": "Kurum ve domain kalıtımı ile OOF, karantina özeti, hoş geldiniz, kota uyarısı ve güvenlik uyarısı HTML/metin şablonlarını dil bazlı özelleştirin.",
     "orgTitle": "Kurum white-label teması",
     "orgDesc": "Bu kuruma bağlı tüm domain'lerin domain düzeyinde ezilmediği sürece devraldığı varsayılan tema ayarları.",
     "faviconURL": "Favicon URL",
@@ -66,18 +66,23 @@
     "scopeDomain": "Domain",
     "scopeID": "Kapsam ID",
     "templateKind": "Şablon türü",
+    "lang": "Dil",
+    "langDefault": "Varsayılan (tüm diller)",
+    "langTR": "Türkçe (tr)",
+    "langEN": "İngilizce (en)",
     "enabled": "Etkin",
     "subjectTemplate": "Konu şablonu",
     "htmlTemplate": "HTML şablonu",
     "textTemplate": "Düz metin şablonu",
     "saveTemplate": "Şablonu kaydet",
-    "templateInvalid": "Şablon reddedildi: sözdizimi, aktif HTML etiketleri veya uzunluk sınırlarını kontrol edin.",
+    "templateInvalid": "Şablon reddedildi: sözdizimi, dil, aktif HTML etiketleri veya uzunluk sınırlarını kontrol edin.",
     "listTitle": "Kayıtlı override şablonları",
-    "listDesc": "Öncelik sırası: domain alias -> canonical domain -> kurum -> global -> varsayılan şablon.",
+    "listDesc": "Öncelik sırası: domain (dil -> varsayılan) -> kurum (dil -> varsayılan) -> global (dil -> varsayılan) -> yerleşik şablon.",
     "noTemplates": "Kayıtlı özel şablon yok.",
     "loadFailed": "Sistem e-posta şablonları yüklenemedi.",
     "yes": "Evet",
     "no": "Hayır",
+    "edit": "Düzenle",
     "delete": "Sil"
   }
 }

@@ -528,6 +528,23 @@ func assertJSONHasKeys(t *testing.T, label, raw string, keys ...string) {
 	}
 }
 
+func assertMCPLangTemplates(e *contractEnv, orgID int64) {
+	e.t.Helper()
+	e.callOK("set_system_email_template", map[string]any{"scope_type": "org", "scope_id": orgID, "kind": "security_alert", "lang": "tr", "enabled": true, "subject_template": "TR Güvenlik {{.Reason}}", "html_template": "<p>TR {{.Reason}}</p>", "text_template": "TR {{.Reason}}"})
+	e.callOK("set_system_email_template", map[string]any{"scope_type": "org", "scope_id": orgID, "kind": "security_alert", "lang": "en", "enabled": true, "subject_template": "EN Security {{.Reason}}", "html_template": "<p>EN {{.Reason}}</p>", "text_template": "EN {{.Reason}}"})
+	listTR := e.callOK("list_system_email_templates", map[string]any{"scope_type": "org", "scope_id": orgID, "lang": "tr"})
+	if !strings.Contains(listTR, "TR Güvenlik") || strings.Contains(listTR, "EN Security") {
+		e.t.Fatalf("unexpected MCP TR template list: %s", listTR)
+	}
+	e.callOK("show_system_email_template", map[string]any{"scope_type": "org", "scope_id": orgID, "kind": "security_alert", "lang": "tr"})
+	prevTR := e.callOK("preview_system_email_template", map[string]any{"domain": "contract.test", "kind": "security_alert", "lang": "tr"})
+	if !strings.Contains(prevTR, "Güvenlik uyarısı:") || !strings.Contains(prevTR, "Yeni cihazdan giriş") {
+		e.t.Fatalf("unexpected MCP TR preview: %s", prevTR)
+	}
+	e.callOK("delete_system_email_template", map[string]any{"scope_type": "org", "scope_id": orgID, "kind": "security_alert", "lang": "tr"})
+	e.callOK("delete_system_email_template", map[string]any{"scope_type": "org", "scope_id": orgID, "kind": "security_alert", "lang": "en"})
+}
+
 func TestMCPContractAllTools(t *testing.T) {
 	env := newContractEnv(t)
 	tok, meta, err := env.dir.CreateMCPToken(env.sysID, "ContractRW", directory.MCPScopeReadWrite, 0)
@@ -982,6 +999,7 @@ func (e *contractEnv) runDirectoryToolContracts() {
 	e.callOK("reset_quota_warning_state", map[string]any{"email": "alice@contract.test"})
 	e.callOK("delete_quota_warning_policy", map[string]any{"scope_type": "org", "scope_id": wlOrgID})
 	e.callOK("set_system_email_template", map[string]any{"scope_type": "org", "scope_id": wlOrgID, "kind": "welcome", "enabled": true, "subject_template": "Welcome {{.UserName}}", "html_template": "<p>Hi {{.UserName}}</p>", "text_template": "Hi {{.UserName}}"})
+	assertMCPLangTemplates(e, wlOrgID)
 	e.callOK("list_system_email_templates", map[string]any{"scope_type": "org", "scope_id": wlOrgID})
 	e.callOK("show_system_email_template", map[string]any{"scope_type": "org", "scope_id": wlOrgID, "kind": "welcome"})
 	e.callOK("preview_system_email_template", map[string]any{"domain": "contract.test", "kind": "welcome"})

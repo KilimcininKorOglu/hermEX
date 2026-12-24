@@ -108,6 +108,7 @@ def main() -> int:
 
     uploaded = False
     tpl_saved = False
+    lang_tpls_saved: list[str] = []
     try:
         # 1. Hostile SVG upload must be rejected (400).
         bad_code, _, _ = req_raw(
@@ -168,13 +169,44 @@ def main() -> int:
         assert pv_code == 200 and "Alice Kaya" in pv_body.get("Subject", ""), f"preview failed: {pv_code} {pv_body}"
         print("[PASS] 6. System email template saved and previewed")
 
-        # 6. Admin UI page renders cleanly.
+        # 6. Admin UI page renders cleanly with language controls.
         ui_code, _, ui_body = req_raw(admin_op, "GET", f"{args.admin_url.rstrip('/')}/admin/ui/email-templates")
-        assert ui_code == 200 and b"email-templates/settings" in ui_body, f"UI page failed: {ui_code}"
-        print("[PASS] 7. Admin UI email templates page rendered")
-        print("[PASS] 8. All white-label and template E2E checks passed")
+        assert ui_code == 200 and b"email-templates/settings" in ui_body and b'name="lang"' in ui_body, f"UI page failed: {ui_code}"
+        print("[PASS] 7. Admin UI email templates page rendered with lang selector")
+
+        # 7. Per-language security_alert overrides (TR/EN isolation + invalid lang rejection).
+        bad_lang_tpl = {
+            "scope_type": "domain", "scope_id": dom_id, "kind": "security_alert", "lang": "de", "enabled": True,
+            "subject_template": "Bad", "html_template": "<p>Bad</p>", "text_template": "Bad",
+        }
+        bl_code, _ = req_json(admin_op, "PUT", f"{args.admin_url.rstrip('/')}/admin/email-templates", bad_lang_tpl, hdrs)
+        assert bl_code == 400, f"expected 400 for unsupported lang, got {bl_code}"
+        for lang, subj in (("tr", "TR E2E Güvenlik {{.Reason}}"), ("en", "EN E2E Security {{.Reason}}")):
+            payload = {
+                "scope_type": "domain", "scope_id": dom_id, "kind": "security_alert", "lang": lang, "enabled": True,
+                "subject_template": subj, "html_template": f"<p>{lang.upper()} {{{{.Reason}}}}</p>", "text_template": f"{lang.upper()} {{{{.Reason}}}}",
+            }
+            sc, sb = req_json(admin_op, "PUT", f"{args.admin_url.rstrip('/')}/admin/email-templates", payload, hdrs)
+            assert sc == 200, f"save {lang} security_alert failed: {sc} {sb}"
+            lang_tpls_saved.append(lang)
+        lt_code, lt_body = req_json(admin_op, "GET", f"{args.admin_url.rstrip('/')}/admin/email-templates?scope_type=domain&scope_id={dom_id}&kind=security_alert&lang=tr", headers=hdrs)
+        assert lt_code == 200 and len(lt_body) == 1 and lt_body[0].get("lang") == "tr", f"list tr failed: {lt_code} {lt_body}"
+        pt_code, pt_body = req_json(
+            admin_op, "POST", f"{args.admin_url.rstrip('/')}/admin/email-templates/preview",
+            {"domain": args.domain, "kind": "security_alert", "lang": "tr"}, hdrs,
+        )
+        pt_subj = str(pt_body.get("Subject", ""))
+        assert pt_code == 200 and "Güvenlik uyarısı:" in pt_subj and "Yeni cihazdan giriş" in pt_subj, f"TR preview failed: {pt_code} {pt_body}"
+        req_raw(admin_op, "DELETE", f"{args.admin_url.rstrip('/')}/admin/email-templates/domain/{dom_id}/security_alert?lang=tr", headers=hdrs)
+        lang_tpls_saved.remove("tr")
+        le_code, le_body = req_json(admin_op, "GET", f"{args.admin_url.rstrip('/')}/admin/email-templates?scope_type=domain&scope_id={dom_id}&kind=security_alert&lang=en", headers=hdrs)
+        assert le_code == 200 and len(le_body) == 1 and le_body[0].get("lang") == "en", f"EN should remain after deleting TR: {le_code} {le_body}"
+        print("[PASS] 8. Per-language security_alert TR/EN overrides verified")
+        print("[PASS] 9. All white-label and template E2E checks passed")
         return 0
     finally:
+        for lang in list(lang_tpls_saved):
+            req_raw(admin_op, "DELETE", f"{args.admin_url.rstrip('/')}/admin/email-templates/domain/{dom_id}/security_alert?lang={lang}", headers=hdrs)
         if tpl_saved:
             req_raw(admin_op, "DELETE", f"{args.admin_url.rstrip('/')}/admin/email-templates/domain/{dom_id}/welcome", headers=hdrs)
         if uploaded:

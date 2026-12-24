@@ -1,6 +1,7 @@
 package systpl
 
 import (
+	"strings"
 	"time"
 
 	"hermex/internal/directory"
@@ -43,8 +44,35 @@ const htmlLayoutEnd = `
 </body>
 </html>`
 
-// DefaultTemplate returns the built-in responsive HTML/text template set for kind.
+const htmlLayoutEndTR = `
+</td></tr>
+<tr><td style="padding:16px 24px;background:#f1f5f9;font-size:12px;color:#64748b;border-top:1px solid #e2e8f0;">
+<div>{{.Branding.FooterText}}</div>
+{{if .Branding.LegalNotice}}<div style="margin-top:4px;">{{.Branding.LegalNotice}}</div>{{end}}
+<div style="margin-top:6px;">
+{{if .Branding.PrivacyURL}}<a href="{{.Branding.PrivacyURL}}" style="color:{{.Branding.AccentColor}};margin-right:12px;">Gizlilik</a>{{end}}
+{{if .Branding.TermsURL}}<a href="{{.Branding.TermsURL}}" style="color:{{.Branding.AccentColor}};margin-right:12px;">Koşullar</a>{{end}}
+{{if .Branding.SupportURL}}<a href="{{.Branding.SupportURL}}" style="color:{{.Branding.AccentColor}};">Destek</a>{{end}}
+</div>
+</td></tr>
+</table>
+</body>
+</html>`
+
+// DefaultTemplate returns the built-in English HTML/text template set for kind.
 func DefaultTemplate(kind string) TemplateSet {
+	return DefaultTemplateForLang(kind, directory.SystemTemplateLangEN)
+}
+
+// DefaultTemplateForLang returns the built-in template set localized for lang ("tr" or "en").
+func DefaultTemplateForLang(kind, lang string) TemplateSet {
+	if strings.EqualFold(strings.TrimSpace(lang), directory.SystemTemplateLangTR) {
+		return defaultTemplateTR(kind)
+	}
+	return defaultTemplateEN(kind)
+}
+
+func defaultTemplateEN(kind string) TemplateSet {
 	switch kind {
 	case directory.SystemTemplateOOF:
 		return TemplateSet{
@@ -95,21 +123,79 @@ func DefaultTemplate(kind string) TemplateSet {
 			Text: "Hello {{.UserName}},\n\nYour mailbox {{.UserEmail}} is at {{.Percent}}% of its {{.QuotaKind}} quota ({{.UsedDisplay}} / {{.LimitDisplay}}, threshold {{.ThresholdPercent}}%, level {{.Severity}}).\nPlease archive or delete older messages and large attachments.\n{{if .StorageURL}}Storage Assistant: {{.StorageURL}}\n{{else if .WebmailURL}}Webmail: {{.WebmailURL}}\n{{end}}",
 		}
 	case directory.SystemTemplateSecurityAlert:
-		return DefaultTemplateForLang(kind, "en")
+		return securityAlertTemplateEN()
 	default:
 		return TemplateSet{Kind: kind, Enabled: false}
 	}
 }
 
-// DefaultTemplateForLang returns the built-in template set localized for lang ("tr" or "en").
-func DefaultTemplateForLang(kind, lang string) TemplateSet {
-	if kind != directory.SystemTemplateSecurityAlert {
-		return DefaultTemplate(kind)
-	}
-	if lang == "tr" {
+func defaultTemplateTR(kind string) TemplateSet {
+	switch kind {
+	case directory.SystemTemplateOOF:
+		return TemplateSet{
+			Kind:    kind,
+			Enabled: true,
+			Subject: `{{.Subject}}`,
+			HTML:    htmlLayoutStartTR + `<h2 style="margin:0 0 12px;font-size:18px;">Otomatik Yanıt</h2><p style="margin:0;">{{nl2br .OOFMessage}}</p>` + htmlLayoutEndTR,
+			Text:    "{{.OOFMessage}}\n\n-- \n{{.Branding.FooterText}}",
+		}
+	case directory.SystemTemplateQuarantine:
+		return quarantineTemplateTR()
+	case directory.SystemTemplateWelcome:
+		return welcomeTemplateTR()
+	case directory.SystemTemplateQuotaWarn:
+		return quotaWarningTemplateTR()
+	case directory.SystemTemplateSecurityAlert:
 		return securityAlertTemplateTR()
+	default:
+		return TemplateSet{Kind: kind, Enabled: false}
 	}
-	return securityAlertTemplateEN()
+}
+
+func quarantineTemplateTR() TemplateSet {
+	return TemplateSet{
+		Kind:    directory.SystemTemplateQuarantine,
+		Enabled: true,
+		Subject: `Karantina özeti: {{.Count}} yeni ileti`,
+		HTML: htmlLayoutStartTR +
+			`<h2 style="margin:0 0 12px;font-size:18px;">Karantina Özeti</h2>` +
+			`<p>{{.Count}} ileti şüpheli spam olarak İstenmeyen klasörüne taşındı.</p>` +
+			`<table role="presentation" cellpadding="6" cellspacing="0" width="100%" style="border-collapse:collapse;margin:16px 0;font-size:13px;">` +
+			`{{range .Items}}<tr><td style="border-bottom:1px solid #e2e8f0;"><strong>{{.Subject}}</strong><br><span style="color:#64748b;">{{.Sender}} | {{.Date}}</span></td>` +
+			`<td style="border-bottom:1px solid #e2e8f0;text-align:right;white-space:nowrap;"><a href="{{.ReleaseURL}}" style="color:{{$.Branding.AccentColor}};">Kurtar</a></td></tr>{{end}}` +
+			`</table><p style="font-size:12px;color:#64748b;">Kurtarma bağlantıları {{.ExpiryDate}} tarihinde sona erer.</p>` + htmlLayoutEndTR,
+		Text: "{{.Count}} ileti şüpheli spam olarak İstenmeyen klasörüne taşındı.\n\n{{range .Items}}- {{.Subject}} | {{.Sender}} | {{.Date}}\n  Kurtar: {{.ReleaseURL}}\n\n{{end}}Bağlantılar {{.ExpiryDate}} tarihinde sona erer.\n",
+	}
+}
+
+func welcomeTemplateTR() TemplateSet {
+	return TemplateSet{
+		Kind:    directory.SystemTemplateWelcome,
+		Enabled: true,
+		Subject: `{{.Branding.AppName}} uygulamasına hoş geldiniz`,
+		HTML: htmlLayoutStartTR +
+			`<h2 style="margin:0 0 12px;font-size:18px;">Hoş geldiniz, {{.UserName}}</h2>` +
+			`<p><strong>{{.UserEmail}}</strong> posta kutunuz kullanıma hazır.</p>` +
+			`{{if .WebmailURL}}<p><a href="{{.WebmailURL}}" style="display:inline-block;padding:10px 16px;background:{{.Branding.PrimaryColor}};color:#ffffff;text-decoration:none;border-radius:6px;">Webmail'i Aç</a></p>{{end}}` +
+			`<p style="color:#64748b;font-size:13px;">Bu hesabı beklemiyorsanız yöneticinizle iletişime geçin.</p>` + htmlLayoutEndTR,
+		Text: "Hoş geldiniz, {{.UserName}}!\n\n{{.UserEmail}} posta kutunuz kullanıma hazır.\n{{if .WebmailURL}}Webmail: {{.WebmailURL}}\n{{end}}\n-- \n{{.Branding.FooterText}}\n",
+	}
+}
+
+func quotaWarningTemplateTR() TemplateSet {
+	return TemplateSet{
+		Kind:    directory.SystemTemplateQuotaWarn,
+		Enabled: true,
+		Subject: `Posta kutusu depolama uyarısı (%{{.Percent}} dolu)`,
+		HTML: htmlLayoutStartTR +
+			`<h2 style="margin:0 0 12px;font-size:18px;">Posta Kutusu Depolama Uyarısı</h2>` +
+			`<p>Merhaba {{.UserName}}, <strong>{{.UserEmail}}</strong> posta kutunuz {{.QuotaKind}} kotasının <strong>%{{.Percent}}</strong> düzeyine ulaştı.</p>` +
+			`<p>Kullanım: <strong>{{.UsedDisplay}}</strong> / <strong>{{.LimitDisplay}}</strong> (uyarı eşiği: %{{.ThresholdPercent}}, düzey: {{.Severity}}).</p>` +
+			`<p>İleti alımının kesilmemesi için eski iletileri ve büyük ekleri arşivleyin veya silin.</p>` +
+			`{{if .StorageURL}}<p><a href="{{.StorageURL}}" style="display:inline-block;padding:10px 16px;background:{{.Branding.PrimaryColor}};color:#ffffff;text-decoration:none;border-radius:6px;">Depolama Asistanını Aç</a></p>` +
+			`{{else if .WebmailURL}}<p><a href="{{.WebmailURL}}" style="display:inline-block;padding:10px 16px;background:{{.Branding.PrimaryColor}};color:#ffffff;text-decoration:none;border-radius:6px;">Posta Kutusunu Yönet</a></p>{{end}}` + htmlLayoutEndTR,
+		Text: "Merhaba {{.UserName}},\n\n{{.UserEmail}} posta kutunuz {{.QuotaKind}} kotasının %{{.Percent}} düzeyine ulaştı ({{.UsedDisplay}} / {{.LimitDisplay}}, eşik %{{.ThresholdPercent}}, düzey {{.Severity}}).\nİleti alımının kesilmemesi için eski iletileri ve büyük ekleri arşivleyin veya silin.\n{{if .StorageURL}}Depolama Asistanı: {{.StorageURL}}\n{{else if .WebmailURL}}Webmail: {{.WebmailURL}}\n{{end}}",
+	}
 }
 
 func securityAlertTemplateTR() TemplateSet {
@@ -131,7 +217,7 @@ func securityAlertTemplateTR() TemplateSet {
 			`<tr><td style="border-bottom:1px solid #e2e8f0;color:#64748b;">Tarih / Saat</td><td style="border-bottom:1px solid #e2e8f0;">{{.TimeLocal}} ({{.TimeUTC}})</td></tr>` +
 			`</table>` +
 			`<p style="margin:0 0 16px;">Bu işlemi siz yapmadıysanız hemen şifrenizi değiştirin ve tüm oturumları ile token'ları sonlandırın.</p>` +
-			`{{if .SecurityURL}}<p style="margin:0;"><a href="{{.SecurityURL}}" style="display:inline-block;padding:10px 16px;background:{{.Branding.PrimaryColor}};color:#ffffff;text-decoration:none;border-radius:6px;">Güvenlik Merkezini Aç</a></p>{{else}}<p style="margin:0;color:#64748b;font-size:13px;">Webmail &gt; Ayarlar &gt; Güvenlik Merkezi</p>{{end}}` + htmlLayoutEnd,
+			`{{if .SecurityURL}}<p style="margin:0;"><a href="{{.SecurityURL}}" style="display:inline-block;padding:10px 16px;background:{{.Branding.PrimaryColor}};color:#ffffff;text-decoration:none;border-radius:6px;">Güvenlik Merkezini Aç</a></p>{{else}}<p style="margin:0;color:#64748b;font-size:13px;">Webmail &gt; Ayarlar &gt; Güvenlik Merkezi</p>{{end}}` + htmlLayoutEndTR,
 		Text: "Hesabınızda ({{.UserEmail}}) aşağıdaki giriş işlemi güvenlik uyarısı oluşturdu:\n\n" +
 			"Neden: {{.Reason}}\n" +
 			"Uygulama / Protokol: {{.Protocol}}\n" +
@@ -180,10 +266,15 @@ func securityAlertTemplateEN() TemplateSet {
 	}
 }
 
-// SampleData returns deterministic preview and dry-run validation data for kind.
+// SampleData returns deterministic English preview and dry-run validation data for kind.
 func SampleData(kind string) TemplateData {
+	return SampleDataForLang(kind, directory.SystemTemplateLangEN)
+}
+
+// SampleDataForLang returns deterministic preview data localized for lang ("tr" or "en").
+func SampleDataForLang(kind, lang string) TemplateData {
 	now := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
-	return TemplateData{
+	d := TemplateData{
 		Branding: BrandingData{
 			AppName:      "hermEX",
 			PrimaryColor: "#4f46e5",
@@ -224,4 +315,22 @@ func SampleData(kind string) TemplateData {
 		TimeUTC:          "2026-12-20 10:00:00 UTC",
 		SecurityURL:      "https://mail.example.com/settings",
 	}
+	if strings.EqualFold(strings.TrimSpace(lang), directory.SystemTemplateLangTR) {
+		applyTurkishSampleData(&d, now)
+	}
+	return d
+}
+
+func applyTurkishSampleData(d *TemplateData, now time.Time) {
+	d.Branding.LegalNotice = "Örnek yasal bildirim"
+	d.Severity = "uyarı"
+	d.Subject = "Otomatik yanıt: Proje toplantısı"
+	d.OOFMessage = "Pazartesi gününe kadar ofis dışındayım.\nAcil konular için destek ekibiyle iletişime geçin."
+	d.OriginalSubject = "Proje toplantısı"
+	d.Items = []QuarantineItem{{Subject: "Örnek karantina iletisi", Sender: "sender@example.org", Date: now.Format(dateLayout), ReleaseURL: "https://mail.example.com/quarantine/release?t=sample"}}
+	d.QuotaKind = "uyarı"
+	d.AuthMethod = "Şifre"
+	d.Location = "Konum bilinmiyor (harici IP)"
+	d.Reason = "Yeni cihazdan giriş"
+	d.TimeLocal = "20.12.2026 13:00:00 +03"
 }

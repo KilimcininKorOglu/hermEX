@@ -1760,54 +1760,91 @@ func (f *fakeDir) DeleteBrandingAsset(scopeType string, scopeID int64, kind stri
 	return true, nil
 }
 
-func fakeTplKey(scope string, id int64, kind string) string {
-	return scope + ":" + strconv.FormatInt(id, 10) + ":" + kind
+func fakeTplKey(scope string, id int64, kind, lang string) string {
+	norm, ok := directory.NormalizeSystemTemplateLang(lang)
+	if !ok {
+		norm = strings.ToLower(strings.TrimSpace(lang))
+	}
+	return scope + ":" + strconv.FormatInt(id, 10) + ":" + kind + ":" + norm
 }
 
 func (f *fakeDir) UpsertSystemEmailTemplate(tpl directory.SystemEmailTemplate) (directory.SystemEmailTemplate, error) {
+	norm, ok := directory.NormalizeSystemTemplateLang(tpl.Lang)
+	if !ok {
+		return directory.SystemEmailTemplate{}, directory.ErrInvalidSystemEmailTemplate
+	}
+	tpl.Lang = norm
 	if err := tpl.Validate(); err != nil {
 		return directory.SystemEmailTemplate{}, err
 	}
 	if f.systemEmailTemplates == nil {
 		f.systemEmailTemplates = map[string]directory.SystemEmailTemplate{}
 	}
-	f.systemEmailTemplates[fakeTplKey(tpl.ScopeType, tpl.ScopeID, tpl.Kind)] = tpl
+	f.systemEmailTemplates[fakeTplKey(tpl.ScopeType, tpl.ScopeID, tpl.Kind, tpl.Lang)] = tpl
 	return tpl, nil
 }
 
-func (f *fakeDir) GetSystemEmailTemplate(scopeType string, scopeID int64, kind string) (directory.SystemEmailTemplate, bool, error) {
-	t, ok := f.systemEmailTemplates[fakeTplKey(scopeType, scopeID, kind)]
+func (f *fakeDir) GetSystemEmailTemplate(scopeType string, scopeID int64, kind, lang string) (directory.SystemEmailTemplate, bool, error) {
+	t, ok := f.systemEmailTemplates[fakeTplKey(scopeType, scopeID, kind, lang)]
 	return t, ok, nil
 }
 
-func (f *fakeDir) ListSystemEmailTemplates(scopeType string, scopeID int64, kind string) ([]directory.SystemEmailTemplate, error) {
+func matchesFakeTpl(t directory.SystemEmailTemplate, scopeType string, scopeID int64, kind, lang string) (bool, bool) {
+	if scopeType != "" && t.ScopeType != scopeType {
+		return false, true
+	}
+	if scopeID > 0 && t.ScopeID != scopeID {
+		return false, true
+	}
+	if kind != "" && t.Kind != kind {
+		return false, true
+	}
+	if strings.TrimSpace(lang) != "" {
+		norm, ok := directory.NormalizeSystemTemplateLang(lang)
+		if !ok {
+			return false, false
+		}
+		if t.Lang != norm {
+			return false, true
+		}
+	}
+	return true, true
+}
+
+func (f *fakeDir) ListSystemEmailTemplates(scopeType string, scopeID int64, kind, lang string) ([]directory.SystemEmailTemplate, error) {
 	out := []directory.SystemEmailTemplate{}
 	for _, t := range f.systemEmailTemplates {
-		if scopeType != "" && t.ScopeType != scopeType {
-			continue
+		hit, ok := matchesFakeTpl(t, scopeType, scopeID, kind, lang)
+		if !ok {
+			return nil, directory.ErrInvalidSystemEmailTemplate
 		}
-		if scopeID > 0 && t.ScopeID != scopeID {
-			continue
+		if hit {
+			out = append(out, t)
 		}
-		if kind != "" && t.Kind != kind {
-			continue
-		}
-		out = append(out, t)
 	}
 	return out, nil
 }
 
-func (f *fakeDir) DeleteSystemEmailTemplate(scopeType string, scopeID int64, kind string) (bool, error) {
-	key := fakeTplKey(scopeType, scopeID, kind)
-	if _, ok := f.systemEmailTemplates[key]; !ok {
+func (f *fakeDir) DeleteSystemEmailTemplate(scopeType string, scopeID int64, kind, lang string) (bool, error) {
+	norm, ok := directory.NormalizeSystemTemplateLang(lang)
+	if !ok {
+		return false, directory.ErrInvalidSystemEmailTemplate
+	}
+	key := fakeTplKey(scopeType, scopeID, kind, norm)
+	if _, exists := f.systemEmailTemplates[key]; !exists {
 		return false, nil
 	}
 	delete(f.systemEmailTemplates, key)
 	return true, nil
 }
 
-func (f *fakeDir) ResolveSystemEmailTemplate(_, kind string) (directory.SystemEmailTemplate, bool, error) {
-	t, ok := f.systemEmailTemplates[fakeTplKey(directory.BrandingScopeGlobal, 0, kind)]
+func (f *fakeDir) ResolveSystemEmailTemplate(_, kind, lang string) (directory.SystemEmailTemplate, bool, error) {
+	if lang != "" {
+		if t, ok := f.systemEmailTemplates[fakeTplKey(directory.BrandingScopeGlobal, 0, kind, lang)]; ok {
+			return t, true, nil
+		}
+	}
+	t, ok := f.systemEmailTemplates[fakeTplKey(directory.BrandingScopeGlobal, 0, kind, "")]
 	return t, ok, nil
 }
 

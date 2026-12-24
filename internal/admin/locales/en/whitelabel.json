@@ -1,7 +1,7 @@
 {
   "whitelabel": {
     "pageTitle": "System Email Templates",
-    "pageDesc": "Customize OOF, quarantine summary, welcome, and quota warning HTML/text templates with per-organization and per-domain inheritance.",
+    "pageDesc": "Customize OOF, quarantine summary, welcome, quota warning, and security alert HTML/text templates per language with organization and domain inheritance.",
     "orgTitle": "Organization white-label theme",
     "orgDesc": "Defaults inherited by every domain assigned to this organization unless overridden on the domain itself.",
     "faviconURL": "Favicon URL",
@@ -66,18 +66,23 @@
     "scopeDomain": "Domain",
     "scopeID": "Scope ID",
     "templateKind": "Template kind",
+    "lang": "Language",
+    "langDefault": "Default (all languages)",
+    "langTR": "Turkish (tr)",
+    "langEN": "English (en)",
     "enabled": "Enabled",
     "subjectTemplate": "Subject template",
     "htmlTemplate": "HTML template",
     "textTemplate": "Plain-text template",
     "saveTemplate": "Save template",
-    "templateInvalid": "Template rejected: check syntax, active HTML tags, or length bounds.",
+    "templateInvalid": "Template rejected: check syntax, language, active HTML tags, or length bounds.",
     "listTitle": "Configured overrides",
-    "listDesc": "Resolution order: domain alias -> canonical domain -> organization -> global -> built-in default.",
+    "listDesc": "Resolution order: domain (exact lang -> default) -> organization (exact lang -> default) -> global (exact lang -> default) -> built-in default.",
     "noTemplates": "No custom overrides configured.",
     "loadFailed": "Could not load system email templates.",
     "yes": "Yes",
     "no": "No",
+    "edit": "Edit",
     "delete": "Delete"
   }
 }

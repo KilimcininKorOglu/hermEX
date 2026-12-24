@@ -106,25 +106,33 @@
 </table>
 </section>
 
-<section class="card">
+<section class="card" id="template-editor">
 {{template "card-head" (dict "Icon" "file-text" "Title" "whitelabel.editorTitle" "Desc" "whitelabel.editorDesc")}}
+{{$editScope := "global"}}{{$editID := 0}}{{$editKind := ""}}{{$editLang := ""}}{{$editEnabled := true}}{{$editSubject := ""}}{{$editHTML := ""}}{{$editText := ""}}
+{{with .EditTemplate}}{{$editScope = .ScopeType}}{{$editID = .ScopeID}}{{$editKind = .Kind}}{{$editLang = .Lang}}{{$editEnabled = .Enabled}}{{$editSubject = .SubjectTemplate}}{{$editHTML = .HTMLTemplate}}{{$editText = .TextTemplate}}{{end}}
 <form class="form-grid" hx-post="/admin/ui/email-templates" hx-target="#user-status" hx-swap="outerHTML"
       hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <label>{{t "whitelabel.scopeType"}}
 <select name="scope_type">
-<option value="global">{{t "whitelabel.scopeGlobal"}}</option>
-<option value="org">{{t "whitelabel.scopeOrg"}}</option>
-<option value="domain">{{t "whitelabel.scopeDomain"}}</option>
+<option value="global"{{if eq $editScope "global"}} selected{{end}}>{{t "whitelabel.scopeGlobal"}}</option>
+<option value="org"{{if eq $editScope "org"}} selected{{end}}>{{t "whitelabel.scopeOrg"}}</option>
+<option value="domain"{{if eq $editScope "domain"}} selected{{end}}>{{t "whitelabel.scopeDomain"}}</option>
 </select></label>
-<label>{{t "whitelabel.scopeID"}} <input type="number" name="scope_id" min="0" value="0"></label>
+<label>{{t "whitelabel.scopeID"}} <input type="number" name="scope_id" min="0" value="{{$editID}}"></label>
 <label>{{t "whitelabel.templateKind"}}
 <select name="kind">
-{{range .Kinds}}<option value="{{.}}">{{.}}</option>{{end}}
+{{range .Kinds}}<option value="{{.}}"{{if eq $editKind .}} selected{{end}}>{{.}}</option>{{end}}
 </select></label>
-<label class="check"><input type="checkbox" name="enabled" checked> {{t "whitelabel.enabled"}}</label>
-<label class="full">{{t "whitelabel.subjectTemplate"}} <input type="text" name="subject_template" maxlength="512"></label>
-<label class="full">{{t "whitelabel.htmlTemplate"}} <textarea name="html_template" rows="8"></textarea></label>
-<label class="full">{{t "whitelabel.textTemplate"}} <textarea name="text_template" rows="5"></textarea></label>
+<label>{{t "whitelabel.lang"}}
+<select name="lang">
+<option value=""{{if eq $editLang ""}} selected{{end}}>{{t "whitelabel.langDefault"}}</option>
+<option value="tr"{{if eq $editLang "tr"}} selected{{end}}>{{t "whitelabel.langTR"}}</option>
+<option value="en"{{if eq $editLang "en"}} selected{{end}}>{{t "whitelabel.langEN"}}</option>
+</select></label>
+<label class="check"><input type="checkbox" name="enabled"{{if $editEnabled}} checked{{end}}> {{t "whitelabel.enabled"}}</label>
+<label class="full">{{t "whitelabel.subjectTemplate"}} <input type="text" name="subject_template" maxlength="512" value="{{$editSubject}}"></label>
+<label class="full">{{t "whitelabel.htmlTemplate"}} <textarea name="html_template" rows="8">{{$editHTML}}</textarea></label>
+<label class="full">{{t "whitelabel.textTemplate"}} <textarea name="text_template" rows="5">{{$editText}}</textarea></label>
 <button type="submit">{{t "whitelabel.saveTemplate"}}</button>
 </form>
 </section>
@@ -133,19 +141,23 @@
 {{template "card-head" (dict "Icon" "list-checks" "Title" "whitelabel.listTitle" "Desc" "whitelabel.listDesc")}}
 {{if .TemplatesError}}<p class="error">{{t .TemplatesError}}</p>{{end}}
 <table class="grid">
-<thead><tr><th>{{t "whitelabel.templateKind"}}</th><th>{{t "whitelabel.scopeType"}}</th><th>{{t "whitelabel.scopeID"}}</th><th>{{t "whitelabel.enabled"}}</th><th>{{t "whitelabel.subjectTemplate"}}</th><th></th></tr></thead>
+<thead><tr><th>{{t "whitelabel.templateKind"}}</th><th>{{t "whitelabel.scopeType"}}</th><th>{{t "whitelabel.scopeID"}}</th><th>{{t "whitelabel.lang"}}</th><th>{{t "whitelabel.enabled"}}</th><th>{{t "whitelabel.subjectTemplate"}}</th><th></th></tr></thead>
 <tbody>
 {{range .Templates}}
 <tr>
 <td><code>{{.Kind}}</code></td>
 <td>{{.ScopeType}}</td>
 <td>{{.ScopeID}}</td>
+<td>{{if eq .Lang "tr"}}{{t "whitelabel.langTR"}}{{else if eq .Lang "en"}}{{t "whitelabel.langEN"}}{{else}}{{t "whitelabel.langDefault"}}{{end}}</td>
 <td>{{if .Enabled}}{{t "whitelabel.yes"}}{{else}}{{t "whitelabel.no"}}{{end}}</td>
 <td>{{.SubjectTemplate}}</td>
-<td class="actions"><button type="button" class="danger" hx-post="/admin/ui/email-templates/{{.ScopeType}}/{{.ScopeID}}/{{.Kind}}/delete" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>{{t "whitelabel.delete"}}</button></td>
+<td class="actions">
+<a class="btn secondary" href="/admin/ui/email-templates?scope_type={{.ScopeType}}&amp;scope_id={{.ScopeID}}&amp;kind={{.Kind}}&amp;lang={{.Lang}}#template-editor">{{t "whitelabel.edit"}}</a>
+<button type="button" class="danger" hx-post="/admin/ui/email-templates/{{.ScopeType}}/{{.ScopeID}}/{{.Kind}}/delete?lang={{.Lang}}" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>{{t "whitelabel.delete"}}</button>
+</td>
 </tr>
 {{else}}
-<tr><td colspan="6" class="empty">{{t "whitelabel.noTemplates"}}</td></tr>
+<tr><td colspan="7" class="empty">{{t "whitelabel.noTemplates"}}</td></tr>
 {{end}}
 </tbody>
 </table>

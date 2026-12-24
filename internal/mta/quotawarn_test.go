@@ -32,7 +32,7 @@ func (f *fakeQuotaWarnDir) Resolve(addr string) (string, bool) {
 func (f *fakeQuotaWarnDir) GetEffectiveDomainBranding(string) (directory.DomainBranding, bool, error) {
 	return f.brand, !f.brand.Empty(), nil
 }
-func (f *fakeQuotaWarnDir) ResolveSystemEmailTemplate(_, _ string) (directory.SystemEmailTemplate, bool, error) {
+func (f *fakeQuotaWarnDir) ResolveSystemEmailTemplate(_, _, _ string) (directory.SystemEmailTemplate, bool, error) {
 	return f.tpl, f.hasTpl, nil
 }
 func (f *fakeQuotaWarnDir) GetQuotaWarningState(email string) (directory.QuotaWarningState, bool, error) {
@@ -226,7 +226,7 @@ type tplDigestDir struct {
 func (d tplDigestDir) GetEffectiveDomainBranding(string) (directory.DomainBranding, bool, error) {
 	return d.brand, !d.brand.Empty(), nil
 }
-func (d tplDigestDir) ResolveSystemEmailTemplate(_, _ string) (directory.SystemEmailTemplate, bool, error) {
+func (d tplDigestDir) ResolveSystemEmailTemplate(_, _, _ string) (directory.SystemEmailTemplate, bool, error) {
 	return d.tpl, d.hasT, nil
 }
 

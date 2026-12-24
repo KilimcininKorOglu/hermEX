@@ -25,6 +25,25 @@ func assertCLIFlagParsing(t *testing.T) {
 	if b.AccentColor != "#123456" || b.PrivacyURL != "https://example.com/privacy" || b.LegalNotice != "Acme Corp" {
 		t.Fatalf("unexpected parsed branding: %+v", b)
 	}
+	assertTemplateLangFlagParsing(t)
+}
+
+func assertTemplateLangFlagParsing(t *testing.T) {
+	t.Helper()
+	var lang, subject, htmlBody, textBody string
+	enabled := true
+	if err := parseTemplateContentFlags([]string{"--lang=tr", "--subject=Merhaba"}, &lang, &enabled, &subject, &htmlBody, &textBody); err != nil {
+		t.Fatalf("parseTemplateContentFlags(tr): %v", err)
+	}
+	if lang != "tr" || subject != "Merhaba" {
+		t.Fatalf("unexpected template flags: lang=%q subject=%q", lang, subject)
+	}
+	if err := parseTemplateContentFlags([]string{"--lang=de"}, &lang, &enabled, &subject, &htmlBody, &textBody); err == nil {
+		t.Fatal("expected unsupported --lang=de to fail")
+	}
+	if _, err := parseOptionalLangArg([]string{"--lang=fr"}); err == nil {
+		t.Fatal("expected unsupported optional --lang=fr to fail")
+	}
 }
 
 func TestWhiteLabelCLICommandsAndValidation(t *testing.T) {

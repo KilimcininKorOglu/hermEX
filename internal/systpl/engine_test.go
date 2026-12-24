@@ -10,18 +10,41 @@ import (
 )
 
 type stubTplDir struct {
-	brand directory.DomainBranding
-	tpl   directory.SystemEmailTemplate
-	hasT  bool
+	brand   directory.DomainBranding
+	tpl     directory.SystemEmailTemplate
+	hasT    bool
+	prefs   map[string]directory.UserPrefs
+	byLang  map[string]directory.SystemEmailTemplate
+	lastErr error
 }
 
 func (s stubTplDir) GetEffectiveDomainBranding(string) (directory.DomainBranding, bool, error) {
 	return s.brand, !s.brand.Empty(), nil
 }
 
-func (s stubTplDir) ResolveSystemEmailTemplate(_, _ string) (directory.SystemEmailTemplate, bool, error) {
+func (s stubTplDir) ResolveSystemEmailTemplate(_, _, lang string) (directory.SystemEmailTemplate, bool, error) {
+	if s.lastErr != nil {
+		return directory.SystemEmailTemplate{}, false, s.lastErr
+	}
+	if s.byLang != nil {
+		if tpl, ok := s.byLang[lang]; ok {
+			return tpl, true, nil
+		}
+		if tpl, ok := s.byLang[""]; ok {
+			return tpl, true, nil
+		}
+	}
 	return s.tpl, s.hasT, nil
 }
+
+func (s stubTplDir) GetUserPrefs(email string) (directory.UserPrefs, bool, error) {
+	p, ok := s.prefs[email]
+	return p, ok, nil
+}
+
+var _ directory.UserPrefsStore = stubTplDir{}
+
+func (s stubTplDir) SetUserPrefs(string, directory.UserPrefsUpdate) (bool, error) { return true, nil }
 
 func TestValidateTemplateRejectsUnsafeHTML(t *testing.T) {
 	cases := []struct {
@@ -144,4 +167,42 @@ func assertTRSecurityAlertContent(t *testing.T, out RenderedEmail) {
 			t.Fatalf("missing %q in TR security alert:\ntext=%s", want, out.Text)
 		}
 	}
+}
+
+func TestAllKindsBuiltInTurkishDefaultsAndLangValidation(t *testing.T) {
+	// Source: user requested built-in Turkish templates for all 5 system email kinds,
+	// automatic recipient language resolution, and rejection of unsupported language codes.
+	now := time.Date(2026, 12, 24, 17, 0, 0, 0, time.UTC)
+	dir := stubTplDir{
+		brand: directory.DomainBranding{AppName: "HermesDNS", PrimaryColor: "#4f46e5", PrivacyURL: "https://example.com/privacy"},
+		prefs: map[string]directory.UserPrefs{"tr@example.com": {Lang: "tr"}},
+	}
+	assertTurkishSystemTemplates(t, dir, now)
+	if err := ValidateTemplateForLang(directory.SystemTemplateWelcome, "de", "Hi", "<p>Hi</p>", "Hi"); !errors.Is(err, ErrUnsafeTemplate) {
+		t.Fatalf("unsupported lang err = %v, want ErrUnsafeTemplate", err)
+	}
+	prevTR, err := Preview(dir, "example.com", directory.SystemTemplateSecurityAlert, "tr", "", "", "")
+	if err != nil || !strings.Contains(prevTR.Subject, "Güvenlik uyarısı:") || !strings.Contains(prevTR.Subject, "Yeni cihazdan giriş") || !strings.Contains(prevTR.HTML, "Gizlilik") {
+		t.Fatalf("TR preview mismatch: err=%v subj=%q", err, prevTR.Subject)
+	}
+}
+
+func assertRenderedContains(t *testing.T, label string, out RenderedEmail, ok bool, err error, wantSubj, wantHTML string) {
+	t.Helper()
+	if err != nil || !ok || !strings.Contains(out.Subject, wantSubj) || !strings.Contains(out.HTML, wantHTML) {
+		t.Fatalf("%s failed: ok=%t err=%v subj=%q html=%s", label, ok, err, out.Subject, out.HTML)
+	}
+}
+
+func assertTurkishSystemTemplates(t *testing.T, dir stubTplDir, now time.Time) {
+	t.Helper()
+	oof, ok, err := RenderOOF(dir, "tr@example.com", "bob@x.test", "Re: Test", "İzinliyim", now)
+	assertRenderedContains(t, "TR OOF", oof, ok, err, "Re: Test", "Otomatik Yanıt")
+	assertRenderedContains(t, "TR OOF footer", oof, ok, err, "", "Gizlilik")
+	qOut, ok, err := RenderQuarantine(dir, "tr@example.com", []QuarantineItem{{Subject: "S", Sender: "x@y.test", Date: "d", ReleaseURL: "https://example.com/r"}}, now.Add(time.Hour), now, "https://example.com")
+	assertRenderedContains(t, "TR quarantine", qOut, ok, err, "Karantina özeti", "Kurtar")
+	wOut, ok, err := RenderWelcome(dir, "tr@example.com", "Ayşe", "https://example.com", now)
+	assertRenderedContains(t, "TR welcome", wOut, ok, err, "hoş geldiniz", "Webmail'i Aç")
+	qwOut, ok, err := RenderQuotaWarning(dir, "tr@example.com", "Ayşe", "https://example.com", "warning", 950*1024*1024, 1000*1024*1024, 95, 95, now)
+	assertRenderedContains(t, "TR quota warning", qwOut, ok, err, "depolama uyarısı", "kritik")
 }

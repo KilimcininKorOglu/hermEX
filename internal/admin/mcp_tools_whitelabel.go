@@ -73,18 +73,21 @@ type mcpListSystemTemplatesIn struct {
 	ScopeType string `json:"scope_type,omitempty"`
 	ScopeID   int64  `json:"scope_id,omitempty"`
 	Kind      string `json:"kind,omitempty"`
+	Lang      string `json:"lang,omitempty"`
 }
 
 type mcpSystemTemplateKeyIn struct {
 	ScopeType string `json:"scope_type"`
 	ScopeID   int64  `json:"scope_id"`
 	Kind      string `json:"kind"`
+	Lang      string `json:"lang,omitempty"`
 }
 
 type mcpSetSystemTemplateIn struct {
 	ScopeType       string `json:"scope_type"`
 	ScopeID         int64  `json:"scope_id"`
 	Kind            string `json:"kind"`
+	Lang            string `json:"lang,omitempty"`
 	Enabled         bool   `json:"enabled"`
 	SubjectTemplate string `json:"subject_template,omitempty"`
 	HTMLTemplate    string `json:"html_template,omitempty"`
@@ -94,6 +97,7 @@ type mcpSetSystemTemplateIn struct {
 type mcpPreviewSystemTemplateIn struct {
 	Domain          string `json:"domain,omitempty"`
 	Kind            string `json:"kind"`
+	Lang            string `json:"lang,omitempty"`
 	SubjectTemplate string `json:"subject_template,omitempty"`
 	HTMLTemplate    string `json:"html_template,omitempty"`
 	TextTemplate    string `json:"text_template,omitempty"`
@@ -183,7 +187,7 @@ func (s *Server) registerSystemEmailTemplateMCPTools(srv *mcp.Server, sess mcpSe
 		})
 	addMCPTool(srv, sess, tierSystemRead, false, "list_system_email_templates", "List system email template overrides",
 		func(_ context.Context, in mcpListSystemTemplatesIn) (*mcp.CallToolResult, error) {
-			rows, err := s.dir.ListSystemEmailTemplates(in.ScopeType, in.ScopeID, in.Kind)
+			rows, err := s.dir.ListSystemEmailTemplates(in.ScopeType, in.ScopeID, in.Kind, in.Lang)
 			if err != nil {
 				return errResult(err.Error()), nil
 			}
@@ -191,7 +195,11 @@ func (s *Server) registerSystemEmailTemplateMCPTools(srv *mcp.Server, sess mcpSe
 		})
 	addMCPTool(srv, sess, tierSystemRead, false, "show_system_email_template", "Show a system email template override or default",
 		func(_ context.Context, in mcpSystemTemplateKeyIn) (*mcp.CallToolResult, error) {
-			tpl, found, err := s.dir.GetSystemEmailTemplate(in.ScopeType, in.ScopeID, in.Kind)
+			lang, ok := directory.NormalizeSystemTemplateLang(in.Lang)
+			if !ok {
+				return errResult("unsupported lang"), nil
+			}
+			tpl, found, err := s.dir.GetSystemEmailTemplate(in.ScopeType, in.ScopeID, in.Kind, lang)
 			if err != nil {
 				return errResult(err.Error()), nil
 			}
@@ -199,11 +207,11 @@ func (s *Server) registerSystemEmailTemplateMCPTools(srv *mcp.Server, sess mcpSe
 		})
 	addMCPTool(srv, sess, tierSystemWrite, true, "set_system_email_template", "Validate and save a system email HTML/text template",
 		func(_ context.Context, in mcpSetSystemTemplateIn) (*mcp.CallToolResult, error) {
-			if err := systpl.ValidateTemplate(in.Kind, in.SubjectTemplate, in.HTMLTemplate, in.TextTemplate); err != nil {
+			if err := systpl.ValidateTemplateForLang(in.Kind, in.Lang, in.SubjectTemplate, in.HTMLTemplate, in.TextTemplate); err != nil {
 				return errResult(err.Error()), nil
 			}
 			saved, err := s.dir.UpsertSystemEmailTemplate(directory.SystemEmailTemplate{
-				ScopeType: in.ScopeType, ScopeID: in.ScopeID, Kind: in.Kind, Enabled: in.Enabled,
+				ScopeType: in.ScopeType, ScopeID: in.ScopeID, Kind: in.Kind, Lang: in.Lang, Enabled: in.Enabled,
 				SubjectTemplate: in.SubjectTemplate, HTMLTemplate: in.HTMLTemplate, TextTemplate: in.TextTemplate,
 				UpdatedBy: sess.auth.Username,
 			})
@@ -214,7 +222,7 @@ func (s *Server) registerSystemEmailTemplateMCPTools(srv *mcp.Server, sess mcpSe
 		})
 	addMCPTool(srv, sess, tierSystemWrite, true, "delete_system_email_template", "Delete a system email template override",
 		func(_ context.Context, in mcpSystemTemplateKeyIn) (*mcp.CallToolResult, error) {
-			ok, err := s.dir.DeleteSystemEmailTemplate(in.ScopeType, in.ScopeID, in.Kind)
+			ok, err := s.dir.DeleteSystemEmailTemplate(in.ScopeType, in.ScopeID, in.Kind, in.Lang)
 			if err != nil {
 				return errResult(err.Error()), nil
 			}
@@ -225,7 +233,7 @@ func (s *Server) registerSystemEmailTemplateMCPTools(srv *mcp.Server, sess mcpSe
 		})
 	addMCPTool(srv, sess, tierSystemRead, false, "preview_system_email_template", "Render a preview for a system email template",
 		func(_ context.Context, in mcpPreviewSystemTemplateIn) (*mcp.CallToolResult, error) {
-			out, err := systpl.Preview(s.dir, in.Domain, in.Kind, in.SubjectTemplate, in.HTMLTemplate, in.TextTemplate)
+			out, err := systpl.Preview(s.dir, in.Domain, in.Kind, in.Lang, in.SubjectTemplate, in.HTMLTemplate, in.TextTemplate)
 			if err != nil {
 				return errResult(err.Error()), nil
 			}

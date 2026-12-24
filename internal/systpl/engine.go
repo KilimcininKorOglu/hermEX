@@ -196,8 +196,16 @@ func formatTimestamp(ts time.Time) string {
 // ValidateTemplate rejects dangerous HTML constructs and verifies Go template compilation
 // plus dry-run execution against sample data for the given kind.
 func ValidateTemplate(kind, subjectTpl, htmlTpl, textTpl string) error {
+	return ValidateTemplateForLang(kind, directory.SystemTemplateLangDefault, subjectTpl, htmlTpl, textTpl)
+}
+
+// ValidateTemplateForLang validates template syntax, safety, kind, and language code.
+func ValidateTemplateForLang(kind, lang, subjectTpl, htmlTpl, textTpl string) error {
 	if !directory.IsValidSystemTemplateKind(kind) {
 		return fmt.Errorf("%w: unknown kind %q", ErrUnsafeTemplate, kind)
+	}
+	if !directory.IsValidSystemTemplateLang(lang) {
+		return fmt.Errorf("%w: unsupported language %q", ErrUnsafeTemplate, lang)
 	}
 	if strings.ContainsAny(subjectTpl, "\r\n") {
 		return fmt.Errorf("%w: subject must not contain newlines", ErrUnsafeTemplate)
@@ -205,8 +213,12 @@ func ValidateTemplate(kind, subjectTpl, htmlTpl, textTpl string) error {
 	if err := checkHTMLSafety(htmlTpl); err != nil {
 		return err
 	}
-	eff := effectiveTemplateSet(kind, subjectTpl, htmlTpl, textTpl)
-	_, err := Render(eff, SampleData(kind))
+	renderLang := directory.SystemTemplateLangEN
+	if strings.EqualFold(strings.TrimSpace(lang), directory.SystemTemplateLangTR) {
+		renderLang = directory.SystemTemplateLangTR
+	}
+	eff := effectiveTemplateSetForLang(kind, renderLang, subjectTpl, htmlTpl, textTpl)
+	_, err := Render(eff, SampleDataForLang(kind, renderLang))
 	return err
 }
 
@@ -226,8 +238,8 @@ func checkHTMLSafety(raw string) error {
 	return nil
 }
 
-func effectiveTemplateSet(kind, subjectTpl, htmlTpl, textTpl string) TemplateSet {
-	def := DefaultTemplate(kind)
+func effectiveTemplateSetForLang(kind, lang, subjectTpl, htmlTpl, textTpl string) TemplateSet {
+	def := DefaultTemplateForLang(kind, lang)
 	if strings.TrimSpace(subjectTpl) != "" {
 		def.Subject = subjectTpl
 	}
@@ -240,9 +252,14 @@ func effectiveTemplateSet(kind, subjectTpl, htmlTpl, textTpl string) TemplateSet
 	return def
 }
 
-// ResolveTemplateSet merges an optional directory override over defaults.
+// ResolveTemplateSet merges an optional directory override over English defaults.
 func ResolveTemplateSet(kind string, override directory.SystemEmailTemplate, found bool) TemplateSet {
-	def := DefaultTemplate(kind)
+	return ResolveTemplateSetForLang(kind, directory.SystemTemplateLangEN, override, found)
+}
+
+// ResolveTemplateSetForLang merges an optional directory override over defaults for lang.
+func ResolveTemplateSetForLang(kind, lang string, override directory.SystemEmailTemplate, found bool) TemplateSet {
+	def := DefaultTemplateForLang(kind, lang)
 	if !found {
 		return def
 	}

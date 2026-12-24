@@ -230,6 +230,7 @@ type systemTemplateInput struct {
 	ScopeType       string `json:"scope_type"`
 	ScopeID         int64  `json:"scope_id"`
 	Kind            string `json:"kind"`
+	Lang            string `json:"lang"`
 	Enabled         bool   `json:"enabled"`
 	SubjectTemplate string `json:"subject_template"`
 	HTMLTemplate    string `json:"html_template"`
@@ -272,6 +273,11 @@ func (s *Server) handleListSystemEmailTemplates(w http.ResponseWriter, r *http.R
 	q := r.URL.Query()
 	scope := strings.ToLower(strings.TrimSpace(q.Get("scope_type")))
 	kind := strings.ToLower(strings.TrimSpace(q.Get("kind")))
+	lang := strings.ToLower(strings.TrimSpace(q.Get("lang")))
+	if lang != "" && !directory.IsValidSystemTemplateLang(lang) {
+		http.Error(w, "invalid lang", http.StatusBadRequest)
+		return
+	}
 	var scopeID int64
 	if raw := strings.TrimSpace(q.Get("scope_id")); raw != "" {
 		parsed, err := strconv.ParseInt(raw, 10, 64)
@@ -281,7 +287,7 @@ func (s *Server) handleListSystemEmailTemplates(w http.ResponseWriter, r *http.R
 		}
 		scopeID = parsed
 	}
-	rows, err := s.dir.ListSystemEmailTemplates(scope, scopeID, kind)
+	rows, err := s.dir.ListSystemEmailTemplates(scope, scopeID, kind, lang)
 	if err != nil {
 		s.fail(w, "could not list templates", err, http.StatusInternalServerError)
 		return
@@ -295,7 +301,7 @@ func (s *Server) handleUpsertSystemEmailTemplate(w http.ResponseWriter, r *http.
 		http.Error(w, "invalid template payload", http.StatusBadRequest)
 		return
 	}
-	if err := systpl.ValidateTemplate(in.Kind, in.SubjectTemplate, in.HTMLTemplate, in.TextTemplate); err != nil {
+	if err := systpl.ValidateTemplateForLang(in.Kind, in.Lang, in.SubjectTemplate, in.HTMLTemplate, in.TextTemplate); err != nil {
 		s.fail(w, "unsafe or invalid template", err, http.StatusBadRequest)
 		return
 	}
@@ -303,6 +309,7 @@ func (s *Server) handleUpsertSystemEmailTemplate(w http.ResponseWriter, r *http.
 		ScopeType:       in.ScopeType,
 		ScopeID:         in.ScopeID,
 		Kind:            in.Kind,
+		Lang:            in.Lang,
 		Enabled:         in.Enabled,
 		SubjectTemplate: in.SubjectTemplate,
 		HTMLTemplate:    in.HTMLTemplate,
@@ -319,12 +326,13 @@ func (s *Server) handleUpsertSystemEmailTemplate(w http.ResponseWriter, r *http.
 func (s *Server) handleDeleteSystemEmailTemplate(w http.ResponseWriter, r *http.Request) {
 	scope := strings.ToLower(strings.TrimSpace(r.PathValue("scope")))
 	kind := strings.ToLower(strings.TrimSpace(r.PathValue("kind")))
+	lang, langOK := directory.NormalizeSystemTemplateLang(r.URL.Query().Get("lang"))
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || !directory.IsValidSystemTemplateScope(scope, id) || !directory.IsValidSystemTemplateKind(kind) {
+	if err != nil || !langOK || !directory.IsValidSystemTemplateScope(scope, id) || !directory.IsValidSystemTemplateKind(kind) {
 		http.Error(w, "invalid template target", http.StatusBadRequest)
 		return
 	}
-	deleted, err := s.dir.DeleteSystemEmailTemplate(scope, id, kind)
+	deleted, err := s.dir.DeleteSystemEmailTemplate(scope, id, kind, lang)
 	if err != nil {
 		s.fail(w, "could not delete template", err, http.StatusBadRequest)
 		return
@@ -340,6 +348,7 @@ func (s *Server) handlePreviewSystemEmailTemplate(w http.ResponseWriter, r *http
 	var in struct {
 		Domain          string `json:"domain"`
 		Kind            string `json:"kind"`
+		Lang            string `json:"lang"`
 		SubjectTemplate string `json:"subject_template"`
 		HTMLTemplate    string `json:"html_template"`
 		TextTemplate    string `json:"text_template"`
@@ -348,7 +357,7 @@ func (s *Server) handlePreviewSystemEmailTemplate(w http.ResponseWriter, r *http
 		http.Error(w, "invalid preview payload", http.StatusBadRequest)
 		return
 	}
-	out, err := systpl.Preview(s.dir, in.Domain, in.Kind, in.SubjectTemplate, in.HTMLTemplate, in.TextTemplate)
+	out, err := systpl.Preview(s.dir, in.Domain, in.Kind, in.Lang, in.SubjectTemplate, in.HTMLTemplate, in.TextTemplate)
 	if err != nil {
 		s.fail(w, "template preview failed", err, http.StatusBadRequest)
 		return
@@ -379,11 +388,12 @@ func (s *Server) handleUIEmailTemplates(w http.ResponseWriter, r *http.Request) 
 		data["ThresholdsCSV"] = directory.FormatQuotaWarnThresholds(settings.QuotaWarnThresholds)
 	}
 	s.populateQuotaWarningViewData(data)
-	if templates, tErr := s.dir.ListSystemEmailTemplates("", 0, ""); tErr == nil {
+	if templates, tErr := s.dir.ListSystemEmailTemplates("", 0, "", ""); tErr == nil {
 		data["Templates"] = templates
 	} else {
 		data["TemplatesError"] = s.notice("whitelabel.loadFailed", tErr)
 	}
+	s.populateEditTemplate(data, r)
 	if doms, dErr := s.dir.ListDomains(); dErr == nil {
 		data["Domains"] = doms
 	}
@@ -393,16 +403,38 @@ func (s *Server) handleUIEmailTemplates(w http.ResponseWriter, r *http.Request) 
 	s.render(w, r, "email_templates.html", data)
 }
 
+func (s *Server) populateEditTemplate(data map[string]any, r *http.Request) {
+	q := r.URL.Query()
+	scope := strings.ToLower(strings.TrimSpace(q.Get("scope_type")))
+	kind := strings.ToLower(strings.TrimSpace(q.Get("kind")))
+	lang, langOK := directory.NormalizeSystemTemplateLang(q.Get("lang"))
+	id, err := parseTemplateScopeID(q.Get("scope_id"))
+	if scope == "" || kind == "" || err != nil || !langOK {
+		return
+	}
+	if !directory.IsValidSystemTemplateScope(scope, id) || !directory.IsValidSystemTemplateKind(kind) {
+		return
+	}
+	if tpl, found, gErr := s.dir.GetSystemEmailTemplate(scope, id, kind, lang); gErr == nil && found {
+		data["EditTemplate"] = tpl
+		return
+	}
+	data["EditTemplate"] = directory.SystemEmailTemplate{
+		ScopeType: scope, ScopeID: id, Kind: kind, Lang: lang, Enabled: true,
+	}
+}
+
 func (s *Server) handleUIPreviewSystemEmailTemplate(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.uiAuthorized(w, r); !ok {
 		return
 	}
 	domain := strings.TrimSpace(r.PostFormValue("domain"))
 	kind := strings.ToLower(strings.TrimSpace(r.PostFormValue("kind")))
+	lang := strings.ToLower(strings.TrimSpace(r.PostFormValue("lang")))
 	subjectTpl := strings.TrimSpace(r.PostFormValue("subject_template"))
 	htmlTpl := r.PostFormValue("html_template")
 	textTpl := r.PostFormValue("text_template")
-	out, err := systpl.Preview(s.dir, domain, kind, subjectTpl, htmlTpl, textTpl)
+	out, err := systpl.Preview(s.dir, domain, kind, lang, subjectTpl, htmlTpl, textTpl)
 	if err != nil {
 		s.render(w, r, "user-status", map[string]any{"Error": s.notice("whitelabel.templateInvalid", err)})
 		return
@@ -492,10 +524,15 @@ func (s *Server) handleUISaveSystemEmailTemplate(w http.ResponseWriter, r *http.
 		return
 	}
 	kind := strings.ToLower(strings.TrimSpace(r.PostFormValue("kind")))
+	lang, langOK := directory.NormalizeSystemTemplateLang(r.PostFormValue("lang"))
+	if !langOK {
+		s.render(w, r, "user-status", map[string]any{"Error": "whitelabel.templateInvalid"})
+		return
+	}
 	subjectTpl := strings.TrimSpace(r.PostFormValue("subject_template"))
 	htmlTpl := r.PostFormValue("html_template")
 	textTpl := r.PostFormValue("text_template")
-	if err := systpl.ValidateTemplate(kind, subjectTpl, htmlTpl, textTpl); err != nil {
+	if err := systpl.ValidateTemplateForLang(kind, lang, subjectTpl, htmlTpl, textTpl); err != nil {
 		s.render(w, r, "user-status", map[string]any{"Error": s.notice("whitelabel.templateInvalid", err)})
 		return
 	}
@@ -503,6 +540,7 @@ func (s *Server) handleUISaveSystemEmailTemplate(w http.ResponseWriter, r *http.
 		ScopeType:       scopeType,
 		ScopeID:         scopeID,
 		Kind:            kind,
+		Lang:            lang,
 		Enabled:         r.PostFormValue("enabled") != "",
 		SubjectTemplate: subjectTpl,
 		HTMLTemplate:    htmlTpl,
@@ -522,12 +560,13 @@ func (s *Server) handleUIDeleteSystemEmailTemplate(w http.ResponseWriter, r *htt
 	}
 	scope := strings.ToLower(strings.TrimSpace(r.PathValue("scope")))
 	kind := strings.ToLower(strings.TrimSpace(r.PathValue("kind")))
+	lang, langOK := directory.NormalizeSystemTemplateLang(r.FormValue("lang"))
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
+	if err != nil || !langOK {
 		s.render(w, r, "user-status", map[string]any{"Error": "whitelabel.templateInvalid"})
 		return
 	}
-	if _, dErr := s.dir.DeleteSystemEmailTemplate(scope, id, kind); dErr != nil {
+	if _, dErr := s.dir.DeleteSystemEmailTemplate(scope, id, kind, lang); dErr != nil {
 		s.render(w, r, "user-status", map[string]any{"Error": s.notice("whitelabel.templateInvalid", dErr)})
 		return
 	}
