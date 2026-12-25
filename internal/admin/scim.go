@@ -407,6 +407,11 @@ func (b *scimBackend) prepareCreateUser(auth scim.AuthContext, email string, ema
 	if exists {
 		return 0, nil, scim.NewError(http.StatusConflict, "uniqueness", "user already exists")
 	}
+	if rd, rdErr := b.srv.dir.EffectiveUserDefaults(domID); rdErr == nil && rd.StorageKB > 0 {
+		if qErr := b.srv.dir.CheckOrgStorageQuotaForNewUser(email, rd.StorageKB); qErr != nil {
+			return 0, nil, mapDirUserErr(qErr)
+		}
+	}
 	return domID, aliases, nil
 }
 
@@ -446,6 +451,9 @@ func resolveInitialSCIMPassword(given string) (string, error) {
 }
 
 func mapDirUserErr(err error) error {
+	if errors.Is(err, directory.ErrOrgQuotaExceeded) || errors.Is(err, directory.ErrOrgStorageExceeded) {
+		return scim.NewError(http.StatusForbidden, "", err.Error())
+	}
 	if errors.Is(err, directory.ErrPasswordTooShort) {
 		return scim.NewError(http.StatusBadRequest, "invalidValue", err.Error())
 	}
@@ -492,12 +500,8 @@ func (b *scimBackend) applySCIMNewUserState(email, maildir string, domID int64, 
 }
 
 func (b *scimBackend) applySCIMUserDefaultsStore(email, maildir string, rd directory.ResolvedUserDefaults) error {
-	if rd.StorageKB > 0 || rd.ReceiveKB > 0 || rd.SendKB > 0 {
-		// #nosec G115 -- ResolvedUserDefaults quotas are bounded KiB settings.
-		q := objectstore.QuotaLimits{StorageKB: uint32(rd.StorageKB), ReceiveKB: uint32(rd.ReceiveKB), SendKB: uint32(rd.SendKB)}
-		if err := b.srv.store.SetQuota(maildir, q); err != nil {
-			return err
-		}
+	if err := b.applySCIMQuotaDefaults(email, maildir, rd); err != nil {
+		return err
 	}
 	if rd.ArchiveEnabled {
 		var qPtr *int64
@@ -516,6 +520,18 @@ func (b *scimBackend) applySCIMUserDefaultsStore(email, maildir string, rd direc
 		}
 	}
 	return nil
+}
+
+func (b *scimBackend) applySCIMQuotaDefaults(email, maildir string, rd directory.ResolvedUserDefaults) error {
+	if rd.StorageKB == 0 && rd.ReceiveKB == 0 && rd.SendKB == 0 {
+		return nil
+	}
+	if err := b.srv.dir.SetUserAllocatedQuotaKB(email, rd.StorageKB); err != nil {
+		return mapDirUserErr(err)
+	}
+	// #nosec G115 -- ResolvedUserDefaults quotas are bounded KiB settings.
+	q := objectstore.QuotaLimits{StorageKB: uint32(rd.StorageKB), ReceiveKB: uint32(rd.ReceiveKB), SendKB: uint32(rd.SendKB)}
+	return b.srv.store.SetQuota(maildir, q)
 }
 
 func (b *scimBackend) UpdateUser(_ context.Context, auth scim.AuthContext, id string, in scim.User, baseURL string) (scim.User, uint64, error) {

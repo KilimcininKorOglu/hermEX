@@ -708,6 +708,9 @@ func applyCreateUserDefaults(c *cmdContext, email, maildir string) {
 		log.Fatalf("hermex-admin: create-user defaults: %v", err)
 	}
 	if rd.StorageKB > 0 || rd.ReceiveKB > 0 || rd.SendKB > 0 {
+		if err := c.dir.SetUserAllocatedQuotaKB(email, rd.StorageKB); err != nil {
+			log.Fatalf("hermex-admin: create-user quota defaults: %v", err)
+		}
 		// #nosec G115 -- quotas in ResolvedUserDefaults fit in uint32 KiB
 		q := objectstore.QuotaLimits{StorageKB: uint32(rd.StorageKB), ReceiveKB: uint32(rd.ReceiveKB), SendKB: uint32(rd.SendKB)}
 		if err := c.mailboxStore().SetQuota(maildir, q); err != nil {
@@ -921,6 +924,9 @@ func runSetQuota(c *cmdContext) {
 		return
 	}
 	if err := applyQuotaArgs(c.args[2:], &q); err != nil {
+		log.Fatalf("hermex-admin: set-quota: %v", err)
+	}
+	if err := c.dir.SetUserAllocatedQuotaKB(u.Username, int64(q.StorageKB)); err != nil {
 		log.Fatalf("hermex-admin: set-quota: %v", err)
 	}
 	if err := ms.SetQuota(u.Maildir, q); err != nil {

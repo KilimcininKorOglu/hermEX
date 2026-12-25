@@ -441,6 +441,9 @@ func (c *conn) refuseOverQuota(tag string, st *objectstore.Store) bool {
 	if c.archStore != nil && st == c.archStore {
 		return c.refuseArchiveOverQuota(tag, st)
 	}
+	if st == c.st && c.refuseOrgStorageOverQuota(tag) {
+		return true
+	}
 	over, err := st.OverReceiveQuota()
 	switch {
 	case err != nil:

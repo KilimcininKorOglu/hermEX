@@ -1,9 +1,11 @@
 package main
 
 import (
+	"fmt"
 	"log"
 	"strconv"
 	"strings"
+	"time"
 
 	"hermex/internal/directory"
 )
@@ -49,6 +51,20 @@ var orgCommands = []command{
 		note:    "detach a domain from its organization (set org_id to 0)",
 		minArgs: 2, maxArgs: 2,
 		run: runDetachOrgDomain,
+	},
+	{
+		name:    "show-org-quotas",
+		args:    "<org-id>",
+		note:    "show configured seat/resource quotas and live usage for an organization",
+		minArgs: 2, maxArgs: 2,
+		run: runShowOrgQuotas,
+	},
+	{
+		name:    "set-org-quotas",
+		args:    "<org-id> [--max-users=N] [--max-domains=N] [--max-shared=N] [--max-mlists=N] [--max-storage-mb=N] [--max-daily-sends=N]",
+		note:    "update organization quotas (0 = unlimited)",
+		minArgs: 2, maxArgs: 8,
+		run: runSetOrgQuotas,
 	},
 }
 
@@ -182,4 +198,88 @@ func runUpdateOrg(c *cmdContext) {
 		log.Fatalf("hermex-admin: update-org: organization %d not found", id)
 	}
 	outf("organization %d updated\n", id)
+}
+
+func runShowOrgQuotas(c *cmdContext) {
+	id, err := strconv.ParseInt(c.args[1], 10, 64)
+	if err != nil || id <= 0 {
+		log.Fatalf("hermex-admin: show-org-quotas: invalid org-id %q", c.args[1])
+	}
+	st, found, err := c.dir.GetOrgQuotaStatus(id, time.Now().UTC())
+	if err != nil {
+		log.Fatalf("hermex-admin: show-org-quotas: %v", err)
+	}
+	if !found {
+		log.Fatalf("hermex-admin: show-org-quotas: organization %d not found", id)
+	}
+	outf("org %d quotas (0 = unlimited):\n", id)
+	outf("  users:            %d / %d\n", st.Usage.Users, st.Quotas.MaxUsers)
+	outf("  domains:          %d / %d\n", st.Usage.Domains, st.Quotas.MaxDomains)
+	outf("  shared_mailboxes: %d / %d\n", st.Usage.SharedMailboxes, st.Quotas.MaxSharedMailboxes)
+	outf("  mlists:           %d / %d\n", st.Usage.MLists, st.Quotas.MaxMLists)
+	outf("  storage_mb:       %d alloc / %d snap / %d limit\n", st.Usage.AllocatedStorageKB/1024, st.Usage.SnapshotUsedBytes/(1024*1024), st.Quotas.MaxStorageMB)
+	outf("  daily_sends_utc:  %d / %d\n", st.Usage.DailySendsUTC, st.Quotas.MaxDailySends)
+}
+
+func runSetOrgQuotas(c *cmdContext) {
+	if len(c.args) == 2 {
+		runShowOrgQuotas(c)
+		return
+	}
+	id, err := strconv.ParseInt(c.args[1], 10, 64)
+	if err != nil || id <= 0 {
+		log.Fatalf("hermex-admin: set-org-quotas: invalid org-id %q", c.args[1])
+	}
+	q, found, err := c.dir.GetOrgQuotas(id)
+	if err != nil {
+		log.Fatalf("hermex-admin: set-org-quotas: %v", err)
+	}
+	if !found {
+		log.Fatalf("hermex-admin: set-org-quotas: organization %d not found", id)
+	}
+	if err := parseOrgQuotaFlags(c.args[2:], &q); err != nil {
+		log.Fatalf("hermex-admin: set-org-quotas: %v", err)
+	}
+	updated, err := c.dir.SetOrgQuotas(id, q)
+	if err != nil {
+		log.Fatalf("hermex-admin: set-org-quotas: %v", err)
+	}
+	if !updated {
+		log.Fatalf("hermex-admin: set-org-quotas: organization %d not found", id)
+	}
+	outf("organization %d quotas updated\n", id)
+}
+
+func parseOrgQuotaFlags(args []string, q *directory.OrgQuotas) error {
+	for _, a := range args {
+		if err := applyOneOrgQuotaFlag(a, q); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func applyOneOrgQuotaFlag(arg string, q *directory.OrgQuotas) error {
+	fields := []struct {
+		prefix string
+		target *int64
+	}{
+		{"--max-users=", &q.MaxUsers},
+		{"--max-domains=", &q.MaxDomains},
+		{"--max-shared=", &q.MaxSharedMailboxes},
+		{"--max-mlists=", &q.MaxMLists},
+		{"--max-storage-mb=", &q.MaxStorageMB},
+		{"--max-daily-sends=", &q.MaxDailySends},
+	}
+	for _, f := range fields {
+		if val, ok := strings.CutPrefix(arg, f.prefix); ok {
+			n, err := strconv.ParseInt(strings.TrimSpace(val), 10, 64)
+			if err != nil || n < 0 {
+				return fmt.Errorf("invalid quota value %q for %s", val, strings.TrimSuffix(f.prefix, "="))
+			}
+			*f.target = n
+			return nil
+		}
+	}
+	return fmt.Errorf("unknown option %q", arg)
 }

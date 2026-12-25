@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"hermex/internal/directory"
 )
@@ -144,7 +145,7 @@ func (s *Server) handleAssignOrgDomain(w http.ResponseWriter, r *http.Request) {
 	}
 	found, err := s.dir.AssignDomainToOrg(domID, orgID)
 	if err != nil {
-		s.fail(w, "could not assign the domain to the organization", err, http.StatusBadRequest)
+		s.fail(w, "could not assign the domain to the organization", err, orgQuotaHTTPStatus(err, http.StatusBadRequest))
 		return
 	}
 	if !found {
@@ -261,6 +262,7 @@ func (s *Server) handleUIOrgDetail(w http.ResponseWriter, r *http.Request) {
 	failed := readFailures{}
 	s.addOrgEgress(data, failed, id)
 	s.addOrgBranding(data, failed, id)
+	s.addOrgQuotas(data, failed, id)
 	data["ReadFailed"] = failed
 	data["Nav"] = "orgs"
 	data["Org"] = org
@@ -347,4 +349,155 @@ func (s *Server) handleUIOrgDetachDomain(w http.ResponseWriter, r *http.Request)
 		errMsg = s.notice("orgDetail.detachFailed", err)
 	}
 	s.render(w, r, "org-domains-panel", s.orgDomainsData(id, csrfCookieValue(r), errMsg))
+}
+
+func orgQuotaHTTPStatus(err error, fallback int) int {
+	if errors.Is(err, directory.ErrOrgDailySendLimit) {
+		return http.StatusTooManyRequests
+	}
+	if errors.Is(err, directory.ErrOrgQuotaExceeded) || errors.Is(err, directory.ErrOrgStorageExceeded) {
+		return http.StatusForbidden
+	}
+	return fallback
+}
+
+func (s *Server) handleGetOrgQuotas(w http.ResponseWriter, r *http.Request) {
+	id, ok := orgIDParam(w, r)
+	if !ok {
+		return
+	}
+	st, found, err := s.dir.GetOrgQuotaStatus(id, time.Now().UTC())
+	if err != nil {
+		s.fail(w, "could not read organization quotas", err, http.StatusInternalServerError)
+		return
+	}
+	if !found {
+		http.Error(w, "no such organization", http.StatusNotFound)
+		return
+	}
+	writeJSON(w, st)
+}
+
+func (s *Server) handleSetOrgQuotas(w http.ResponseWriter, r *http.Request) {
+	id, ok := orgIDParam(w, r)
+	if !ok {
+		return
+	}
+	cur, found, err := s.dir.GetOrgQuotas(id)
+	if err != nil {
+		s.fail(w, "could not read organization quotas", err, http.StatusInternalServerError)
+		return
+	}
+	if !found {
+		http.Error(w, "no such organization", http.StatusNotFound)
+		return
+	}
+	next, err := mergeOrgQuotaInput(r, cur)
+	if err != nil {
+		http.Error(w, "invalid request", http.StatusBadRequest)
+		return
+	}
+	saved, err := s.dir.SetOrgQuotas(id, next)
+	if err != nil {
+		s.fail(w, "could not save organization quotas", err, http.StatusBadRequest)
+		return
+	}
+	if !saved {
+		http.Error(w, "no such organization", http.StatusNotFound)
+		return
+	}
+	st, _, err := s.dir.GetOrgQuotaStatus(id, time.Now().UTC())
+	if err != nil {
+		s.fail(w, "could not read organization quotas", err, http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, st)
+}
+
+func mergeOrgQuotaInput(r *http.Request, cur directory.OrgQuotas) (directory.OrgQuotas, error) {
+	var in struct {
+		MaxUsers           *int64 `json:"max_users"`
+		MaxDomains         *int64 `json:"max_domains"`
+		MaxSharedMailboxes *int64 `json:"max_shared_mailboxes"`
+		MaxMLists          *int64 `json:"max_mlists"`
+		MaxStorageMB       *int64 `json:"max_storage_mb"`
+		MaxDailySends      *int64 `json:"max_daily_sends"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		return directory.OrgQuotas{}, err
+	}
+	setIf(&cur.MaxUsers, in.MaxUsers)
+	setIf(&cur.MaxDomains, in.MaxDomains)
+	setIf(&cur.MaxSharedMailboxes, in.MaxSharedMailboxes)
+	setIf(&cur.MaxMLists, in.MaxMLists)
+	setIf(&cur.MaxStorageMB, in.MaxStorageMB)
+	setIf(&cur.MaxDailySends, in.MaxDailySends)
+	return cur, nil
+}
+
+func (s *Server) addOrgQuotas(data map[string]any, failed readFailures, orgID int64) {
+	st, found, err := s.dir.GetOrgQuotaStatus(orgID, time.Now().UTC())
+	if !s.noteRead(failed, "orgQuotas", "orgDetail.quotasUnread", err) || !found {
+		return
+	}
+	data["OrgQuotas"] = st.Quotas
+	data["OrgUsage"] = st.Usage
+	data["OrgAllocatedMB"] = st.Usage.AllocatedStorageKB / 1024
+	data["OrgSnapshotMB"] = st.Usage.SnapshotUsedBytes / (1024 * 1024)
+}
+
+func (s *Server) handleUIOrgQuotas(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.uiAuthorized(w, r); !ok {
+		return
+	}
+	id, ok := orgIDParam(w, r)
+	if !ok {
+		return
+	}
+	q, valid := parseOrgQuotasForm(r)
+	notice := s.saveUIOrgQuotas(id, q, valid)
+	data := map[string]any{"Org": directory.OrgInfo{ID: id}, "CSRF": csrfCookieValue(r), "QuotasNotice": notice}
+	failed := readFailures{}
+	s.addOrgQuotas(data, failed, id)
+	data["ReadFailed"] = failed
+	s.render(w, r, "org-quotas-panel", data)
+}
+
+func (s *Server) saveUIOrgQuotas(orgID int64, q directory.OrgQuotas, valid bool) panelNotice {
+	if !valid {
+		return errorNotice("orgDetail.quotasInvalid")
+	}
+	found, err := s.dir.SetOrgQuotas(orgID, q)
+	if err != nil {
+		return s.failNotice("orgDetail.quotasSaveFailed", err)
+	}
+	if !found {
+		return errorNotice("orgDetail.noSuchOrg")
+	}
+	return okNotice("orgDetail.quotasSaved")
+}
+
+func parseOrgQuotasForm(r *http.Request) (directory.OrgQuotas, bool) {
+	valid := true
+	parse := func(name string) int64 {
+		raw := strings.TrimSpace(r.PostFormValue(name))
+		if raw == "" {
+			return 0
+		}
+		n, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || n < 0 {
+			valid = false
+			return 0
+		}
+		return n
+	}
+	q := directory.OrgQuotas{
+		MaxUsers:           parse("max_users"),
+		MaxDomains:         parse("max_domains"),
+		MaxSharedMailboxes: parse("max_shared_mailboxes"),
+		MaxMLists:          parse("max_mlists"),
+		MaxStorageMB:       parse("max_storage_mb"),
+		MaxDailySends:      parse("max_daily_sends"),
+	}
+	return q, valid
 }

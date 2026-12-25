@@ -127,6 +127,13 @@ type Directory interface {
 	UpdateOrg(id int64, name, description string) (bool, error)
 	DeleteOrg(id int64) (bool, error)
 	AssignDomainToOrg(domainID, orgID int64) (bool, error)
+	GetOrgQuotas(orgID int64) (directory.OrgQuotas, bool, error)
+	SetOrgQuotas(orgID int64, q directory.OrgQuotas) (bool, error)
+	GetOrgUsage(orgID int64, now time.Time) (directory.OrgUsage, error)
+	GetOrgQuotaStatus(orgID int64, now time.Time) (directory.OrgQuotaStatus, bool, error)
+	CheckOrgStorageQuotaForNewUser(email string, initialStorageKB int64) error
+	SetUserAllocatedQuotaKB(username string, storageKB int64) error
+	SetUserAllocatedQuotaKBByMaildir(maildir string, storageKB int64) error
 	ListLDAPBindings(connectionID int64) ([]directory.LDAPBinding, error)
 	LDAPConfigForBinding(bindingID int64) (directory.LDAPConfig, bool, error)
 	CreateLDAPConnection(c directory.LDAPConnection) (int64, error)
@@ -1229,6 +1236,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /admin/orgs", s.protect(s.requireSystem(s.handleCreateOrg)))
 	mux.Handle("GET /admin/orgs/{orgID}", s.protect(s.requireSystem(s.handleGetOrg)))
 	mux.Handle("PUT /admin/orgs/{orgID}", s.protect(s.requireSystem(s.handleUpdateOrg)))
+	mux.Handle("GET /admin/orgs/{orgID}/quotas", s.protect(s.requireSystem(s.handleGetOrgQuotas)))
+	mux.Handle("PUT /admin/orgs/{orgID}/quotas", s.protect(s.requireSystem(s.handleSetOrgQuotas)))
 	mux.Handle("DELETE /admin/orgs/{orgID}", s.protect(s.requireSystem(s.handleDeleteOrg)))
 	mux.Handle("PUT /admin/orgs/{orgID}/domains/{domainID}", s.protect(s.requireSystem(s.handleAssignOrgDomain)))
 	mux.Handle("DELETE /admin/orgs/{orgID}/domains/{domainID}", s.protect(s.requireSystem(s.handleUnassignOrgDomain)))
@@ -1742,6 +1751,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/ui/orgs", s.handleUICreateOrg)
 	mux.HandleFunc("GET /admin/ui/orgs/{orgID}", s.handleUIOrgDetail)
 	mux.HandleFunc("PUT /admin/ui/orgs/{orgID}", s.handleUIUpdateOrg)
+	mux.HandleFunc("POST /admin/ui/orgs/{orgID}/quotas", s.handleUIOrgQuotas)
 	mux.HandleFunc("POST /admin/ui/orgs/{orgID}/delete", s.handleUIDeleteOrg)
 	mux.HandleFunc("POST /admin/ui/orgs/{orgID}/domains", s.handleUIOrgAttachDomain)
 	mux.HandleFunc("POST /admin/ui/orgs/{orgID}/domains/{domainID}/delete", s.handleUIOrgDetachDomain)

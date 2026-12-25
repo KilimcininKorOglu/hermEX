@@ -1333,12 +1333,19 @@ func (d *SQLDirectory) CreateUser(username, password, maildir string) (id int64,
 	if err != nil {
 		return 0, err
 	}
+	return d.insertUserTx(username, hash, ntHash, maildir, domainID, domainTitle, domainHomeserver)
+}
+
+func (d *SQLDirectory) insertUserTx(username, hash, ntHash, maildir string, domainID int64, domainTitle string, domainHomeserver int) (id int64, err error) {
 	tx, err := d.db.Begin()
 	if err != nil {
 		return 0, err
 	}
 	defer rollbackTx(tx, &err)
 	if err := checkAddressUnclaimed(tx, username); err != nil {
+		return 0, err
+	}
+	if err := checkOrgUserSeatTx(tx, domainID, 1, 0); err != nil {
 		return 0, err
 	}
 	res, err := tx.Exec(
@@ -1764,15 +1771,33 @@ func (d *SQLDirectory) UpdateUser(username string, u UserUpdate) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	found, err := d.execUpdateUserTx(username, u, tip)
+	if err != nil || !found {
+		return found, err
+	}
+	return true, nil
+}
+
+func (d *SQLDirectory) execUpdateUserTx(username string, u UserUpdate, tip string) (found bool, err error) {
+	tx, err := d.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer rollbackTx(tx, &err)
 	var id, domID int64
-	err = d.db.QueryRow(`SELECT id, domain_id FROM users WHERE username = ?`, username).Scan(&id, &domID)
+	var curStatus, curDisplayType int
+	err = tx.QueryRow(`SELECT id, domain_id, address_status, display_type FROM users WHERE username = ? FOR UPDATE`, username).
+		Scan(&id, &domID, &curStatus, &curDisplayType)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	_, err = d.db.Exec(
+	if err := checkUserSeatTransitionTx(tx, domID, curStatus, curDisplayType, u.Status, u.DisplayType); err != nil {
+		return false, err
+	}
+	if _, err = tx.Exec(
 		`UPDATE users SET
 		   address_status = (address_status & 0x30) | ?,
 		   lang = ?, timezone = ?, display_type = ?, homeserver = ?,
@@ -1780,17 +1805,28 @@ func (d *SQLDirectory) UpdateUser(username string, u UserUpdate) (bool, error) {
 		   custom_mail_tip = ?
 		 WHERE username = ?`,
 		u.Status&0x0F, u.Lang, u.Timezone, u.DisplayType, u.Homeserver,
-		^uint64(managedPrivileges), privilegeBitsFor(u), tip, username)
-	if err == nil {
-		d.EmitWebhookEvent(WebhookEvent{
-			EventType:  WebhookEventDirectoryUserUpdated,
-			DomainID:   domID,
-			DomainName: domainFromEmail(username),
-			Actor:      "directory",
-			Data:       map[string]any{"user_id": id, "user": username, "status": u.Status, "homeserver": u.Homeserver},
-		})
+		^uint64(managedPrivileges), privilegeBitsFor(u), tip, username); err != nil {
+		return false, err
 	}
-	return err == nil, err
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	d.EmitWebhookEvent(WebhookEvent{
+		EventType:  WebhookEventDirectoryUserUpdated,
+		DomainID:   domID,
+		DomainName: domainFromEmail(username),
+		Actor:      "directory",
+		Data:       map[string]any{"user_id": id, "user": username, "status": u.Status, "homeserver": u.Homeserver},
+	})
+	return true, nil
+}
+
+func checkUserSeatTransitionTx(tx *sql.Tx, domID int64, oldStatus, oldType, newStatus, newType int) error {
+	oldUsers, oldShared := seatCountsForUser(oldStatus, oldType)
+	newUsers, newShared := seatCountsForUser(newStatus, newType)
+	addUsers := max(int64(0), newUsers-oldUsers)
+	addShared := max(int64(0), newShared-oldShared)
+	return checkOrgUserSeatTx(tx, domID, addUsers, addShared)
 }
 
 // validUserKind refuses a status other than normal, suspended or shared and a

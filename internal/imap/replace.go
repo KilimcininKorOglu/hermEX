@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"time"
 
+	"hermex/internal/directory"
+	"hermex/internal/logging"
 	"hermex/internal/mta"
 	"hermex/internal/objectstore"
 	"hermex/internal/podbridge"
@@ -149,6 +151,9 @@ func (c *conn) checkReplaceQuota(tag string, tgt appendTarget, srcMsg objectstor
 	if tgt.remote {
 		return true
 	}
+	if tgt.st == c.st && addBytes > srcMsg.Size && c.refuseOrgStorageOverQuota(tag) {
+		return false
+	}
 	if c.selRemotePub || tgt.st != c.curStore() {
 		if err := c.checkStoreQuotaForSize(tgt, addBytes); err != nil {
 			c.no(tag, copyTargetErrText(err, "cannot read the mailbox quota"))
@@ -156,6 +161,10 @@ func (c *conn) checkReplaceQuota(tag string, tgt appendTarget, srcMsg objectstor
 		}
 		return true
 	}
+	return c.checkSameStoreReplaceQuota(tag, tgt, srcMsg, addBytes)
+}
+
+func (c *conn) checkSameStoreReplaceQuota(tag string, tgt appendTarget, srcMsg objectstore.MessageInfo, addBytes int64) bool {
 	limit, err := c.destQuotaBytesForAppend(tgt)
 	if err != nil {
 		c.no(tag, "cannot read the mailbox quota")
@@ -174,6 +183,26 @@ func (c *conn) checkReplaceQuota(tag string, tgt appendTarget, srcMsg objectstor
 		return false
 	}
 	return true
+}
+
+func (c *conn) refuseOrgStorageOverQuota(tag string) bool {
+	if c.srv == nil || c.user == "" {
+		return false
+	}
+	checker, ok := c.srv.Accounts.(directory.OrgStorageChecker)
+	if !ok {
+		return false
+	}
+	over, err := checker.IsOrgOverStorageLimit(c.user)
+	if err != nil {
+		c.event(logging.LevelWarn, "org.storage.check.fail", logging.Fields{"error": err.Error()})
+		return false
+	}
+	if over {
+		c.no(tag, "[OVERQUOTA] organization storage quota exceeded")
+		return true
+	}
+	return false
 }
 
 func (c *conn) appendReplaceTarget(tgt appendTarget, raw []byte, date time.Time, flags int64) (objectstore.MessageInfo, error) {

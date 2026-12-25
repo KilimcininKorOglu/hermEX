@@ -270,6 +270,9 @@ type fakeDir struct {
 	nextFMID                   int64
 	orgs                       map[int64]directory.OrgInfo
 	nextOrgID                  int64
+	orgQuotas                  map[int64]directory.OrgQuotas
+	orgUsage                   map[int64]directory.OrgUsage
+	orgStorageErr              error
 	namedRoles                 map[int64]directory.RoleDetail
 	nextRoleID                 int64
 
@@ -731,6 +734,48 @@ func (f *fakeDir) DeleteOrg(id int64) (bool, error) {
 func (f *fakeDir) AssignDomainToOrg(domainID, orgID int64) (bool, error) {
 	f.assignDomainID, f.assignOrgID = domainID, orgID
 	return !f.assignDomainMissing, nil
+}
+func (f *fakeDir) GetOrgQuotas(orgID int64) (directory.OrgQuotas, bool, error) {
+	if _, ok := f.orgs[orgID]; !ok {
+		return directory.OrgQuotas{}, false, nil
+	}
+	if f.orgQuotas == nil {
+		return directory.OrgQuotas{}, true, nil
+	}
+	return f.orgQuotas[orgID], true, nil
+}
+func (f *fakeDir) SetOrgQuotas(orgID int64, q directory.OrgQuotas) (bool, error) {
+	if _, ok := f.orgs[orgID]; !ok {
+		return false, nil
+	}
+	if f.orgQuotas == nil {
+		f.orgQuotas = map[int64]directory.OrgQuotas{}
+	}
+	f.orgQuotas[orgID] = q
+	return true, nil
+}
+func (f *fakeDir) GetOrgUsage(orgID int64, _ time.Time) (directory.OrgUsage, error) {
+	if f.orgUsage == nil {
+		return directory.OrgUsage{}, nil
+	}
+	return f.orgUsage[orgID], nil
+}
+func (f *fakeDir) GetOrgQuotaStatus(orgID int64, now time.Time) (directory.OrgQuotaStatus, bool, error) {
+	q, ok, err := f.GetOrgQuotas(orgID)
+	if err != nil || !ok {
+		return directory.OrgQuotaStatus{}, ok, err
+	}
+	u, err := f.GetOrgUsage(orgID, now)
+	return directory.OrgQuotaStatus{OrgID: orgID, Quotas: q, Usage: u}, true, err
+}
+func (f *fakeDir) CheckOrgStorageQuotaForNewUser(_ string, _ int64) error {
+	return f.orgStorageErr
+}
+func (f *fakeDir) SetUserAllocatedQuotaKB(_ string, _ int64) error {
+	return f.orgStorageErr
+}
+func (f *fakeDir) SetUserAllocatedQuotaKBByMaildir(_ string, _ int64) error {
+	return f.orgStorageErr
 }
 func (f *fakeDir) UpsertLDAPUser(username string, _ []byte, _ string) (bool, error) {
 	f.upsertedUsers = append(f.upsertedUsers, username)

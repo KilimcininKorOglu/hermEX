@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/mail"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -372,6 +373,24 @@ func writeSendDeliveryError(w http.ResponseWriter, label, user string, err error
 	}
 	if trErr, ok := errors.AsType[*mta.TransportRuleRejectedError](err); ok {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": trErr.Error()})
+		return
+	}
+	if mta.IsOrgDailySendLimit(err) {
+		now := time.Now().UTC()
+		nextDay := time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, time.UTC)
+		retryAfter := max(int(time.Until(nextDay).Seconds()), 1)
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{
+			"error": "organization daily send limit reached",
+			"code":  "org_daily_send_limit",
+		})
+		return
+	}
+	if mta.IsOrgStorageExceeded(err) {
+		writeJSON(w, http.StatusForbidden, map[string]string{
+			"error": "organization storage quota exceeded",
+			"code":  "org_storage_quota_exceeded",
+		})
 		return
 	}
 	if errors.Is(err, irm.ErrIRMExternalBlocked) || errors.Is(err, irm.ErrIRMProhibited) || errors.Is(err, irm.ErrIRMExpired) || errors.Is(err, irm.ErrIRMDisabled) {

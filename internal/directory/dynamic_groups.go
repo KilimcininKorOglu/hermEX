@@ -239,6 +239,9 @@ func (d *SQLDirectory) insertDynamicMListTx(listname string, domainID int64, lis
 	if err := checkAddressUnclaimed(tx, listname); err != nil {
 		return 0, err
 	}
+	if err := checkOrgMListSeatTx(tx, domainID); err != nil {
+		return 0, err
+	}
 	if _, err := tx.Exec(
 		`INSERT INTO users (username, domain_id, display_type, password, maildir) VALUES (?, ?, ?, '', '')`,
 		listname, domainID, dtDistlist); err != nil {

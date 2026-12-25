@@ -125,6 +125,47 @@ func TestAdminOrgRequiresSystem(t *testing.T) {
 	wantStatus(t, del, http.StatusForbidden, "domain admin orgs delete")
 }
 
+func TestAdminOrgQuotasAPIUIAndSCIMMapping(t *testing.T) {
+	d := &fakeDir{
+		authOK: true, uid: 7,
+		roles: []directory.AdminRole{{Role: directory.AdminSystem}},
+		orgs:  map[int64]directory.OrgInfo{1: {ID: 1, Name: "TenantA"}},
+		orgUsage: map[int64]directory.OrgUsage{
+			1: {Users: 2, Domains: 1, SharedMailboxes: 1, MLists: 3, AllocatedStorageKB: 2048, DailySendsUTC: 15},
+		},
+	}
+	ts := adminServer(t, d)
+	session, csrf := loginCookies(t, ts)
+
+	put := authedPUT(t, ts, "/admin/orgs/1/quotas", session, csrf, `{"max_users":10,"max_domains":2,"max_shared_mailboxes":3,"max_mlists":5,"max_storage_mb":500,"max_daily_sends":1000}`)
+	body := wantBody(t, put, http.StatusOK, "put org quotas")
+	wantContains(t, body, `"max_users":10`, "quotas response contains max_users")
+	wantContains(t, body, `"daily_sends_utc":15`, "quotas response contains live usage")
+
+	page := wantBody(t, authedGET(t, ts, "/admin/ui/orgs/1", session), http.StatusOK, "org detail quotas")
+	wantContains(t, page, "org-quotas-panel", "org detail renders quotas card")
+	wantContains(t, page, `name="max_daily_sends" value="1000"`, "org detail shows saved limit")
+
+	ui := htmxPOST(t, ts, "/admin/ui/orgs/1/quotas", session, csrf, url.Values{
+		"max_users": {"8"}, "max_domains": {"1"}, "max_shared_mailboxes": {"2"},
+		"max_mlists": {"4"}, "max_storage_mb": {"250"}, "max_daily_sends": {"500"},
+	})
+	wantContains(t, wantBody(t, ui, http.StatusOK, "save UI org quotas"), "quotas saved", "UI save acknowledgement")
+	wantEq(t, d.orgQuotas[1].MaxDailySends, int64(500), "UI updated max_daily_sends")
+
+	domDir := &fakeDir{authOK: true, uid: 9, roles: []directory.AdminRole{{Role: directory.AdminDomain, ScopeID: 1}},
+		orgs: map[int64]directory.OrgInfo{1: {ID: 1, Name: "TenantA"}}}
+	domTS := adminServer(t, domDir)
+	ds, dc := loginCookies(t, domTS)
+	wantStatus(t, authedGET(t, domTS, "/admin/orgs/1/quotas", ds), http.StatusForbidden, "domain admin GET org quotas")
+	wantStatus(t, authedPUT(t, domTS, "/admin/orgs/1/quotas", ds, dc, `{"max_users":99}`), http.StatusForbidden, "domain admin PUT org quotas")
+
+	wantEq(t, orgQuotaHTTPStatus(directory.ErrOrgQuotaExceeded, 400), http.StatusForbidden, "API quota status")
+	wantEq(t, orgQuotaHTTPStatus(directory.ErrOrgDailySendLimit, 400), http.StatusTooManyRequests, "API daily send status")
+	scimErr := mapDirUserErr(&directory.OrgQuotaError{Resource: "users", OrgID: 1, Limit: 1, Current: 1, Requested: 1})
+	wantContains(t, scimErr.Error(), "limit exceeded", "SCIM error message")
+}
+
 // TestUIOrgsPage proves the organizations page lists a seeded organization.
 func TestUIOrgsPage(t *testing.T) {
 	d := &fakeDir{

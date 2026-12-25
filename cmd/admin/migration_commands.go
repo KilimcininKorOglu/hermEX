@@ -181,6 +181,9 @@ func (b cliBulkDir) EnsureMailbox(maildir string) error {
 }
 
 func (b cliBulkDir) SetQuota(maildir string, q objectstore.QuotaLimits) error {
+	if err := b.dir.SetUserAllocatedQuotaKBByMaildir(maildir, int64(q.StorageKB)); err != nil {
+		return err
+	}
 	if b.store != nil {
 		return b.store.SetQuota(maildir, q)
 	}

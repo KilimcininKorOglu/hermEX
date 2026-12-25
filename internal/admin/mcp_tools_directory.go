@@ -151,6 +151,16 @@ type mcpUpdateOrgIn struct {
 	Description string `json:"description,omitempty"`
 }
 
+type mcpSetOrgQuotasIn struct {
+	ID                 int64  `json:"id"`
+	MaxUsers           *int64 `json:"max_users,omitempty"`
+	MaxDomains         *int64 `json:"max_domains,omitempty"`
+	MaxSharedMailboxes *int64 `json:"max_shared_mailboxes,omitempty"`
+	MaxMLists          *int64 `json:"max_mlists,omitempty"`
+	MaxStorageMB       *int64 `json:"max_storage_mb,omitempty"`
+	MaxDailySends      *int64 `json:"max_daily_sends,omitempty"`
+}
+
 type mcpOrgDomainIn struct {
 	ID       int64 `json:"id"`
 	DomainID int64 `json:"domain_id"`
@@ -843,6 +853,14 @@ func (s *Server) registerOrgRoleTools(srv *mcp.Server, sess mcpSession) {
 		func(in mcpUpdateOrgIn) (string, string, any, error) {
 			body := map[string]string{"name": in.Name, "description": in.Description}
 			return http.MethodPut, fmt.Sprintf("/admin/orgs/%d", in.ID), body, nil
+		})
+	apiCallTool(s, srv, sess, tierSystemRead, false, "show_org_quotas", "Show configured quotas and live usage for an organization",
+		func(in mcpIDIn) (string, string, any, error) {
+			return http.MethodGet, fmt.Sprintf("/admin/orgs/%d/quotas", in.ID), nil, nil
+		})
+	apiCallTool(s, srv, sess, tierSystemWrite, true, "set_org_quotas", "Set seat, domain, distribution list, storage, and daily send quotas for an organization (0 = unlimited)",
+		func(in mcpSetOrgQuotasIn) (string, string, any, error) {
+			return http.MethodPut, fmt.Sprintf("/admin/orgs/%d/quotas", in.ID), in, nil
 		})
 	apiCallTool(s, srv, sess, tierSystemWrite, true, "delete_org", "Delete an organization",
 		func(in mcpIDIn) (string, string, any, error) {

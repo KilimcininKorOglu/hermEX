@@ -1034,6 +1034,13 @@ func (e *contractEnv) runOrgRoleAndLDAPContracts() {
 	orgID := unmarshalJSONID(e.t, e.callOK("create_org", map[string]any{"name": "ContractOrg", "description": "desc"}), "create_org")
 	e.callOK("list_orgs", nil)
 	e.callOK("update_org", map[string]any{"id": orgID, "name": "ContractOrg2"})
+	e.callOK("set_org_quotas", map[string]any{"id": orgID, "max_users": 1, "max_domains": 2, "max_shared_mailboxes": 1, "max_mlists": 3, "max_storage_mb": 100, "max_daily_sends": 250})
+	qRaw := e.callOK("show_org_quotas", map[string]any{"id": orgID})
+	if !strings.Contains(qRaw, `"max_daily_sends":250`) && !strings.Contains(qRaw, `"max_daily_sends": 250`) {
+		e.t.Fatalf("show_org_quotas unexpected: %s", qRaw)
+	}
+	callMustFail(e.t, e.sess, "attach_org_domain", map[string]any{"id": orgID, "domain_id": e.dom1ID})
+	e.callOK("set_org_quotas", map[string]any{"id": orgID, "max_users": 0, "max_shared_mailboxes": 0, "max_mlists": 0, "max_storage_mb": 0})
 	e.callOK("attach_org_domain", map[string]any{"id": orgID, "domain_id": e.dom1ID})
 	e.callOK("detach_org_domain", map[string]any{"id": orgID, "domain_id": e.dom1ID})
 	e.callOK("delete_org", map[string]any{"id": orgID})

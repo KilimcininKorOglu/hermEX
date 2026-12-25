@@ -61,7 +61,7 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		s.fail(w, "could not create user", err, http.StatusBadRequest)
+		s.fail(w, "could not create user", err, orgQuotaHTTPStatus(err, http.StatusBadRequest))
 		return
 	}
 	if ok, setErr := s.dir.SetUserProperties(req.Email, props); setErr != nil || !ok {
@@ -270,7 +270,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 
 	found, err = s.dir.UpdateUser(r.PathValue("email"), upd)
 	if err != nil {
-		s.fail(w, "could not update user", err, http.StatusBadRequest)
+		s.fail(w, "could not update user", err, orgQuotaHTTPStatus(err, http.StatusBadRequest))
 		return
 	}
 	if !found {

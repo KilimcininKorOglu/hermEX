@@ -157,6 +157,7 @@ func purgeOrgRows(tx *sql.Tx, id int64) (bool, error) {
 		`DELETE FROM chargeback_rate_plans WHERE org_id = ?`,
 		`DELETE FROM storage_usage_snapshots WHERE org_id = ?`,
 		`DELETE FROM storage_attachment_stats WHERE org_id = ?`,
+		`DELETE FROM org_daily_sends WHERE org_id = ?`,
 	}
 	for i := range statements {
 		if _, err := tx.Exec(statements[i], id); err != nil {
@@ -167,22 +168,30 @@ func purgeOrgRows(tx *sql.Tx, id int64) (bool, error) {
 }
 
 // AssignDomainToOrg attaches a domain to an organization, or detaches it when
-// orgID is 0. A nonzero orgID must name an existing organization, so a domain is
-// never orphaned onto a missing org. It reports ok=false for an unknown domain.
-func (d *SQLDirectory) AssignDomainToOrg(domainID, orgID int64) (bool, error) {
-	if orgID != 0 {
-		var one int
-		err := d.db.QueryRow(`SELECT 1 FROM orgs WHERE id = ?`, orgID).Scan(&one)
-		if errors.Is(err, sql.ErrNoRows) {
-			return false, fmt.Errorf("directory: organization %d not found", orgID)
-		}
-		if err != nil {
-			return false, err
-		}
-	}
-	res, err := d.db.Exec(`UPDATE domains SET org_id = ? WHERE id = ?`, orgID, domainID)
+// orgID is 0. A nonzero orgID must name an existing organization and have room
+// under every configured org quota cap. It reports ok=false for an unknown domain.
+func (d *SQLDirectory) AssignDomainToOrg(domainID, orgID int64) (updated bool, err error) {
+	tx, err := d.db.Begin()
 	if err != nil {
 		return false, err
 	}
-	return d.updateFound(res, domainExistsQuery, domainID)
+	defer rollbackTx(tx, &err)
+	var curOrgID int64
+	err = tx.QueryRow(`SELECT org_id FROM domains WHERE id = ? FOR UPDATE`, domainID).Scan(&curOrgID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if curOrgID == orgID {
+		return true, nil
+	}
+	if err := checkOrgDomainAttachTx(tx, domainID, orgID); err != nil {
+		return false, err
+	}
+	if _, err := tx.Exec(`UPDATE domains SET org_id = ? WHERE id = ?`, orgID, domainID); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
 }

@@ -1820,24 +1820,29 @@ func deliverAndRelayWithOptions(accounts directory.Accounts, spool *relay.Spool,
 	// The operator's inbound size limit. SMTP refuses an oversized message during
 	// DATA; every other submission path arrives here instead, so the cap is applied
 	// once at the point they all converge on.
-	if err := checkSubmissionPolicyOpts(accounts, spool, from, recipients, raw, opts.skipMailboxChecks); err != nil {
+	extConsumed, err := checkSubmissionPolicyOpts(accounts, spool, from, recipients, raw, received, opts.skipMailboxChecks)
+	if err != nil {
 		return deliverResult{unresolved: recipients}, err
 	}
 	raw, irmErr := applySubmissionIRM(accounts, from, recipients, raw, received)
 	if irmErr != nil {
+		refundOrgDailySend(accounts, from, extConsumed, received)
 		return deliverResult{unresolved: recipients}, irmErr
 	}
 	traceIDs := traceSubmissionStart(accounts, from, recipients, raw, "", received)
 	if avDec, virusInfo := scanMessageLabelledWithTrace(accounts, avSubmission, from, recipients, raw, received, "", traceIDs); avDec == avHandled && virusInfo.Tested {
+		refundOrgDailySend(accounts, from, extConsumed, received)
 		return deliverResult{}, ErrVirusBlocked
 	}
 	// A distribution-list recipient expands to its members before delivery; a list
 	// whose posting privilege refuses this sender is reported as undeliverable.
 	normalRcpts, done, modErr := holdSubmissionModeratedLists(accounts, spool, from, recipients, raw, received)
 	if modErr != nil {
+		refundOrgDailySend(accounts, from, extConsumed, received)
 		return deliverResult{unresolved: normalRcpts}, modErr
 	}
 	if done {
+		refundOrgDailySend(accounts, from, extConsumed, received)
 		return deliverResult{localRaw: raw}, nil
 	}
 	expandedFrom := map[string]string{}
@@ -1852,6 +1857,7 @@ func deliverAndRelayWithOptions(accounts directory.Accounts, spool *relay.Spool,
 	leaves = append(leaves, dests...)
 	leaves = applyWorkspaceCopiesWithLineage(accounts, from, leaves, forwardedFrom)
 	if err := checkSubmissionRequireLabel(raw); err != nil {
+		refundOrgDailySend(accounts, from, extConsumed, received)
 		return deliverResult{unresolved: append(leaves, refused...)}, err
 	}
 	nextRaw, dlpHandled, dlpErr := applySubmissionDLPWithTrace(accounts, spool, from, from, leaves, raw, received, opts.dlp, traceIDs)
@@ -1929,20 +1935,27 @@ func traceDeliveredLeaves(traceIDs map[string]string, leaves, unresolved []strin
 	}
 }
 
-func checkSubmissionPolicyOpts(accounts directory.Accounts, spool *relay.Spool, from string, recipients []string, raw []byte, skipMailboxChecks bool) error {
+func checkSubmissionPolicyOpts(accounts directory.Accounts, spool *relay.Spool, from string, recipients []string, raw []byte, now time.Time, skipMailboxChecks bool) (int, error) {
 	if err := overSubmissionBounds(raw, len(recipients)); err != nil {
-		return err
+		return 0, err
 	}
-	if skipMailboxChecks {
-		return nil
-	}
-	if err := overSendQuota(accounts, from); err != nil {
-		return err
+	if !skipMailboxChecks {
+		if err := overSendQuota(accounts, from); err != nil {
+			return 0, err
+		}
+		if err := checkOrgStorageLimit(accounts, from); err != nil {
+			return 0, err
+		}
+		if spool != nil {
+			if err := limitOutbound(accounts, from, recipients); err != nil {
+				return 0, err
+			}
+		}
 	}
 	if spool != nil {
-		return limitOutbound(accounts, from, recipients)
+		return consumeOrgDailySend(accounts, from, recipients, now)
 	}
-	return nil
+	return 0, nil
 }
 
 // outgoingCopies applies the per-tenant outgoing display name: the From display

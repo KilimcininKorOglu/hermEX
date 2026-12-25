@@ -33,6 +33,11 @@
 </section>
 
 <section class="card">
+{{template "card-head" (dict "Icon" "sliders-horizontal" "Title" "orgDetail.quotasTitle" "Desc" "orgDetail.quotasDesc")}}
+{{template "org-quotas-panel" .}}
+</section>
+
+<section class="card">
 {{template "card-head" (dict "Icon" "layout-dashboard" "Title" "whitelabel.orgTitle" "Desc" "whitelabel.orgDesc")}}
 {{with index .ReadFailed "orgBranding"}}<p class="error">{{t .}}</p>{{else}}
 <form class="form-grid" hx-put="/admin/ui/orgs/{{.Org.ID}}/branding" hx-target="#user-status" hx-swap="outerHTML"
@@ -129,6 +134,23 @@
 {{range .EgressPools}}<option value="{{.ID}}"{{if eq .ID $.OrgEgressPoolID}} selected{{end}}>{{.Name}}</option>{{end}}
 </select></label>
 <button type="submit">{{t "orgDetail.saveEgress"}}</button>
+</form>
+{{end}}
+</div>{{end}}
+
+{{define "org-quotas-panel"}}<div id="org-quotas-panel">
+{{template "notice" .QuotasNotice}}
+{{with index .ReadFailed "orgQuotas"}}<p class="error">{{t .}}</p>{{else}}
+<p class="hint">{{t "orgDetail.quotasHint"}}</p>
+<form class="form-grid cols-3" hx-post="/admin/ui/orgs/{{.Org.ID}}/quotas" hx-target="#org-quotas-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "orgDetail.quotasMaxUsers"}} ({{.OrgUsage.Users}}) <input type="number" name="max_users" value="{{.OrgQuotas.MaxUsers}}" min="0"></label>
+<label>{{t "orgDetail.quotasMaxDomains"}} ({{.OrgUsage.Domains}}) <input type="number" name="max_domains" value="{{.OrgQuotas.MaxDomains}}" min="0"></label>
+<label>{{t "orgDetail.quotasMaxShared"}} ({{.OrgUsage.SharedMailboxes}}) <input type="number" name="max_shared_mailboxes" value="{{.OrgQuotas.MaxSharedMailboxes}}" min="0"></label>
+<label>{{t "orgDetail.quotasMaxMLists"}} ({{.OrgUsage.MLists}}) <input type="number" name="max_mlists" value="{{.OrgQuotas.MaxMLists}}" min="0"></label>
+<label>{{t "orgDetail.quotasMaxStorageMB"}} ({{.OrgAllocatedMB}} / {{.OrgSnapshotMB}} MB) <input type="number" name="max_storage_mb" value="{{.OrgQuotas.MaxStorageMB}}" min="0"></label>
+<label>{{t "orgDetail.quotasMaxDailySends"}} ({{.OrgUsage.DailySendsUTC}}) <input type="number" name="max_daily_sends" value="{{.OrgQuotas.MaxDailySends}}" min="0"></label>
+<button type="submit">{{t "orgDetail.quotasSave"}}</button>
 </form>
 {{end}}
 </div>{{end}}

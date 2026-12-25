@@ -52,6 +52,10 @@ func (s *Server) handleSetUserQuota(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid request", http.StatusBadRequest)
 		return
 	}
+	if err := s.dir.SetUserAllocatedQuotaKB(u.Username, int64(q.StorageKB)); err != nil {
+		s.fail(w, "could not save quota", err, orgQuotaHTTPStatus(err, http.StatusBadRequest))
+		return
+	}
 	if err := s.store.SetQuota(u.Maildir, q); err != nil {
 		s.fail(w, "could not save quota", err, http.StatusInternalServerError)
 		return
@@ -124,6 +128,8 @@ func (s *Server) handleUIUserQuota(w http.ResponseWriter, r *http.Request) {
 		q, valid := quotaFromForm(r)
 		if !valid {
 			data["Error"] = "userDetail.quotaInvalid"
+		} else if err := s.dir.SetUserAllocatedQuotaKB(u.Username, int64(q.StorageKB)); err != nil {
+			data["Error"] = s.notice("userDetail.saveQuotaFailed", err)
 		} else if err := s.store.SetQuota(u.Maildir, q); err != nil {
 			data["Error"] = s.notice("userDetail.saveQuotaFailed", err)
 		} else {

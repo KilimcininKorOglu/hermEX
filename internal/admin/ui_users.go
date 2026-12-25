@@ -343,6 +343,9 @@ func (s *Server) createUserWithDefaults(r *http.Request, email string, props map
 	if !valid {
 		return "userDetail.quotaInvalid"
 	}
+	if err := s.dir.CheckOrgStorageQuotaForNewUser(email, int64(q.StorageKB)); err != nil {
+		return s.notice("users.quotaFailed", err)
+	}
 	maildir := s.paths.MaildirFor(email)
 	if _, err := s.dir.CreateUser(email, r.PostFormValue("password"), maildir); err != nil {
 		if m, short := shortPasswordNotice(err); short {
@@ -368,12 +371,15 @@ func (s *Server) createUserWithDefaults(r *http.Request, email string, props map
 		}
 	}
 	s.SendWelcomeEmail(email, props[directory.PropDisplayName])
-	return s.applyCreatedUserQuota(maildir, q)
+	return s.applyCreatedUserQuota(email, maildir, q)
 }
 
-func (s *Server) applyCreatedUserQuota(maildir string, q objectstore.QuotaLimits) string {
+func (s *Server) applyCreatedUserQuota(email, maildir string, q objectstore.QuotaLimits) string {
 	if q.SendKB == 0 && q.ReceiveKB == 0 && q.StorageKB == 0 {
 		return ""
+	}
+	if err := s.dir.SetUserAllocatedQuotaKB(email, int64(q.StorageKB)); err != nil {
+		return s.notice("users.quotaFailed", err)
 	}
 	if err := s.store.SetQuota(maildir, q); err != nil {
 		return s.notice("users.quotaFailed", err)

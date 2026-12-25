@@ -339,12 +339,19 @@ func (d *SQLDirectory) CreateMList(listname string, listType, listPriv int) (id 
 	if err != nil {
 		return 0, err
 	}
+	return d.insertMListTx(listname, domainID, listType, listPriv)
+}
+
+func (d *SQLDirectory) insertMListTx(listname string, domainID int64, listType, listPriv int) (id int64, err error) {
 	tx, err := d.db.Begin()
 	if err != nil {
 		return 0, err
 	}
 	defer rollbackTx(tx, &err)
 	if err := checkAddressUnclaimed(tx, listname); err != nil {
+		return 0, err
+	}
+	if err := checkOrgMListSeatTx(tx, domainID); err != nil {
 		return 0, err
 	}
 	if _, err := tx.Exec(
