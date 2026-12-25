@@ -3,19 +3,26 @@
 from __future__ import annotations
 
 import argparse
+import shlex
 import subprocess
 import sys
 
 
+def ssh_admin_cmd(host: str, args: list[str]) -> list[str]:
+    remote = shlex.join(["/opt/hermex/current/bin/hermex-admin", "-config", "/etc/hermex/config.json", *args])
+    return ["ssh", host, remote]
+
+
 def run_admin_cli(host: str, args: list[str]) -> str:
-    cmd = ["ssh", host, "/opt/hermex/current/bin/hermex-admin", "-config", "/etc/hermex/config.json", *args]
-    res = subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=30)
+    res = subprocess.run(ssh_admin_cmd(host, args), capture_output=True, text=True, timeout=30)
+    if res.returncode != 0:
+        detail = (res.stdout + res.stderr).strip()
+        raise RuntimeError(f"hermex-admin {args} exited {res.returncode}: {detail}")
     return res.stdout.strip()
 
 
 def run_admin_cli_expect_fail(host: str, args: list[str]) -> str:
-    cmd = ["ssh", host, "/opt/hermex/current/bin/hermex-admin", "-config", "/etc/hermex/config.json", *args]
-    res = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    res = subprocess.run(ssh_admin_cmd(host, args), capture_output=True, text=True, timeout=30)
     assert res.returncode != 0, f"expected failure for {args}, got exit 0: {res.stdout}"
     return (res.stdout + res.stderr).strip()
 
@@ -42,8 +49,8 @@ def main() -> int:
 
         run_admin_cli(args.ssh_host, ["create-domain", dom_name])
         run_admin_cli(args.ssh_host, ["attach-org-domain", org_id, dom_name])
-        run_admin_cli(args.ssh_host, ["create-user", f"u1@{dom_name}", "StrongPass!E2E1", "User One"])
-        err = run_admin_cli_expect_fail(args.ssh_host, ["create-user", f"u2@{dom_name}", "StrongPass!E2E2", "User Two"])
+        run_admin_cli(args.ssh_host, ["create-user", f"u1@{dom_name}", "StrongPass!E2E1", "--name=User One"])
+        err = run_admin_cli_expect_fail(args.ssh_host, ["create-user", f"u2@{dom_name}", "StrongPass!E2E2", "--name=User Two"])
         assert "limit exceeded" in err or "quota" in err.lower(), f"unexpected second user error: {err}"
         print("[PASS] 3. Enforced max_users=1 on second user creation")
 
@@ -60,13 +67,10 @@ def main() -> int:
             ["delete-mlist", f"l1@{dom_name}"],
             ["delete-user", f"u1@{dom_name}"],
             ["detach-org-domain", dom_name],
-            ["delete-domain", dom_name],
+            ["delete-domain", dom_name, "--purge"],
             ["delete-org", org_id],
         ):
-            subprocess.run(
-                ["ssh", args.ssh_host, "/opt/hermex/current/bin/hermex-admin", "-config", "/etc/hermex/config.json", *cleanup],
-                capture_output=True, text=True, timeout=30,
-            )
+            subprocess.run(ssh_admin_cmd(args.ssh_host, cleanup), capture_output=True, text=True, timeout=30)
     print("[PASS] 6. Cleaned up temporary org, domain, user, and distribution list")
     return 0
 
