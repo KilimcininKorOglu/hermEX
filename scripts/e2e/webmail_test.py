@@ -585,11 +585,11 @@ def _exercise_personal_templates(cfg: WebmailConfig, hdrs: dict[str, str]) -> No
             st_up, att_obj = _upload_multipart_template_att(cfg, hdrs, tpl_id, "guide.txt", b"template attachment e2e")
             att_id = int((att_obj or {}).get("id") or 0)
             st_dl, dl_hdrs, dl_body = web_req(cfg.opener, cfg.base_url, f"/api/v1/templates/{tpl_id}/attachments/{att_id}", headers=hdrs)
-            nosniff = str(dl_hdrs.get("X-Content-Type-Options", "")).lower() == "nosniff"
+            nosniff = str(dl_hdrs.get("x-content-type-options", "")).lower() == "nosniff"
             st_da, _, _ = web_req(cfg.opener, cfg.base_url, f"/api/v1/templates/{tpl_id}/attachments/{att_id}", "DELETE", headers=hdrs)
             record(
                 "Webmail_canned_attachment_roundtrip",
-                st_up == 201 and att_id > 0 and st_dl == 200 and dl_body == "template attachment e2e" and nosniff and st_da == 200,
+                st_up == 201 and att_id > 0 and st_dl == 200 and dl_body == b"template attachment e2e" and nosniff and st_da == 200,
                 f"up={st_up} dl={st_dl} nosniff={nosniff} del={st_da}",
             )
     finally:
