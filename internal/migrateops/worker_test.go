@@ -371,14 +371,22 @@ func TestManagerDeltaSyncAndCutoverOrchestration(t *testing.T) {
 		},
 	}
 	mgr := NewManager(cs)
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-	go mgr.Run(ctx)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	done1 := make(chan struct{})
+	go func() {
+		defer close(done1)
+		mgr.Run(ctx)
+	}()
 
 	deadline := time.Now().Add(4 * time.Second)
 	synced := waitForJobPhaseState(cs, 101, directory.MigrationStatusSynced, deadline)
+	cancel()
+	<-done1
 	if !synced {
-		t.Fatalf("expected initial run to settle to synced, jobs=%+v", cs.jobs)
+		cs.mu.Lock()
+		jobsCopy := append([]directory.MigrationJob{}, cs.jobs...)
+		cs.mu.Unlock()
+		t.Fatalf("expected initial run to settle to synced, jobs=%+v", jobsCopy)
 	}
 	cs.mu.Lock()
 	jobAfterDelta := cs.jobs[0]
@@ -394,11 +402,20 @@ func TestManagerDeltaSyncAndCutoverOrchestration(t *testing.T) {
 	cs.mu.Unlock()
 	mgr.Wake()
 
-	ctx2, cancel2 := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel2()
-	go mgr.Run(ctx2)
-	if !waitForJobPhaseState(cs, 101, directory.MigrationStatusCompleted, time.Now().Add(4*time.Second)) {
-		t.Fatalf("expected cutover to settle to completed, jobs=%+v", cs.jobs)
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 4*time.Second)
+	done2 := make(chan struct{})
+	go func() {
+		defer close(done2)
+		mgr.Run(ctx2)
+	}()
+	completed := waitForJobPhaseState(cs, 101, directory.MigrationStatusCompleted, time.Now().Add(4*time.Second))
+	cancel2()
+	<-done2
+	if !completed {
+		cs.mu.Lock()
+		jobsCopy := append([]directory.MigrationJob{}, cs.jobs...)
+		cs.mu.Unlock()
+		t.Fatalf("expected cutover to settle to completed, jobs=%+v", jobsCopy)
 	}
 	cs.mu.Lock()
 	finalJob := cs.jobs[0]
