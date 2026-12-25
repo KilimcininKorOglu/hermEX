@@ -1,0 +1,90 @@
+{{define "status_public.html"}}<!doctype html>
+<html lang="{{.Lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="refresh" content="{{.Snap.RefreshSeconds}}">
+<title>{{.Snap.Title}}</title>
+<style>
+:root{color-scheme:light dark;--bg:#f8fafc;--card:#ffffff;--border:#e2e8f0;--text:#0f172a;--muted:#64748b;--ok:#15803d;--okbg:#dcfce7;--warn:#b45309;--warnbg:#fef3c7;--err:#b91c1c;--errbg:#fee2e2;--maint:#1d4ed8;--maintbg:#dbeafe}
+@media(prefers-color-scheme:dark){:root{--bg:#0b1120;--card:#111827;--border:#1f2937;--text:#f1f5f9;--muted:#94a3b8;--ok:#4ade80;--okbg:#052e16;--warn:#fbbf24;--warnbg:#451a03;--err:#f87171;--errbg:#450a0a;--maint:#60a5fa;--maintbg:#172554}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,sans-serif}
+main{max-width:860px;margin:0 auto;padding:32px 20px 64px}
+header{margin-bottom:24px}h1{margin:0 0 6px;font-size:28px}.desc{margin:0;color:var(--muted)}
+.banner{padding:16px 20px;border-radius:12px;font-weight:600;margin-bottom:24px;border:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:18px 20px;margin-bottom:20px}
+h2{margin:0 0 12px;font-size:18px}.row{display:flex;justify-content:space-between;align-items:center;padding:12px 0;border-top:1px solid var(--border);gap:12px}
+.row:first-of-type{border-top:0}.pill{display:inline-block;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.03em}
+.s-operational{background:var(--okbg);color:var(--ok)}.s-degraded,.s-partial_outage{background:var(--warnbg);color:var(--warn)}.s-major_outage{background:var(--errbg);color:var(--err)}.s-maintenance{background:var(--maintbg);color:var(--maint)}.s-unknown{background:var(--border);color:var(--muted)}
+.inc{border-top:1px solid var(--border);padding:14px 0}.inc:first-of-type{border-top:0}.inc h3{margin:0 0 4px;font-size:16px}.meta{font-size:13px;color:var(--muted);margin:0 0 8px}
+.upd{margin:8px 0 0;padding-left:12px;border-left:2px solid var(--border);font-size:14px}.empty{color:var(--muted);margin:0}.foot{margin-top:28px;font-size:13px;color:var(--muted);display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}.foot a{color:inherit}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>{{.Snap.Title}}</h1>
+<p class="desc">{{.Snap.Description}}</p>
+</header>
+
+<section class="banner {{.OverallClass}}">
+<span>{{t .OverallLabelKey}}</span>
+<span class="meta">{{.GeneratedAt}}</span>
+</section>
+
+{{if .ActiveIncidents}}
+<section class="card">
+<h2>{{t "statusPage.activeIncidents"}}</h2>
+{{range .ActiveIncidents}}
+<article class="inc">
+<h3>{{.Title}} <span class="pill {{.PillClass}}">{{.Status}}</span></h3>
+<p class="meta">{{t "statusPage.impactLabel"}}: {{.Impact}}{{if .Components}} | {{range $i, $c := .Components}}{{if $i}}, {{end}}{{$c}}{{end}}{{end}}</p>
+{{range .Updates}}<div class="upd"><strong>{{.Status}}</strong> <span class="meta">{{.When}}</span><div>{{.Message}}</div></div>{{end}}
+</article>
+{{end}}
+</section>
+{{end}}
+
+{{if .Maintenances}}
+<section class="card">
+<h2>{{t "statusPage.maintenances"}}</h2>
+{{range .Maintenances}}
+<article class="inc">
+<h3>{{.Title}} <span class="pill {{.PillClass}}">{{.Status}}</span></h3>
+<p class="meta">{{if .Window}}{{.Window}}{{end}}{{if .Components}} | {{range $i, $c := .Components}}{{if $i}}, {{end}}{{$c}}{{end}}{{end}}</p>
+{{range .Updates}}<div class="upd"><strong>{{.Status}}</strong> <span class="meta">{{.When}}</span><div>{{.Message}}</div></div>{{end}}
+</article>
+{{end}}
+</section>
+{{end}}
+
+<section class="card">
+<h2>{{t "statusPage.componentsTitle"}}</h2>
+{{range .Components}}
+<div class="row">
+<strong>{{.DisplayName}}</strong>
+<span class="pill {{.PillClass}}">{{t .StatusLabelKey}}</span>
+</div>
+{{end}}
+</section>
+
+<section class="card">
+<h2>{{t "statusPage.historyTitle"}}</h2>
+{{range .RecentHistory}}
+<article class="inc">
+<h3>{{.Title}} <span class="pill {{.PillClass}}">{{.Status}}</span></h3>
+<p class="meta">{{.Kind}}{{if .Window}} | {{.Window}}{{end}}{{if .Components}} | {{range $i, $c := .Components}}{{if $i}}, {{end}}{{$c}}{{end}}{{end}}</p>
+{{range .Updates}}<div class="upd"><strong>{{.Status}}</strong> <span class="meta">{{.When}}</span><div>{{.Message}}</div></div>{{end}}
+</article>
+{{else}}
+<p class="empty">{{t "statusPage.noHistory"}}</p>
+{{end}}
+</section>
+
+<footer class="foot">
+<span>{{t "statusPage.autoRefresh" .Snap.RefreshSeconds}}</span>
+<a href="/status/json">JSON</a>
+</footer>
+</main>
+</body>
+</html>{{end}}

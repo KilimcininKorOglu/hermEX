@@ -116,6 +116,8 @@ const (
 	LockTransactionalPrune = "hermex_transactional_prune"
 	// LockDomainOnboarding serializes periodic DNS TXT ownership verification sweeps across admin pods.
 	LockDomainOnboarding = "hermex_domain_onboarding"
+	// LockStatusPage serializes periodic public status page component sampling and auto-incident evaluation.
+	LockStatusPage = "hermex_status_page"
 )
 
 // NodeLockName scopes an advisory lock base name by backend node ID while keeping

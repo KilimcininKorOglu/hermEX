@@ -627,6 +627,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("DELETE /mcp/user", userMCPHandler)
 	mux.HandleFunc("GET /api/v1/branding", s.handleBranding)
 	mux.HandleFunc("GET /api/v1/branding/assets/{scope}/{id}/{kind}", s.handleBrandingAsset)
+	mux.HandleFunc("GET /api/v1/status/banner", s.handleStatusBanner)
 	mux.HandleFunc("GET /manifest.webmanifest", s.handleManifest)
 	mux.HandleFunc("GET /api/v1/avatar", s.handleGetAvatar)
 	mux.HandleFunc("PUT /api/v1/profile/avatar", s.handlePutAvatar)
@@ -689,7 +690,8 @@ func forcedChangeAllowed(path string) bool {
 	if strings.HasPrefix(path, "/api/v1/auth/sso/") ||
 		strings.HasPrefix(path, "/api/v1/public/") ||
 		strings.HasPrefix(path, "/api/v1/branding/assets/") ||
-		path == "/api/v1/branding" {
+		path == "/api/v1/branding" ||
+		path == "/api/v1/status/banner" {
 		return true
 	}
 	switch path {

@@ -160,6 +160,8 @@ func deleteDirtyCleanTables(t *testing.T, db *sql.DB, counts []int64) int64 {
 
 // cleanTableNames lists every cleaned table in FK order (children before parents).
 var cleanTableNames = []string{
+	"status_incident_updates", "status_incidents", "status_page_settings",
+	"domain_onboarding_requests", "domain_onboarding_settings",
 	"app_passwords", "mcp_tokens", "scim_tokens", "transactional_idempotency", "transactional_key_usage", "transactional_api_keys", "user_totp_recovery", "user_totp",
 	"user_webauthn_credentials", "user_webauthn_handles", "webauthn_challenges",
 	"altnames", "aliases", "masked_emails", "forwards",

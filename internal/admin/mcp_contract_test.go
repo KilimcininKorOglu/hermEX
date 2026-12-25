@@ -603,6 +603,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runStorageAnalyticsToolContracts()
 	env.runDNSSyncToolContracts()
 	env.runDomainOnboardingToolContracts()
+	env.runStatusPageToolContracts()
 	env.runMobilePushToolContracts()
 	env.runSMIMEGatewayToolContracts()
 	env.runFederationToolContracts()
@@ -4077,6 +4078,34 @@ func (e *contractEnv) runDomainOnboardingToolContracts() {
 	defer func() { e.srv.resolver = prevRes }()
 	e.callOK("verify_domain_onboarding", map[string]any{"id": actCreated.Request.ID})
 	e.callOK("retry_domain_onboarding", map[string]any{"id": actCreated.Request.ID})
+}
+
+func (e *contractEnv) runStatusPageToolContracts() {
+	e.t.Helper()
+	e.callOK("show_status_page_settings", map[string]any{})
+	e.callOK("set_status_page_settings", map[string]any{
+		"enabled": true, "title": "Contract Status", "refresh_seconds": 30,
+		"auto_incident_enabled": false, "auto_incident_threshold": 3, "incident_history_days": 30,
+	})
+	callMustFail(e.t, e.sess, "set_status_page_settings", map[string]any{"refresh_seconds": 5})
+	e.callOK("show_public_status", map[string]any{})
+	e.callOK("refresh_public_status", map[string]any{})
+	raw := e.callOK("create_status_incident", map[string]any{
+		"kind": "maintenance", "title": "Contract Maint", "status": "scheduled",
+		"components": []string{"smtp"}, "message": "Planned contract window",
+	})
+	var inc struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(raw), &inc); err != nil || inc.ID <= 0 {
+		e.t.Fatalf("create_status_incident raw=%s err=%v", raw, err)
+	}
+	e.callOK("list_status_incidents", map[string]any{"kind": "maintenance", "limit": 10})
+	e.callOK("show_status_incident", map[string]any{"id": inc.ID})
+	callMustFail(e.t, e.sess, "show_status_incident", map[string]any{"id": 0})
+	e.callOK("update_status_incident", map[string]any{"id": inc.ID, "title": "Contract Maint Updated", "status": "in_progress"})
+	e.callOK("add_status_incident_update", map[string]any{"id": inc.ID, "status": "completed", "message": "Done"})
+	e.callOK("delete_status_incident", map[string]any{"id": inc.ID})
 }
 
 func (e *contractEnv) runMobilePushToolContracts() {

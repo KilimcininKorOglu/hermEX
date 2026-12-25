@@ -40,11 +40,13 @@ func TestRouteHandlerReachesEachBackend(t *testing.T) {
 	})
 
 	for path, want := range map[string]string{
-		"/mapi/emsmdb/?MailboxId=x":                         "mapi",
-		"/rpc/rpcproxy.dll":                                 "mapi",
-		"/rpcwithcert/rpcproxy.dll":                         "mapi",
-		"/EWS/Exchange.asmx":                                "ews",
-		"/Autodiscover/Autodiscover.xml":                    "ews",
+		"/mapi/emsmdb/?MailboxId=x":      "mapi",
+		"/rpc/rpcproxy.dll":              "mapi",
+		"/rpcwithcert/rpcproxy.dll":      "mapi",
+		"/status":                        "admin",
+		"/status/json":                   "admin",
+		"/EWS/Exchange.asmx":             "ews",
+		"/Autodiscover/Autodiscover.xml": "ews",
 		"/oab/11111111-2222-4333-8444-555555555555/oab.xml": "ews",
 		"/Microsoft-Server-ActiveSync?Cmd=Sync":             "activesync",
 		"/.well-known/caldav":                               "dav",

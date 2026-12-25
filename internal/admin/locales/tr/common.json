@@ -40,6 +40,7 @@
     "overview": "Genel bakış",
     "dashboard": "Pano",
     "status": "Canlı durum",
+    "statusPage": "Durum sayfası (/status)",
     "directory": "Dizin",
     "users": "Kullanıcılar",
     "migration": "Migrasyon ve Toplu İşlem",

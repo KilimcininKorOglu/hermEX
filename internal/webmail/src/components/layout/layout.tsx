@@ -4,6 +4,7 @@ import { Sidebar } from "./sidebar"
 import { Header } from "./header"
 import { ReminderOverlay } from "@/components/reminder-overlay"
 import { QuotaWarningBanner } from "@/components/quota-warning-banner"
+import { StatusBanner } from "@/components/status-banner"
 import { useMailbox } from "@/contexts/MailboxContext"
 import { useBrandingContext } from "@/contexts/BrandingContext"
 import api from "@/utils/api"
@@ -88,6 +89,7 @@ export function Layout() {
         )}
       >
         <div className="p-4 lg:p-6">
+          <StatusBanner />
           <QuotaWarningBanner />
           <Outlet />
         </div>

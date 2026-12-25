@@ -40,6 +40,12 @@
     "action": "Depolama Asistanını Aç",
     "dismiss": "Uyarıyı kapat"
   },
+  "statusBanner": {
+    "incident": "Hizmet duyurusu",
+    "maintenance": "Planlı bakım",
+    "viewStatus": "Durumu görüntüle",
+    "dismiss": "Duyuruyu kapat"
+  },
   "storage": {
     "title": "Depolama Asistanı",
     "description": "Posta kutusu alanını inceleyin, eski yazışmaları arşivleyin, büyük ekleri ayırın ve kotanızı hemen açın.",

@@ -40,6 +40,12 @@
     "action": "Open Storage Assistant",
     "dismiss": "Dismiss warning"
   },
+  "statusBanner": {
+    "incident": "Service notice",
+    "maintenance": "Scheduled maintenance",
+    "viewStatus": "View status",
+    "dismiss": "Dismiss notice"
+  },
   "storage": {
     "title": "Storage Assistant",
     "description": "Review mailbox space, archive old threads, remove large attachments, and free up quota immediately.",

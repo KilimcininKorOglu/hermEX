@@ -148,7 +148,24 @@ func TestAdminTemplatesConformToLayoutAndCSS(t *testing.T) {
 		}
 		checkPageShellRules(t, name, raw)
 		checkTableGridRules(t, name, cleaned)
-		checkCSSClassTokens(t, name, cleaned, cssClasses)
+		checkCSSClassTokens(t, name, cleaned, mergeTemplateStyleClasses(cssClasses, raw))
 		checkIconReferences(t, name, raw, icons)
 	}
+}
+
+func mergeTemplateStyleClasses(base map[string]bool, raw string) map[string]bool {
+	styles := reStyleBlock.FindAllString(raw, -1)
+	if len(styles) == 0 {
+		return base
+	}
+	merged := make(map[string]bool, len(base)+16)
+	for k, v := range base {
+		merged[k] = v
+	}
+	for _, blk := range styles {
+		for _, m := range reCSSClass.FindAllStringSubmatch(blk, -1) {
+			merged[m[1]] = true
+		}
+	}
+	return merged
 }

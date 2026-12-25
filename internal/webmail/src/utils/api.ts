@@ -2690,6 +2690,10 @@ class API {
     return this.get<StorageOverview>('/storage/overview')
   }
 
+  async getStatusBanner(): Promise<PublicStatusBanner> {
+    return this.get<PublicStatusBanner>('/status/banner')
+  }
+
   async getStorageLargestMessages(params?: { folder?: string; minBytes?: number; limit?: number }): Promise<{ items: StorageLargestMessage[] }> {
     const q = new URLSearchParams()
     if (params?.folder) q.set('folder', params.folder)
@@ -5232,6 +5236,25 @@ export interface StorageFolderBreakdown {
   name: string
   messageCount: number
   totalBytes: number
+}
+
+export interface PublicStatusBannerItem {
+  id: number
+  kind: "incident" | "maintenance"
+  title: string
+  status: string
+  impact: string
+  components: string[]
+  scheduled_start?: number
+  scheduled_end?: number
+  latest_message?: string
+}
+
+export interface PublicStatusBanner {
+  enabled: boolean
+  overall_status: string
+  incidents: PublicStatusBannerItem[]
+  maintenances: PublicStatusBannerItem[]
 }
 
 export interface StorageOverview {

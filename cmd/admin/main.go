@@ -719,6 +719,7 @@ func runServe(c *cmdContext) {
 	go runSPFFlattenerWorker(ctx, srv, dir, logger)
 	go runDNSSyncWorker(ctx, srv, dir, logger)
 	go runDomainOnboardingWorker(ctx, srv, dir, logger)
+	go runStatusPageWorker(ctx, srv, dir, logger)
 	go runDNSBLMonitorWorker(ctx, srv, dir, logger)
 	go runDeclarativeDriftWorker(ctx, srv, dir, logger)
 	go runSMIMELifecycleWorker(ctx, dir, cfg, logger)

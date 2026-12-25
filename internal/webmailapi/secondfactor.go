@@ -40,7 +40,8 @@ func pendingAllowed(path string) bool {
 	if strings.HasPrefix(path, "/api/v1/auth/sso/") ||
 		strings.HasPrefix(path, "/api/v1/public/") ||
 		strings.HasPrefix(path, "/api/v1/branding/assets/") ||
-		path == "/api/v1/branding" {
+		path == "/api/v1/branding" ||
+		path == "/api/v1/status/banner" {
 		return true
 	}
 	switch path {

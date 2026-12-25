@@ -147,6 +147,19 @@ type Directory interface {
 	UpdateDomainOnboardingProvisioning(id int64, p directory.DomainOnboardingProvisioning) error
 	MarkDomainOnboardingActivationFailed(id, verifiedAtMs int64, msg string) error
 	ActivateDomainOnboardingRequest(id int64, homedir string, maildirFor func(email string) string) (directory.DomainOnboardingRequest, error)
+	GetStatusPageSettings() (directory.StatusPageSettings, bool, error)
+	SetStatusPageSettings(directory.StatusPageSettings) error
+	ListStatusComponents() ([]directory.StatusComponent, error)
+	UpdateStatusComponentSnapshot(slug, autoStatus string, consecutiveDown int, checkedAtMs int64) error
+	CreateStatusIncident(directory.StatusIncidentInput) (directory.StatusIncident, error)
+	GetStatusIncident(id int64) (directory.StatusIncident, bool, error)
+	ListStatusIncidents(directory.StatusIncidentFilter) ([]directory.StatusIncident, error)
+	AddStatusIncidentUpdate(incidentID int64, status, message, actor string) (directory.StatusIncident, bool, error)
+	UpdateStatusIncident(id int64, in directory.StatusIncidentInput) (directory.StatusIncident, bool, error)
+	DeleteStatusIncident(id int64) (bool, error)
+	FindOpenAutoIncident(slug string) (directory.StatusIncident, bool, error)
+	PruneOldStatusIncidents(cutoffMs int64) (int64, error)
+	BuildPublicStatusSnapshot(nowMs int64) (directory.StatusPublicSnapshot, error)
 	ListLDAPBindings(connectionID int64) ([]directory.LDAPBinding, error)
 	LDAPConfigForBinding(bindingID int64) (directory.LDAPConfig, bool, error)
 	CreateLDAPConnection(c directory.LDAPConnection) (int64, error)
@@ -1936,6 +1949,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerFederationRoutes(mux)
 	s.registerABPHABRoutes(mux)
 	s.registerDomainOnboardingRoutes(mux)
+	s.registerStatusPageRoutes(mux)
 	mux.Handle("GET /admin/mcp-tokens", s.protect(http.HandlerFunc(s.handleListMCPTokens)))
 	mux.Handle("POST /admin/mcp-tokens", s.protect(http.HandlerFunc(s.handleCreateMCPToken)))
 	mux.Handle("DELETE /admin/mcp-tokens/{id}", s.protect(http.HandlerFunc(s.handleDeleteMCPToken)))
