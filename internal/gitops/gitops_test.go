@@ -90,6 +90,9 @@ func (m *memGitOpsStore) UpdateDomain(id int64, u directory.DomainUpdate) (bool,
 			d.Status, d.Homeserver, d.MaxUser = u.Status, u.Homeserver, u.MaxUser
 			d.Title, d.Address, d.AdminName, d.Tel = u.Title, u.Address, u.AdminName, u.Tel
 			d.PlusAddressing, d.MTASTSEnabled, d.WKDEnabled, d.DANEEnabled = u.PlusAddressing, u.MTASTSEnabled, u.WKDEnabled, u.DANEEnabled
+			if u.MobileConfigEnabled != nil {
+				d.MobileConfigEnabled = *u.MobileConfigEnabled
+			}
 			d.SieveRuleMode, d.DefaultRetentionPolicyID = u.SieveRuleMode, u.DefaultRetentionPolicyID
 			return true, nil
 		}

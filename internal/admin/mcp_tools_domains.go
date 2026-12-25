@@ -41,6 +41,7 @@ type mcpUpdateDomainIn struct {
 	AutocryptEnabled          *bool   `json:"autocrypt_enabled,omitempty"`
 	HKPEnabled                *bool   `json:"hkp_enabled,omitempty"`
 	DANEEnabled               *bool   `json:"dane_enabled,omitempty"`
+	MobileConfigEnabled       *bool   `json:"mobileconfig_enabled,omitempty"`
 	SieveRuleMode             *string `json:"sieve_rule_mode,omitempty" jsonschema:"domain sieve order: empty to inherit, sieve_first, sieve_only, or rules_first"`
 	DefaultRelayPriority      *int    `json:"default_relay_priority,omitempty" jsonschema:"default RFC 6710 MT-PRIORITY (-9 to 9) for outbound mail from this domain"`
 	ClearDefaultRelayPriority *bool   `json:"clear_default_relay_priority,omitempty" jsonschema:"clear domain default_relay_priority back to inherit"`
@@ -640,6 +641,7 @@ func (s *Server) mcpUpdateDomain(sess mcpSession, in mcpUpdateDomainIn) (*mcp.Ca
 		AutocryptEnabled:     orKeep(in.AutocryptEnabled, dd.AutocryptEnabled),
 		HKPEnabled:           orKeep(in.HKPEnabled, dd.HKPEnabled),
 		DANEEnabled:          orKeep(in.DANEEnabled, dd.DANEEnabled),
+		MobileConfigEnabled:  in.MobileConfigEnabled,
 		SieveRuleMode:        sieveMode,
 		DefaultRelayPriority: defaultPrio,
 	}

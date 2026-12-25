@@ -655,6 +655,8 @@ type Directory interface {
 	SetItemVersionSettings(s directory.ItemVersionSettings) error
 	GetUserMCPSettings() (directory.UserMCPSettings, bool, error)
 	SetUserMCPSettings(s directory.UserMCPSettings) error
+	GetMobileConfigSettings() (directory.MobileConfigSettings, bool, error)
+	SetMobileConfigSettings(s directory.MobileConfigSettings) error
 	GetJITAccessSettings() (directory.JITAccessSettings, bool, error)
 	SetJITAccessSettings(s directory.JITAccessSettings) error
 	GetSecurityCenterSettings() (directory.SecurityCenterSettings, bool, error)
@@ -1950,6 +1952,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerABPHABRoutes(mux)
 	s.registerDomainOnboardingRoutes(mux)
 	s.registerStatusPageRoutes(mux)
+	s.registerMobileConfigRoutes(mux)
 	mux.Handle("GET /admin/mcp-tokens", s.protect(http.HandlerFunc(s.handleListMCPTokens)))
 	mux.Handle("POST /admin/mcp-tokens", s.protect(http.HandlerFunc(s.handleCreateMCPToken)))
 	mux.Handle("DELETE /admin/mcp-tokens/{id}", s.protect(http.HandlerFunc(s.handleDeleteMCPToken)))

@@ -807,6 +807,49 @@
     "settingSaveFailed": "Failed to save setting",
     "notLoaded": "Your settings could not be loaded, so nothing was saved. Reload the page and try again.",
     "disable": "Disable",
+    "deviceSetup": {
+      "title": "Device Setup Wizard",
+      "description": "Download signed Apple .mobileconfig profiles for iOS, iPadOS, and macOS, or copy Thunderbird and Outlook discovery URLs.",
+      "loading": "Loading setup details...",
+      "loadFailed": "Could not load device setup details.",
+      "disabledByAdmin": "Apple .mobileconfig downloads are disabled for your domain by an administrator.",
+      "signingUnavailable": "No TLS signing certificate is configured right now, so profile downloads are unavailable.",
+      "unsignedNote": "Unsigned XML fallback is active.",
+      "twoFactorHint": "Two-factor authentication is enabled on your account ({{count}} app passwords). Use an app password (or OAuth2 for ActiveSync) when prompted.",
+      "modeSuite": "IMAP/SMTP + CalDAV + CardDAV",
+      "modeEAS": "Exchange ActiveSync",
+      "comp": {
+        "imap": "Mail (IMAP/SMTP)",
+        "caldav": "Calendar (CalDAV)",
+        "carddav": "Contacts (CardDAV)"
+      },
+      "authLabel": "Authentication",
+      "authAuto": "Automatic",
+      "authPassword": "Password / App Password",
+      "authOAuth2": "OAuth2",
+      "downloadProfile": "Download .mobileconfig",
+      "autoconfigLabel": "Thunderbird Autoconfig URL",
+      "autodiscoverLabel": "Outlook Autodiscover URL",
+      "colProtocol": "Protocol",
+      "colHost": "Host",
+      "colPort": "Port",
+      "colSecurity": "Security",
+      "colUsername": "Username",
+      "copied": "Copied to clipboard.",
+      "copyFailed": "Could not copy to clipboard.",
+      "steps": {
+        "ios": {
+          "1": "Download the .mobileconfig file using Safari on your iPhone or iPad.",
+          "2": "Open Settings and tap Profile Downloaded near the top.",
+          "3": "Tap Install, confirm with your passcode, and enter your password or app password when prompted."
+        },
+        "macos": {
+          "1": "Download and open the .mobileconfig file on your Mac.",
+          "2": "Open System Settings > Privacy & Security > Profiles.",
+          "3": "Select the profile, click Install, and enter your password or app password when prompted."
+        }
+      }
+    },
     "profilePhoto": {
       "title": "Profile photo",
       "description": "Set the photo shown across hermEX and the directory",

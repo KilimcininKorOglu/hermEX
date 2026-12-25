@@ -69,7 +69,11 @@ func diffDomains(p *Plan, cur, des []DomainSpec) {
 			recordChange(p, Change{Section: "domains", Key: k, Action: ActionCreate})
 			continue
 		}
-		if fields := compareStructFields(c, desMap[k]); len(fields) > 0 {
+		desDom := desMap[k]
+		if desDom.MobileConfigEnabled == nil {
+			desDom.MobileConfigEnabled = c.MobileConfigEnabled
+		}
+		if fields := compareStructFields(c, desDom); len(fields) > 0 {
 			recordChange(p, Change{Section: "domains", Key: k, Action: ActionUpdate, Fields: fields})
 		}
 	}

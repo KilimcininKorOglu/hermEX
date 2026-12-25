@@ -1,0 +1,17 @@
+{{define "mobileconfig-card"}}<section class="card">
+{{template "card-head" (dict "Icon" "smartphone" "Title" "mobileconfig.title" "Desc" "mobileconfig.desc")}}
+{{template "mobileconfig-panel" .}}
+</section>{{end}}
+
+{{define "mobileconfig-panel"}}<div id="mobileconfig-panel">
+{{template "notice" .Notice}}
+{{with index .ReadFailed "mobileconfig"}}<p class="error">{{t .}}</p>{{else}}
+<form class="form-grid" hx-post="/admin/ui/mobileconfig/settings" hx-target="#mobileconfig-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<div class="checks full">
+<label class="check"><input type="checkbox" name="allow_unsigned" value="1"{{if .MobileConfigAllowUnsigned}} checked{{end}}> {{t "mobileconfig.allowUnsigned"}}</label>
+</div>
+<p class="hint full">{{t "mobileconfig.hint"}}</p>
+<div class="full"><button type="submit">{{t "mobileconfig.save"}}</button></div>
+</form>
+{{end}}
+</div>{{end}}

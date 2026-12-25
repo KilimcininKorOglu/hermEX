@@ -1,0 +1,12 @@
+{
+  "mobileconfig": {
+    "title": "Apple .mobileconfig Profiles",
+    "desc": "Controls signing fallback for iOS, iPadOS, and macOS provisioning profiles downloaded from Webmail and gateway discovery endpoints.",
+    "allowUnsigned": "Allow unsigned XML profiles when no TLS certificate is available",
+    "hint": "Profiles are signed with the active TLS certificate (PKCS#7/CMS SignedData DER) by default. When this option is off, missing certificates return HTTP 503.",
+    "save": "Save profile settings",
+    "saved": "Profile signing settings saved.",
+    "saveFailed": "Could not save profile signing settings.",
+    "readFailed": "Could not read the .mobileconfig settings."
+  }
+}

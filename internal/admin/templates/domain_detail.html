@@ -76,6 +76,7 @@
 <label class="check"><input type="checkbox" name="autocryptEnabled" value="1" {{if .Domain.AutocryptEnabled}}checked{{end}}> {{t "domainDetail.autocryptEnabled"}}</label>
 <label class="check"><input type="checkbox" name="hkpEnabled" value="1" {{if .Domain.HKPEnabled}}checked{{end}}> {{t "domainDetail.hkpEnabled"}}</label>
 <label class="check"><input type="checkbox" name="daneEnabled" value="1" {{if .Domain.DANEEnabled}}checked{{end}}> {{t "domainDetail.daneEnabled"}}</label>
+<label class="check"><input type="checkbox" name="mobileconfigEnabled" value="1" {{if .Domain.MobileConfigEnabled}}checked{{end}}> {{t "domainDetail.mobileconfigEnabled"}}</label>
 <button type="submit">{{t "domainDetail.save"}}</button>
 </form>
 {{end}}

@@ -236,6 +236,7 @@ func runShowDomain(c *cmdContext) {
 	outf("Autocrypt:        %t\n", detail.AutocryptEnabled)
 	outf("HKP Enabled:      %t\n", detail.HKPEnabled)
 	outf("DANE Enabled:     %t\n", detail.DANEEnabled)
+	outf("MobileConfig:     %t\n", detail.MobileConfigEnabled)
 	outf("Sieve Rule Mode:  %s\n", domainSieveRuleLabel(detail.SieveRuleMode))
 	showDomainMeta(detail)
 	showDomainExtended(c.dir, detail.Name, detail.ID)
@@ -350,6 +351,7 @@ type domainUpdateOpts struct {
 	autocrypt            *bool
 	hkp                  *bool
 	dane                 *bool
+	mobileconfig         *bool
 	orgID                *int64
 	title                *string
 	address              *string
@@ -407,6 +409,7 @@ func parseDomainUpdateBoolFlag(arg string, opts *domainUpdateOpts) error {
 		{"--autocrypt=", &opts.autocrypt},
 		{"--hkp=", &opts.hkp},
 		{"--dane=", &opts.dane},
+		{"--mobileconfig=", &opts.mobileconfig},
 	} {
 		if val, ok := strings.CutPrefix(arg, bf.prefix); ok {
 			b, err := parseOnOffFlag(val)
@@ -537,6 +540,9 @@ func applyDomainBoolOpts(upd *directory.DomainUpdate, opts domainUpdateOpts) {
 	}
 	if opts.dane != nil {
 		upd.DANEEnabled = *opts.dane
+	}
+	if opts.mobileconfig != nil {
+		upd.MobileConfigEnabled = opts.mobileconfig
 	}
 }
 

@@ -174,6 +174,7 @@
     "irmSettings": "the IRM settings",
     "itemVersionSettings": "the item versioning settings",
     "userMcpSettings": "the personal MCP settings",
+    "mobileconfigSettings": "the .mobileconfig settings",
     "userMcpTokens": "the personal MCP tokens",
     "jitAccessSettings": "the JIT access settings",
     "securityCenterSettings": "the security center settings",

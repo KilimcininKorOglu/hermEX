@@ -96,12 +96,14 @@ type Server struct {
 	expGrants     ExpiringGrantsStore
 	Federation    *federation.Service
 
-	apiMux             *http.ServeMux
-	userMCPLimiter     *userMCPRateLimiter
-	userMCPMu          sync.Mutex
-	userMCPCachedCfg   directory.UserMCPSettings
-	userMCPCachedSet   bool
-	userMCPCachedUntil time.Time
+	apiMux              *http.ServeMux
+	mobileConfigTLSCert string
+	mobileConfigTLSKey  string
+	userMCPLimiter      *userMCPRateLimiter
+	userMCPMu           sync.Mutex
+	userMCPCachedCfg    directory.UserMCPSettings
+	userMCPCachedSet    bool
+	userMCPCachedUntil  time.Time
 }
 
 // SetFederation wires the cross-organization Free/Busy federation engine.
@@ -210,6 +212,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/account/app-passwords", s.handleAppPasswordList)
 	mux.HandleFunc("POST /api/v1/account/app-passwords", s.handleAppPasswordCreate)
 	mux.HandleFunc("DELETE /api/v1/account/app-passwords/{id}", s.handleAppPasswordDelete)
+	mux.HandleFunc("GET /api/v1/device-setup", s.handleGetDeviceSetup)
+	mux.HandleFunc("GET /api/v1/device-setup/mobileconfig", s.handleDownloadMobileConfig)
 	mux.HandleFunc("GET /api/v1/groups", s.handleGroups)
 	mux.HandleFunc("GET /api/v1/groups/members", s.handleGroupMembers)
 	mux.HandleFunc("PUT /api/v1/groups/members", s.handleGroupSetMembers)

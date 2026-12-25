@@ -423,6 +423,7 @@ func domainFormHomeserver(current int, sysAdmin bool, r *http.Request) int {
 }
 
 func buildUIDomainUpdate(r *http.Request, hs int, sieveMode string, defaultPrio *int) directory.DomainUpdate {
+	mcEnabled := formChecked(r, "mobileconfigEnabled")
 	return directory.DomainUpdate{
 		Status:               formInt(r, "status"),
 		Homeserver:           hs,
@@ -437,6 +438,7 @@ func buildUIDomainUpdate(r *http.Request, hs int, sieveMode string, defaultPrio 
 		AutocryptEnabled:     formChecked(r, "autocryptEnabled"),
 		HKPEnabled:           formChecked(r, "hkpEnabled"),
 		DANEEnabled:          formChecked(r, "daneEnabled"),
+		MobileConfigEnabled:  &mcEnabled,
 		SieveRuleMode:        sieveMode,
 		DefaultRelayPriority: defaultPrio,
 	}

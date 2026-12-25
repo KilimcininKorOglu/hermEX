@@ -169,6 +169,7 @@ type DomainSpec struct {
 	AutocryptEnabled       bool   `yaml:"autocrypt_enabled" json:"autocrypt_enabled"`
 	HKPEnabled             bool   `yaml:"hkp_enabled" json:"hkp_enabled"`
 	DANEEnabled            bool   `yaml:"dane_enabled" json:"dane_enabled"`
+	MobileConfigEnabled    *bool  `yaml:"mobileconfig_enabled,omitempty" json:"mobileconfig_enabled,omitempty"`
 	SieveRuleMode          string `yaml:"sieve_rule_mode,omitempty" json:"sieve_rule_mode,omitempty"`
 	DefaultRetentionPolicy string `yaml:"default_retention_policy,omitempty" json:"default_retention_policy,omitempty"`
 	EgressPool             string `yaml:"egress_pool,omitempty" json:"egress_pool,omitempty"`

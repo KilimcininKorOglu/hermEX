@@ -117,6 +117,7 @@ func TestAFailedReadHidesTheFormItFeeds(t *testing.T) {
 		{"ListIRMTemplates", "/admin/ui/settings", `/admin/ui/irm/settings"`, "the IRM settings"},
 		{"GetItemVersionSettings", "/admin/ui/settings", `/admin/ui/item-versioning/settings"`, "the item versioning settings"},
 		{"GetUserMCPSettings", "/admin/ui/settings", `/admin/ui/user-mcp/settings"`, "the personal MCP settings"},
+		{"GetMobileConfigSettings", "/admin/ui/settings", `/admin/ui/mobileconfig/settings"`, "the .mobileconfig settings"},
 		{"GetJITAccessSettings", "/admin/ui/jit", `/admin/ui/jit/settings"`, "the JIT access settings"},
 		{"GetSecurityCenterSettings", "/admin/ui/security-center", `/admin/ui/security-center/settings"`, "the security center settings"},
 		{"GetLoginLockoutSettings", "/admin/ui/settings", `/limits/loginlockout"`, "the login-lockout settings"},

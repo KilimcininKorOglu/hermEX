@@ -807,6 +807,49 @@
     "settingSaveFailed": "Ayar kaydedilemedi",
     "notLoaded": "Ayarlarınız yüklenemedi, bu yüzden hiçbir şey kaydedilmedi. Sayfayı yeniden yükleyip tekrar deneyin.",
     "disable": "Devre dışı bırak",
+    "deviceSetup": {
+      "title": "Cihaz Kurulum Sihirbazı",
+      "description": "iOS, iPadOS ve macOS için imzalı Apple .mobileconfig profili indirin veya Thunderbird ile Outlook keşif adreslerini kopyalayın.",
+      "loading": "Kurulum bilgileri yükleniyor...",
+      "loadFailed": "Cihaz kurulum bilgileri yüklenemedi.",
+      "disabledByAdmin": "Apple .mobileconfig profil indirme özelliği domain yöneticisi tarafından kapatıldı.",
+      "signingUnavailable": "Şu anda TLS imzalama sertifikası tanımlı olmadığı için profil indirilemiyor.",
+      "unsignedNote": "İmzasız XML fallback modu etkin.",
+      "twoFactorHint": "Hesabınızda iki adımlı doğrulama açık ({{count}} uygulama parolası). İstemci parola sorduğunda uygulama parolası (veya ActiveSync için OAuth2) kullanın.",
+      "modeSuite": "IMAP/SMTP + CalDAV + CardDAV",
+      "modeEAS": "Exchange ActiveSync",
+      "comp": {
+        "imap": "E-posta (IMAP/SMTP)",
+        "caldav": "Takvim (CalDAV)",
+        "carddav": "Kişiler (CardDAV)"
+      },
+      "authLabel": "Kimlik doğrulama",
+      "authAuto": "Otomatik",
+      "authPassword": "Parola / Uygulama Parolası",
+      "authOAuth2": "OAuth2",
+      "downloadProfile": ".mobileconfig indir",
+      "autoconfigLabel": "Thunderbird Autoconfig adresi",
+      "autodiscoverLabel": "Outlook Autodiscover adresi",
+      "colProtocol": "Protokol",
+      "colHost": "Sunucu",
+      "colPort": "Port",
+      "colSecurity": "Güvenlik",
+      "colUsername": "Kullanıcı adı",
+      "copied": "Panoya kopyalandı.",
+      "copyFailed": "Panoya kopyalanamadı.",
+      "steps": {
+        "ios": {
+          "1": ".mobileconfig dosyasını iPhone veya iPad üzerinde Safari ile indirin.",
+          "2": "Ayarlar uygulamasını açın ve üstteki Profil İndirildi seçeneğine dokunun.",
+          "3": "Yükle'ye dokunun, cihaz parolanızla onaylayın ve istendiğinde e-posta veya uygulama parolanızı girin."
+        },
+        "macos": {
+          "1": ".mobileconfig dosyasını Mac bilgisayarınızda indirip açın.",
+          "2": "Sistem Ayarları > Gizlilik ve Güvenlik > Profiller bölümüne gidin.",
+          "3": "Profili seçip Yükle'ye tıklayın ve istendiğinde e-posta veya uygulama parolanızı girin."
+        }
+      }
+    },
     "profilePhoto": {
       "title": "Profil fotoğrafı",
       "description": "hermEX genelinde ve dizinde görünen fotoğrafı ayarlayın",

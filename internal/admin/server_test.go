@@ -150,51 +150,53 @@ type fakeDir struct {
 	loginLockoutFound        bool
 	// minPwLen, when set, is the stored minimum password length the fake enforces
 	// on CreateUser and SetPassword the way the directory does.
-	minPwLen               int
-	messageSize            directory.MessageSizeSettings
-	messageSizeFound       bool
-	oabSettings            directory.OABSettings
-	oabSettingsSet         bool
-	oabTenants             map[string]directory.OABTenantState
-	oabOALs                map[string]map[string]directory.OABOALState
-	oabRecords             map[string][]directory.OABRecord
-	sizeLimits             directory.SizeLimits
-	sizeLimitsFound        bool
-	sieveSettings          directory.SieveSettings
-	sieveFound             bool
-	sieveGlobalScripts     []directory.SieveGlobalScript
-	jmapSettings           directory.JMAPSettings
-	jmapFound              bool
-	irmSettings            directory.IRMSettings
-	irmSettingsFound       bool
-	itemVersionSettings    directory.ItemVersionSettings
-	itemVersionSettingsSet bool
-	userMCPSettings        directory.UserMCPSettings
-	userMCPSettingsSet     bool
-	userMCPTokens          []directory.UserMCPTokenInfo
-	jitSettings            directory.JITAccessSettings
-	jitSettingsSet         bool
-	secCenterSettings      directory.SecurityCenterSettings
-	secCenterSettingsSet   bool
-	irmTemplates           []directory.IRMTemplate
-	nextIRMID              int64
-	logRetention           int
-	logRetentionFound      bool
-	logSpillMB             int
-	logSpillSet            bool
-	recoverable            directory.RecoverableSettings
-	recoverableFound       bool
-	outbound               directory.OutboundSettings
-	outboundFound          bool
-	autoReply              directory.AutoReplySettings
-	autoReplyFound         bool
-	relay                  directory.RelaySettings
-	relayFound             bool
-	gateways               map[string]directory.SMTPGateway
-	gatewayErr             error
-	obsReport              directory.DeliverabilityObservatoryReport
-	obsLastFilter          directory.DeliverabilityFilter
-	obsErr                 error
+	minPwLen                int
+	messageSize             directory.MessageSizeSettings
+	messageSizeFound        bool
+	oabSettings             directory.OABSettings
+	oabSettingsSet          bool
+	oabTenants              map[string]directory.OABTenantState
+	oabOALs                 map[string]map[string]directory.OABOALState
+	oabRecords              map[string][]directory.OABRecord
+	sizeLimits              directory.SizeLimits
+	sizeLimitsFound         bool
+	sieveSettings           directory.SieveSettings
+	sieveFound              bool
+	sieveGlobalScripts      []directory.SieveGlobalScript
+	jmapSettings            directory.JMAPSettings
+	jmapFound               bool
+	irmSettings             directory.IRMSettings
+	irmSettingsFound        bool
+	itemVersionSettings     directory.ItemVersionSettings
+	itemVersionSettingsSet  bool
+	userMCPSettings         directory.UserMCPSettings
+	userMCPSettingsSet      bool
+	userMCPTokens           []directory.UserMCPTokenInfo
+	mobileConfigSettings    directory.MobileConfigSettings
+	mobileConfigSettingsSet bool
+	jitSettings             directory.JITAccessSettings
+	jitSettingsSet          bool
+	secCenterSettings       directory.SecurityCenterSettings
+	secCenterSettingsSet    bool
+	irmTemplates            []directory.IRMTemplate
+	nextIRMID               int64
+	logRetention            int
+	logRetentionFound       bool
+	logSpillMB              int
+	logSpillSet             bool
+	recoverable             directory.RecoverableSettings
+	recoverableFound        bool
+	outbound                directory.OutboundSettings
+	outboundFound           bool
+	autoReply               directory.AutoReplySettings
+	autoReplyFound          bool
+	relay                   directory.RelaySettings
+	relayFound              bool
+	gateways                map[string]directory.SMTPGateway
+	gatewayErr              error
+	obsReport               directory.DeliverabilityObservatoryReport
+	obsLastFilter           directory.DeliverabilityFilter
+	obsErr                  error
 	// readErrs makes the named read method fail, so a test can prove a page
 	// does not render a form from a read that failed.
 	readErrs             map[string]error
@@ -6098,6 +6100,19 @@ func (f *fakeDir) SetUserMCPSettings(s directory.UserMCPSettings) error {
 	}
 	f.userMCPSettings = norm
 	f.userMCPSettingsSet = true
+	return nil
+}
+
+func (f *fakeDir) GetMobileConfigSettings() (directory.MobileConfigSettings, bool, error) {
+	if err := f.readErrs["GetMobileConfigSettings"]; err != nil {
+		return directory.MobileConfigSettings{}, false, err
+	}
+	return f.mobileConfigSettings, f.mobileConfigSettingsSet, nil
+}
+
+func (f *fakeDir) SetMobileConfigSettings(s directory.MobileConfigSettings) error {
+	f.mobileConfigSettings = s
+	f.mobileConfigSettingsSet = true
 	return nil
 }
 

@@ -2694,6 +2694,20 @@ class API {
     return this.get<PublicStatusBanner>('/status/banner')
   }
 
+  async getDeviceSetup(): Promise<DeviceSetupInfo> {
+    return this.get<DeviceSetupInfo>('/device-setup')
+  }
+
+  mobileConfigDownloadUrl(params: MobileConfigDownloadParams): string {
+    const qs = queryString({
+      mode: params.mode,
+      components: params.components && params.components.length > 0 ? params.components.join(',') : undefined,
+      auth: params.auth,
+      platform: params.platform,
+    })
+    return `${API_URL}/device-setup/mobileconfig${qs ? `?${qs}` : ''}`
+  }
+
   async getStorageLargestMessages(params?: { folder?: string; minBytes?: number; limit?: number }): Promise<{ items: StorageLargestMessage[] }> {
     const q = new URLSearchParams()
     if (params?.folder) q.set('folder', params.folder)
@@ -5399,6 +5413,38 @@ export interface RegisterMobilePushPayload {
   device_name?: string
   device_token: string
   payload_mode_override?: '' | 'wakeup'
+}
+
+export interface DeviceSetupProtocol {
+  id: string
+  host: string
+  port: number
+  security: string
+  username: string
+  path?: string
+}
+
+export interface DeviceSetupInfo {
+  email: string
+  display_name?: string
+  domain: string
+  hostname: string
+  mobileconfig_enabled: boolean
+  allow_unsigned: boolean
+  signing_ready: boolean
+  two_factor_enabled: boolean
+  app_password_count: number
+  oauth_available: boolean
+  oauth_required: boolean
+  protocols: DeviceSetupProtocol[]
+  urls: Record<string, string>
+}
+
+export interface MobileConfigDownloadParams {
+  mode: 'suite' | 'eas'
+  components?: string[]
+  auth?: 'auto' | 'password' | 'oauth2'
+  platform?: 'ios' | 'macos'
 }
 
 function withOwnerQuery(path: string, owner?: string): string {

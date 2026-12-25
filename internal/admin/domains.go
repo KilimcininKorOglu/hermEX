@@ -133,6 +133,7 @@ func (s *Server) handleUpdateDomain(w http.ResponseWriter, r *http.Request) {
 		AutocryptEnabled          *bool   `json:"autocryptEnabled"`
 		HKPEnabled                *bool   `json:"hkpEnabled"`
 		DANEEnabled               *bool   `json:"daneEnabled"`
+		MobileConfigEnabled       *bool   `json:"mobileconfigEnabled"`
 		SieveRuleMode             *string `json:"sieveRuleMode"`
 		DefaultRetentionPolicyID  *int64  `json:"defaultRetentionPolicyId"`
 		DefaultRelayPriority      *int    `json:"defaultRelayPriority"`
@@ -171,6 +172,7 @@ func (s *Server) handleUpdateDomain(w http.ResponseWriter, r *http.Request) {
 		AutocryptEnabled:     orKeep(req.AutocryptEnabled, cur.AutocryptEnabled),
 		HKPEnabled:           orKeep(req.HKPEnabled, cur.HKPEnabled),
 		DANEEnabled:          orKeep(req.DANEEnabled, cur.DANEEnabled),
+		MobileConfigEnabled:  req.MobileConfigEnabled,
 		SieveRuleMode:        sieveMode,
 		DefaultRelayPriority: defaultPrio,
 	}

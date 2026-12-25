@@ -604,6 +604,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runDNSSyncToolContracts()
 	env.runDomainOnboardingToolContracts()
 	env.runStatusPageToolContracts()
+	env.runMobileConfigToolContracts()
 	env.runMobilePushToolContracts()
 	env.runSMIMEGatewayToolContracts()
 	env.runFederationToolContracts()
@@ -4562,4 +4563,23 @@ func (e *contractEnv) runVERPToolContracts() {
 	if raw := e.callOK("prune_verp", nil); !strings.Contains(raw, "pruned_envelopes") {
 		e.t.Fatalf("prune_verp unexpected: %s", raw)
 	}
+}
+
+func (e *contractEnv) runMobileConfigToolContracts() {
+	e.t.Helper()
+	raw := e.callOK("show_mobileconfig_settings", map[string]any{})
+	if !strings.Contains(raw, `"allow_unsigned":false`) {
+		e.t.Fatalf("show_mobileconfig_settings unexpected: %s", raw)
+	}
+	raw = e.callOK("set_mobileconfig_settings", map[string]any{"allow_unsigned": true})
+	if !strings.Contains(raw, `"allow_unsigned":true`) {
+		e.t.Fatalf("set_mobileconfig_settings unexpected: %s", raw)
+	}
+	raw = e.callOK("preview_mobileconfig", map[string]any{"email": "alice@contract.test", "mode": "suite"})
+	if !strings.Contains(raw, "com.apple.mail.managed") || !strings.Contains(raw, "com.apple.caldav.account") {
+		e.t.Fatalf("preview_mobileconfig unexpected: %s", raw)
+	}
+	callMustFail(e.t, e.sess, "preview_mobileconfig", map[string]any{"email": "alice@contract.test", "mode": "eas", "platform": "macos"})
+	callMustFail(e.t, e.sess, "preview_mobileconfig", map[string]any{"email": "invalid"})
+	e.callOK("set_mobileconfig_settings", map[string]any{"allow_unsigned": false})
 }

@@ -1,0 +1,12 @@
+{
+  "mobileconfig": {
+    "title": "Apple .mobileconfig Profilleri",
+    "desc": "Webmail ve gateway keşif endpoint'lerinden indirilen iOS, iPadOS ve macOS kurulum profillerinin imzalama davranışını yönetir.",
+    "allowUnsigned": "TLS sertifikası olmadığında imzasız XML profiline izin ver",
+    "hint": "Profiller varsayılan olarak aktif TLS sertifikası ile PKCS#7/CMS SignedData DER olarak imzalanır. Bu ayar kapalıyken sertifika eksikse HTTP 503 döndürülür.",
+    "save": "Profil ayarlarını kaydet",
+    "saved": "Profil imzalama ayarları kaydedildi.",
+    "saveFailed": "Profil imzalama ayarları kaydedilemedi.",
+    "readFailed": ".mobileconfig ayarları okunamadı."
+  }
+}

@@ -118,6 +118,7 @@
     "autocryptEnabled": "Autocrypt v1.1 başlık değişimini etkinleştir",
     "hkpEnabled": "Salt-okunur HKP keyserver (/pks/lookup) yayınını etkinleştir",
     "daneEnabled": "Gelen posta için DANE TLSA DNS kaydı önerisi ve denetimini etkinleştir",
+    "mobileconfigEnabled": "Apple .mobileconfig kurulum profillerini etkinleştir",
     "sieveRuleMode": "Sieve ve gelen kutusu kuralları değerlendirme sırası",
     "sieveModeInherit": "Sistem varsayılanını devral",
     "sieveModeSieveFirst": "Önce Sieve, sonra gelen kutusu kuralları",

@@ -89,6 +89,7 @@ func main() {
 	dir.SetOAuthVerifier(oauthVerifier)
 	oauthSrv := oauth2auth.NewServer(dir, oauthVerifier)
 	api := webmailapi.NewServer(dir, dir, spool, cfg.Hostname, []byte(cfg.WebmailSecret), cfg.WebmailDist, cfg.TLSCert != "")
+	api.SetMobileConfigTLSFiles(cfg.TLSCert, cfg.TLSKey)
 	api.SetUndoStore(dir)
 	api.SetOAuthServer(oauthSrv, oauthVerifier)
 	api.SetSSOManager(sso.NewManager(dir), dir)

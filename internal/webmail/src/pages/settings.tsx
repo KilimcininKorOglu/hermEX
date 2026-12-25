@@ -6,6 +6,7 @@ import { useProfile } from "@/hooks/useProfile"
 import { SecondFactorCard } from "@/components/settings/second-factor-card"
 import { PasskeysCard } from "@/components/settings/passkeys-card"
 import { AppPasswordsCard } from "@/components/settings/app-passwords-card"
+import { DeviceSetupSection } from "@/components/settings/device-setup-section"
 import { OAuthGrantsCard } from "@/components/settings/oauth-grants-card"
 import { UserMCPCard } from "@/components/settings/user-mcp-card"
 import { SecurityCenterCard } from "@/components/settings/security-center-card"
@@ -85,6 +86,7 @@ export function SettingsPage() {
       <SecondFactorCard />
       <PasskeysCard />
       <AppPasswordsCard />
+      <DeviceSetupSection />
       <OAuthGrantsCard />
       <UserMCPCard />
       <MailColumnsSection display={display} />
