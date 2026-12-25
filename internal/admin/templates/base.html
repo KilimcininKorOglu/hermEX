@@ -1,5 +1,5 @@
 {{define "head"}}<!DOCTYPE html>
-<html lang="{{lang}}" data-msg-request-failed="{{t "common.requestFailed"}}" data-msg-unreachable="{{t "common.unreachable"}}" data-msg-theme-failed="{{t "common.themeSaveFailed"}}" data-msg-lang-failed="{{t "common.langSaveFailed"}}" data-msg-dismiss="{{t "common.dismiss"}}" data-msg-unit-days="{{t "durUnit.days"}}" data-msg-unit-hours="{{t "durUnit.hours"}}" data-msg-unit-minutes="{{t "durUnit.minutes"}}" data-msg-unit-seconds="{{t "durUnit.seconds"}}">
+<html lang="{{lang}}" data-msg-request-failed="{{t "common.requestFailed"}}" data-msg-unreachable="{{t "common.unreachable"}}" data-msg-theme-failed="{{t "common.themeSaveFailed"}}" data-msg-contrast-failed="{{t "common.contrastSaveFailed"}}" data-msg-lang-failed="{{t "common.langSaveFailed"}}" data-msg-dismiss="{{t "common.dismiss"}}" data-msg-unit-days="{{t "durUnit.days"}}" data-msg-unit-hours="{{t "durUnit.hours"}}" data-msg-unit-minutes="{{t "durUnit.minutes"}}" data-msg-unit-seconds="{{t "durUnit.seconds"}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -10,7 +10,8 @@
 <script src="{{asset "htmx.min.js"}}"></script>
 <script src="{{asset "admin.js"}}" defer></script>
 </head>
-<body>{{end}}
+<body>
+<a class="skip-link" href="#main-content">{{t "common.skipToContent"}}</a>{{end}}
 
 {{define "foot"}}<div id="toasts" class="toasts" aria-live="polite"></div>
 <template id="toast-icons">
@@ -168,6 +169,7 @@
 <div class="topbar-actions">
 {{template "lang-select"}}
 {{template "theme-toggle"}}
+{{template "contrast-toggle"}}
 <form method="post" action="/admin/ui/logout">
 <input type="hidden" name="_csrf" value="{{.CSRF}}">
 <button type="submit" class="secondary"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "log-out"}}"/></svg>{{t "common.signOut"}}</button>
@@ -179,6 +181,11 @@
 {{define "theme-toggle"}}<button type="button" class="ghost icon-button theme-toggle" aria-label="{{t "common.toggleTheme"}}" title="{{t "common.switchTheme"}}">
 <svg class="icon icon-moon" aria-hidden="true"><use href="{{icon "moon"}}"/></svg>
 <svg class="icon icon-sun" aria-hidden="true"><use href="{{icon "sun"}}"/></svg>
+</button>{{end}}
+
+{{/* contrast-toggle switches WCAG 2.2 AA high-contrast mode on and off. */}}
+{{define "contrast-toggle"}}<button type="button" class="ghost icon-button contrast-toggle" aria-pressed="false" aria-label="{{t "common.toggleContrast"}}" title="{{t "common.switchContrast"}}">
+<svg class="icon" aria-hidden="true"><use href="{{icon "contrast"}}"/></svg>
 </button>{{end}}
 
 {{/* lang-select switches the interface language. Each language is named in

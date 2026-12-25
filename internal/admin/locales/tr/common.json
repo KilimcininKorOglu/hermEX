@@ -9,10 +9,14 @@
     "openMenu": "Menüyü aç",
     "toggleTheme": "Açık ve koyu tema arasında geçiş yap",
     "switchTheme": "Temayı değiştir",
+    "toggleContrast": "Yüksek kontrast modunu aç veya kapat",
+    "switchContrast": "Yüksek kontrast",
+    "skipToContent": "Ana içeriğe geç",
     "language": "Dil",
     "requestFailed": "İstek başarısız oldu (HTTP {0}).",
     "unreachable": "Sunucuya ulaşılamadı.",
     "themeSaveFailed": "Tema kaydedilemedi.",
+    "contrastSaveFailed": "Kontrast tercihi kaydedilemedi.",
     "langSaveFailed": "Dil kaydedilemedi."
   },
   "login": {

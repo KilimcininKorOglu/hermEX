@@ -9,10 +9,14 @@
     "openMenu": "Open the menu",
     "toggleTheme": "Switch between light and dark theme",
     "switchTheme": "Switch theme",
+    "toggleContrast": "Toggle high contrast mode",
+    "switchContrast": "High contrast",
+    "skipToContent": "Skip to main content",
     "language": "Language",
     "requestFailed": "The request failed (HTTP {0}).",
     "unreachable": "The server could not be reached.",
     "themeSaveFailed": "The theme could not be saved.",
+    "contrastSaveFailed": "The contrast preference could not be saved.",
     "langSaveFailed": "The language could not be saved."
   },
   "login": {

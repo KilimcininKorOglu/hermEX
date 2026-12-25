@@ -35,7 +35,8 @@ import { PublicFolderPostDialog, PublicPostMode } from "@/components/public-fold
 import { VersionHistoryDialog } from "@/components/version-history-dialog"
 import { useI18n } from "@/hooks/useI18n"
 import { formatAbsolute, formatDate } from "@/utils/date"
-import { escapeTextBody, sanitizeEmailBody } from "@/utils/sanitize"
+import { escapeTextBody } from "@/utils/sanitize"
+import { SmartEmailBody } from "@/components/smart-email-body"
 import api, { Mail, PublicFolder } from "@/utils/api"
 
 const skeletons = (
@@ -216,7 +217,7 @@ function PublicMessageView({
 }) {
   const { t } = useI18n()
   const body = message.bodyType === "text" ? escapeTextBody(message.body) : message.body
-  const { html } = sanitizeEmailBody(body, true)
+  const isPlain = message.bodyType === "text"
   const canReply = message.canReply ?? folder.can_post
   const attachments = message.attachments ?? []
 
@@ -279,7 +280,7 @@ function PublicMessageView({
             ))}
           </div>
         )}
-        <div className="prose prose-sm max-w-none dark:prose-invert" dangerouslySetInnerHTML={{ __html: html }} />
+        <SmartEmailBody content={body} blockRemote isPlainText={isPlain} className="prose-sm" />
       </div>
     </div>
   )

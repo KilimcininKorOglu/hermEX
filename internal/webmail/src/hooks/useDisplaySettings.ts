@@ -6,7 +6,7 @@ import api, { type CalendarSettings } from "@/utils/api"
 import { setShortcutMode, type ShortcutMode } from "@/utils/shortcutMode"
 import { applyIconSet } from "@/utils/iconSet"
 import { setMailColumns } from "@/utils/mailListColumns"
-import { applyUnreadBorder } from "@/utils/displayPrefs"
+import { applyUnreadBorder, applySmartDarkMail } from "@/utils/displayPrefs"
 import { setInboxNavigation, type InboxNavMode } from "@/utils/inboxNavigation"
 import {
   appearanceFromServer,
@@ -36,6 +36,7 @@ function mirrorAppearance(rec: AppearanceRecord) {
   setMailColumns(rec.mailListColumns)
   // Reflect the unread-border toggle onto <html> for a live preview.
   applyUnreadBorder(rec.unreadBorder)
+  applySmartDarkMail(rec.smartDarkMail !== false)
   // Mirror the inbox navigation mode + page size so MailboxContext re-reads live.
   setInboxNavigation(rec.inboxNavMode as InboxNavMode, rec.inboxPageSize)
 }

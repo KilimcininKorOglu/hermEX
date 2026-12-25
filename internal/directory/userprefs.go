@@ -28,15 +28,18 @@ type UserPrefs struct {
 	ShowWelcome bool
 	// Timezone is an IANA zone name, or "" when the user never chose one.
 	Timezone string
+	// HighContrast enables WCAG 2.2 AA high-contrast mode across Webmail and Admin.
+	HighContrast bool
 }
 
 // UserPrefsUpdate names the preferences a write changes; a nil field keeps its
 // stored value.
 type UserPrefsUpdate struct {
-	Theme       *string
-	Lang        *string
-	ShowWelcome *bool
-	Timezone    *string
+	Theme        *string
+	Lang         *string
+	ShowWelcome  *bool
+	Timezone     *string
+	HighContrast *bool
 }
 
 // UserPrefsStore is the optional directory capability that reads and writes
@@ -49,8 +52,8 @@ type UserPrefsStore interface {
 // GetUserPrefs returns a user's interface preferences and whether the user exists.
 func (d *SQLDirectory) GetUserPrefs(username string) (UserPrefs, bool, error) {
 	var p UserPrefs
-	err := d.db.QueryRow(`SELECT ui_theme, lang, show_welcome_banner, timezone FROM users WHERE username = ?`,
-		strings.ToLower(strings.TrimSpace(username))).Scan(&p.Theme, &p.Lang, &p.ShowWelcome, &p.Timezone)
+	err := d.db.QueryRow(`SELECT ui_theme, lang, show_welcome_banner, timezone, high_contrast FROM users WHERE username = ?`,
+		strings.ToLower(strings.TrimSpace(username))).Scan(&p.Theme, &p.Lang, &p.ShowWelcome, &p.Timezone, &p.HighContrast)
 	if errors.Is(err, sql.ErrNoRows) {
 		return UserPrefs{}, false, nil
 	}
@@ -70,8 +73,9 @@ func (d *SQLDirectory) SetUserPrefs(username string, u UserPrefsUpdate) (bool, e
 	// A nil pointer binds SQL NULL, so COALESCE keeps the stored column.
 	name := strings.ToLower(strings.TrimSpace(username))
 	res, err := d.db.Exec(`UPDATE users SET ui_theme = COALESCE(?, ui_theme), lang = COALESCE(?, lang),
-		show_welcome_banner = COALESCE(?, show_welcome_banner), timezone = COALESCE(?, timezone) WHERE username = ?`,
-		u.Theme, u.Lang, u.ShowWelcome, u.Timezone, name)
+		show_welcome_banner = COALESCE(?, show_welcome_banner), timezone = COALESCE(?, timezone),
+		high_contrast = COALESCE(?, high_contrast) WHERE username = ?`,
+		u.Theme, u.Lang, u.ShowWelcome, u.Timezone, u.HighContrast, name)
 	if err != nil {
 		return false, err
 	}

@@ -230,6 +230,7 @@ type appearanceSettingsJSON struct {
 	PdfZoom           string `json:"pdfZoom"`       // "auto" | "page-actual" | "page-width" inline-PDF zoom
 	InboxNavMode      string `json:"inboxNavMode"`  // "pagination" | "infinite" message-list navigation
 	InboxPageSize     int    `json:"inboxPageSize"` // rows per page/block (10..200)
+	SmartDarkMail     *bool  `json:"smartDarkMail"` // intelligent dark-mode HTML email color adaptation (default true)
 
 	MailListColumns *mailListColumnsJSON `json:"mailListColumns"` // per-user message-list column visibility
 }
@@ -290,6 +291,10 @@ func clampAppearance(a appearanceSettingsJSON) appearanceSettingsJSON {
 	if a.MailListColumns == nil {
 		d := defaultMailListColumns()
 		a.MailListColumns = &d
+	}
+	if a.SmartDarkMail == nil {
+		on := true
+		a.SmartDarkMail = &on
 	}
 	return a
 }
@@ -364,6 +369,10 @@ func (s *Server) handlePutAppearanceSettings(w http.ResponseWriter, r *http.Requ
 		// input keeps the stored/default set rather than clearing every column.
 		if in.MailListColumns != nil {
 			a.MailListColumns = in.MailListColumns
+		}
+		if in.SmartDarkMail != nil {
+			v := *in.SmartDarkMail
+			a.SmartDarkMail = &v
 		}
 		clamped := clampAppearance(a)
 		if err := putSetting(m, "webmailAppearanceSettings", clamped); err != nil {

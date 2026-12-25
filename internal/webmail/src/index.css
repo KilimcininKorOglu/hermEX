@@ -215,3 +215,143 @@
 :root[data-unread-border="true"] .hermex-unread {
   border-left: 4px solid var(--color-primary);
 }
+
+/* Smart dark-mode HTML email reader: never inverts images/logos/charts. When
+   dark adaptation marks a transparent logo or chart over a dark background,
+   apply a subtle light backing plate so dark strokes stay legible. */
+.hermex-mail-dark {
+  background-color: #121212;
+  color: #e6e6e6;
+  border-radius: 0.5rem;
+  padding: 1rem;
+}
+
+.hermex-mail-dark a {
+  color: #93c5fd;
+}
+
+.hermex-mail-dark [data-hermex-dark-media="true"] {
+  filter: none !important;
+}
+
+.hermex-mail-dark [data-hermex-dark-plate="true"] {
+  background-color: rgba(255, 255, 255, 0.92);
+  border-radius: 0.25rem;
+  padding: 0.125rem 0.25rem;
+}
+
+.hermex-mail-original {
+  color-scheme: light;
+}
+
+/* WCAG 2.2 AA accessibility foundation: skip link, visible keyboard focus ring,
+   >= 24x24px interactive targets (SC 2.5.8), reduced motion, and high-contrast
+   theme tokens (SC 1.4.3 / SC 1.4.11). */
+.skip-link {
+  position: fixed;
+  top: -4rem;
+  left: 0.75rem;
+  z-index: 100;
+  padding: 0.5rem 1rem;
+  border-radius: 0.375rem;
+  background: var(--color-primary);
+  color: var(--color-primary-foreground);
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: none;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+}
+
+.skip-link:focus {
+  top: 0.75rem;
+  outline: 3px solid var(--color-ring);
+  outline-offset: 2px;
+}
+
+:where(a, button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])):focus-visible {
+  outline: 2px solid var(--color-ring);
+  outline-offset: 2px;
+}
+
+button,
+[role="button"],
+input[type="checkbox"],
+input[type="radio"] {
+  min-width: 24px;
+  min-height: 24px;
+}
+
+:root[data-contrast="high"] {
+  --color-background: #ffffff;
+  --color-foreground: #000000;
+  --color-card: #ffffff;
+  --color-card-foreground: #000000;
+  --color-popover: #ffffff;
+  --color-popover-foreground: #000000;
+  --color-primary: #000000;
+  --color-primary-foreground: #ffffff;
+  --color-secondary: #f0f0f0;
+  --color-secondary-foreground: #000000;
+  --color-muted: #f0f0f0;
+  --color-muted-foreground: #1f1f1f;
+  --color-accent: #e5e5e5;
+  --color-accent-foreground: #000000;
+  --color-destructive: #990000;
+  --color-destructive-foreground: #ffffff;
+  --color-border: #000000;
+  --color-input: #000000;
+  --color-ring: #0000ff;
+}
+
+.dark[data-contrast="high"] {
+  --color-background: #000000;
+  --color-foreground: #ffffff;
+  --color-card: #000000;
+  --color-card-foreground: #ffffff;
+  --color-popover: #000000;
+  --color-popover-foreground: #ffffff;
+  --color-primary: #ffff00;
+  --color-primary-foreground: #000000;
+  --color-secondary: #1a1a1a;
+  --color-secondary-foreground: #ffffff;
+  --color-muted: #1a1a1a;
+  --color-muted-foreground: #f2f2f2;
+  --color-accent: #262626;
+  --color-accent-foreground: #ffffff;
+  --color-destructive: #ff6666;
+  --color-destructive-foreground: #000000;
+  --color-border: #ffffff;
+  --color-input: #ffffff;
+  --color-ring: #ffff00;
+}
+
+:root[data-contrast="high"] a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+@media (prefers-contrast: more) {
+  :root:not([data-contrast="normal"]) {
+    --color-foreground: #000000;
+    --color-muted-foreground: #1f1f1f;
+    --color-border: #000000;
+    --color-input: #000000;
+    --color-ring: #0000ff;
+  }
+  .dark:not([data-contrast="normal"]) {
+    --color-foreground: #ffffff;
+    --color-muted-foreground: #f2f2f2;
+    --color-border: #ffffff;
+    --color-input: #ffffff;
+    --color-ring: #ffff00;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

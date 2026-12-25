@@ -11,3 +11,17 @@ export function applyUnreadBorder(on: boolean): void {
   if (on) root.dataset.unreadBorder = "true"
   else delete root.dataset.unreadBorder
 }
+
+// applyHighContrast reflects the WCAG 2.2 AA high-contrast toggle onto <html>
+// so index.css promotes foreground/border tokens immediately without reload.
+export function applyHighContrast(on: boolean): void {
+  const root = document.documentElement
+  if (on) root.dataset.contrast = "high"
+  else delete root.dataset.contrast
+}
+
+// applySmartDarkMail mirrors the smart dark-mode email renderer preference onto <html>.
+export function applySmartDarkMail(on: boolean): void {
+  const root = document.documentElement
+  root.dataset.smartDarkMail = on ? "true" : "false"
+}

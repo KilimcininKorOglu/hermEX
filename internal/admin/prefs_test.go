@@ -93,10 +93,38 @@ func TestSignInPageOffersLanguageAndTheme(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := wantBody(t, resp, http.StatusOK, "sign-in page")
-	for _, want := range []string{`data-prefs-local`, `class="lang-select"`, `class="ghost icon-button theme-toggle"`, `<html lang="tr"`, `<option value="tr" selected>`} {
+	for _, want := range []string{`data-prefs-local`, `class="lang-select"`, `class="ghost icon-button theme-toggle"`, `class="ghost icon-button contrast-toggle"`, `id="main-content"`, `class="skip-link"`, `<html lang="tr"`, `<option value="tr" selected>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("sign-in page lacks %s", want)
 		}
+	}
+}
+
+func TestUISaveContrastPrefAndRefusal(t *testing.T) {
+	d := &fakeDir{authOK: true, uid: 7, roles: []directory.AdminRole{{Role: directory.AdminDomain, ScopeID: 1}}}
+	ts := adminServer(t, d)
+	session, csrf := loginCookies(t, ts)
+
+	resp := htmxPUT(t, ts, "/admin/ui/prefs", session, csrf, url.Values{"contrast": {"high"}})
+	defer closeBody(t, resp.Body)
+	if resp.StatusCode != http.StatusNoContent || !d.uiPrefs["admin@hermex.test"].HighContrast {
+		t.Fatalf("contrast=high save failed: status=%d prefs=%+v", resp.StatusCode, d.uiPrefs["admin@hermex.test"])
+	}
+	foundHigh := false
+	for _, c := range resp.Cookies() {
+		if c.Name == contrastCookie && c.Value == "high" {
+			foundHigh = true
+		}
+	}
+	if !foundHigh {
+		t.Fatalf("expected admin_contrast=high cookie, got %v", resp.Cookies())
+	}
+	bad := htmxPUT(t, ts, "/admin/ui/prefs", session, csrf, url.Values{"contrast": {"ultra"}})
+	wantStatus(t, bad, http.StatusBadRequest, "invalid contrast")
+	off := htmxPUT(t, ts, "/admin/ui/prefs", session, csrf, url.Values{"contrast": {"normal"}})
+	wantStatus(t, off, http.StatusNoContent, "clear contrast")
+	if d.uiPrefs["admin@hermex.test"].HighContrast {
+		t.Fatalf("expected HighContrast cleared to false")
 	}
 }
 

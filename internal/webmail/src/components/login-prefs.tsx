@@ -1,4 +1,4 @@
-import { Check, ChevronDown, Moon, Sun } from "lucide-react"
+import { Check, ChevronDown, Contrast, Moon, Sun } from "lucide-react"
 import { useTheme } from "@/components/theme-provider"
 import { useI18n } from "@/hooks/useI18n"
 import {
@@ -15,7 +15,7 @@ import { LOCALE_NAMES } from "@/utils/locale"
 // The language button names the current language, like the admin panel's select.
 export function LoginPrefs() {
   const { t, locale, applyStoredLocale, supportedLocales } = useI18n()
-  const { resolvedTheme, applyStoredTheme } = useTheme()
+  const { resolvedTheme, applyStoredTheme, highContrast, applyStoredHighContrast } = useTheme()
   return (
     <>
       <DropdownMenu>
@@ -46,6 +46,16 @@ export function LoginPrefs() {
         aria-label={t("header.toggleTheme")}
       >
         {resolvedTheme === "dark" ? <Sun aria-hidden="true" /> : <Moon aria-hidden="true" />}
+      </button>
+      <button
+        type="button"
+        className="badge-pref contrast-toggle"
+        aria-pressed={highContrast}
+        onClick={() => applyStoredHighContrast(!highContrast)}
+        title={t("header.toggleContrast")}
+        aria-label={t("header.toggleContrast")}
+      >
+        <Contrast aria-hidden="true" />
       </button>
     </>
   )

@@ -48,6 +48,7 @@ interface MeResponse {
   locale?: string
   theme?: string
   show_welcome_banner?: boolean
+  high_contrast?: boolean
   must_change_password?: boolean
   second_factor_required?: boolean
   has_totp?: boolean
@@ -60,6 +61,7 @@ export interface UserPrefs {
   theme: string
   locale: string
   show_welcome_banner: boolean
+  high_contrast?: boolean
 }
 
 // SecondFactorStatus is the caller's own enrollment. pending marks a setup that
@@ -1300,6 +1302,7 @@ export interface AppearanceSettings {
   pdfZoom: string // "auto" | "page-actual" | "page-width" inline-PDF zoom
   inboxNavMode?: string // "pagination" | "infinite" message-list navigation
   inboxPageSize?: number // rows per page/block (10..200)
+  smartDarkMail?: boolean // smart dark-mode HTML email color adaptation (default true)
   mailListColumns?: MailListColumns // per-user message-list column visibility
   // previewMaxBytes is the operator's inline-preview cap, served with these
   // settings but owned by the server: it is read-only here and a PUT never

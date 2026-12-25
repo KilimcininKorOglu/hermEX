@@ -41,6 +41,9 @@ func (a prefsAuth) SetUserPrefs(_ string, u directory.UserPrefsUpdate) (bool, er
 	if u.ShowWelcome != nil {
 		a.prefs.ShowWelcome = *u.ShowWelcome
 	}
+	if u.HighContrast != nil {
+		a.prefs.HighContrast = *u.HighContrast
+	}
 	return true, nil
 }
 
@@ -65,8 +68,16 @@ func TestPrefsRoundTrip(t *testing.T) {
 			t.Errorf("PUT %s = %d (%v), want 400", body, code, out)
 		}
 	}
-	if stored.Lang != "tr" || stored.Theme != "light" {
-		t.Errorf("a refused PUT changed the stored prefs to %q/%q", stored.Lang, stored.Theme)
+	code, out = call(http.MethodPut, prefs, `{"high_contrast":true}`)
+	if code != http.StatusOK || out["high_contrast"] != true {
+		t.Fatalf("PUT high_contrast = %d %v, want 200 true", code, out)
+	}
+	code, me = call(http.MethodGet, "/api/v1/auth/me", "")
+	if code != http.StatusOK || me["high_contrast"] != true {
+		t.Fatalf("/auth/me high_contrast = %d %v, want 200 true", code, me)
+	}
+	if stored.Lang != "tr" || stored.Theme != "light" || !stored.HighContrast {
+		t.Errorf("a refused PUT changed the stored prefs to %q/%q/%t", stored.Lang, stored.Theme, stored.HighContrast)
 	}
 }
 

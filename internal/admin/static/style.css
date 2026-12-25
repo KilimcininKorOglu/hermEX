@@ -888,3 +888,112 @@ main.login {
 @media (prefers-reduced-motion: reduce) {
 	* { animation: none !important; transition: none !important; }
 }
+
+/* ---------- WCAG 2.2 AA Accessibility & High Contrast ---------- */
+
+.skip-link {
+	position: fixed;
+	top: -4rem;
+	left: 0.75rem;
+	z-index: 100;
+	padding: 0.5rem 1rem;
+	border: 2px solid var(--ring);
+	border-radius: var(--radius-md);
+	background: var(--primary);
+	color: var(--primary-foreground);
+	font-size: 0.875rem;
+	font-weight: 600;
+	text-decoration: none;
+	box-shadow: var(--shadow-lg);
+}
+.skip-link:focus { top: 0.75rem; outline: 2px solid var(--ring); outline-offset: 2px; }
+
+:where(a, button, input, select, textarea, summary, label[for], [tabindex]:not([tabindex="-1"])):focus-visible {
+	outline: 2px solid var(--ring);
+	outline-offset: 2px;
+}
+
+button, .btn, .icon-button, input[type="checkbox"], input[type="radio"] {
+	min-width: 24px;
+	min-height: 24px;
+}
+
+.contrast-toggle[aria-pressed="true"] {
+	background: var(--primary);
+	color: var(--primary-foreground);
+}
+
+[data-contrast="high"] {
+	--background: #ffffff;
+	--foreground: #000000;
+	--card: #ffffff;
+	--primary: #000000;
+	--primary-foreground: #ffffff;
+	--primary-hover: #222222;
+	--secondary: #f0f0f0;
+	--secondary-hover: #e0e0e0;
+	--muted: #f0f0f0;
+	--muted-foreground: #1f1f1f;
+	--accent: #e5e5e5;
+	--destructive: #990000;
+	--destructive-foreground: #ffffff;
+	--destructive-text: #800000;
+	--border: #000000;
+	--input: #000000;
+	--ring: #0000ff;
+	--success-bg: #e6f5ea;
+	--success-border: #006622;
+	--success-text: #004d1a;
+	--warning-bg: #fff5cc;
+	--warning-border: #8a5a00;
+	--warning-text: #4d3200;
+	--error-bg: #ffe6e6;
+	--error-border: #990000;
+}
+
+[data-theme="dark"][data-contrast="high"] {
+	--background: #000000;
+	--foreground: #ffffff;
+	--card: #000000;
+	--primary: #ffff00;
+	--primary-foreground: #000000;
+	--primary-hover: #e6e600;
+	--secondary: #1a1a1a;
+	--secondary-hover: #333333;
+	--muted: #1a1a1a;
+	--muted-foreground: #f2f2f2;
+	--accent: #262626;
+	--destructive: #ff6666;
+	--destructive-foreground: #000000;
+	--destructive-text: #ff9999;
+	--border: #ffffff;
+	--input: #ffffff;
+	--ring: #ffff00;
+	--success-bg: #002b0f;
+	--success-border: #66ff99;
+	--success-text: #99ffbb;
+	--warning-bg: #332200;
+	--warning-border: #ffd633;
+	--warning-text: #ffe680;
+	--error-bg: #330000;
+	--error-border: #ff6666;
+}
+
+[data-contrast="high"] a { text-decoration: underline; text-underline-offset: 3px; }
+
+@media (prefers-contrast: more) {
+	:root:not([data-contrast="normal"]) {
+		--foreground: #000000;
+		--muted-foreground: #1f1f1f;
+		--border: #000000;
+		--input: #000000;
+		--ring: #0000ff;
+	}
+	[data-theme="dark"]:not([data-contrast="normal"]) {
+		--foreground: #ffffff;
+		--muted-foreground: #f2f2f2;
+		--border: #ffffff;
+		--input: #ffffff;
+		--ring: #ffff00;
+	}
+}

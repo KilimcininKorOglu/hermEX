@@ -9,7 +9,8 @@ import api, {
   type RetentionTag,
   type UserFolder,
 } from "@/utils/api"
-import { sanitizeEmailBody, escapeTextBody } from "@/utils/sanitize"
+import { escapeTextBody } from "@/utils/sanitize"
+import { SmartEmailBody } from "@/components/smart-email-body"
 import { formatWhen } from "@/utils/date"
 import { useI18n } from "@/hooks/useI18n"
 import { Button } from "@/components/ui/button"
@@ -184,11 +185,15 @@ export function OnlineArchivePage() {
   const quotaPct = status.quotaBytes > 0 ? Math.min(100, Math.round((status.usedBytes / status.quotaBytes) * 100)) : 0
   const currentRetention = folderRetention[activeFolder]
   const visiblePolicyTags = tags.filter((tag) => tag.isVisible && tag.action !== "MoveToArchive")
-  const sanitizedDetailHtml = activeMail
+  const archiveDetailContent = activeMail
     ? (activeMail.bodyType === "html"
-      ? sanitizeEmailBody(activeMail.body || "", !(activeMail.senderTrusted || activeMail.privacy?.autoLoadProxied)).html
+      ? activeMail.body || ""
       : `<pre style="white-space:pre-wrap;font-family:inherit">${escapeTextBody(activeMail.body || "")}</pre>`)
     : ""
+  const archiveBlockRemote = activeMail
+    ? !(activeMail.senderTrusted || activeMail.privacy?.autoLoadProxied)
+    : true
+  const archiveIsPlain = activeMail?.bodyType !== "html"
 
   return (
     <div className="space-y-4">
@@ -369,9 +374,11 @@ export function OnlineArchivePage() {
                   <span>{t("retention.expiresOn", { date: activeMail.retentionDate.slice(0, 10) })}</span>
                 </div>
               )}
-              <div
-                className="prose prose-sm max-w-none dark:prose-invert"
-                dangerouslySetInnerHTML={{ __html: sanitizedDetailHtml }}
+              <SmartEmailBody
+                content={archiveDetailContent}
+                blockRemote={archiveBlockRemote}
+                isPlainText={archiveIsPlain}
+                className="prose-sm"
               />
             </div>
           )}

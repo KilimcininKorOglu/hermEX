@@ -4,8 +4,9 @@
 <div class="badge-prefs" data-prefs-local>
 {{template "lang-select"}}
 {{template "theme-toggle"}}
+{{template "contrast-toggle"}}
 </div>
-<main class="badge"{{if .Error}} data-state="refused"{{end}}>
+<main id="main-content" tabindex="-1" class="badge"{{if .Error}} data-state="refused"{{end}}>
 <div class="badge-band">
 <h1 class="badge-name">hermEX</h1>
 <span class="badge-slot" aria-hidden="true"></span>

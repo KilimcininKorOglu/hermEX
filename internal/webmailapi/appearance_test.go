@@ -56,10 +56,13 @@ func TestAppearanceSettingsRoundTrip(t *testing.T) {
 	wantEq(t, "default iconSet", def.IconSet, "breeze")
 	wantEq(t, "default filePreview", def.FilePreview, true)
 	wantEq(t, "default pdfZoom", def.PdfZoom, "page-width")
+	if def.SmartDarkMail == nil || !*def.SmartDarkMail {
+		t.Fatalf("default smartDarkMail = %v, want true", def.SmartDarkMail)
+	}
 
 	// Put dark theme + Turkish + DMY dates + 12h, plus the unread border toggle,
-	// a basic shortcut mode, and the classic icon set.
-	putAppearance("put", `{"theme":"dark","language":"tr","dateFormat":"dmy","timeFormat":"12","nameDisplay":"lastfirst","showUnreadCounter":true,"unreadBorder":true,"hideWidgetPanel":false,"shortcutMode":"basic","iconSet":"classic","showItemData":true,"filePreview":false,"pdfZoom":"auto"}`)
+	// a basic shortcut mode, the classic icon set, and smartDarkMail off.
+	putAppearance("put", `{"theme":"dark","language":"tr","dateFormat":"dmy","timeFormat":"12","nameDisplay":"lastfirst","showUnreadCounter":true,"unreadBorder":true,"hideWidgetPanel":false,"shortcutMode":"basic","iconSet":"classic","showItemData":true,"filePreview":false,"pdfZoom":"auto","smartDarkMail":false}`)
 
 	got := readAppearance("get")
 	wantEq(t, "theme", got.Theme, "dark")
@@ -73,6 +76,9 @@ func TestAppearanceSettingsRoundTrip(t *testing.T) {
 	wantEq(t, "showItemData", got.ShowItemData, true)
 	wantEq(t, "filePreview", got.FilePreview, false)
 	wantEq(t, "pdfZoom", got.PdfZoom, "auto")
+	if got.SmartDarkMail == nil || *got.SmartDarkMail {
+		t.Fatalf("smartDarkMail = %v, want false", got.SmartDarkMail)
+	}
 
 	// A body that is not JSON is refused and changes nothing.
 	wantStatus(t, "malformed put", do(http.MethodPut, "/api/v1/settings/appearance", `{"theme":`), http.StatusBadRequest)

@@ -13,6 +13,10 @@ import (
 // the first paint. The users record, which webmail shares, is where it is stored.
 const themeCookie = "admin_theme"
 
+// contrastCookie caches the operator's high-contrast choice so static/theme.js
+// applies data-contrast="high" before the first paint.
+const contrastCookie = "admin_contrast"
+
 // prefsCookieMaxAge keeps a cached preference for a year, as the browser-set theme
 // cookie did.
 const prefsCookieMaxAge = 365 * 24 * 60 * 60
@@ -61,6 +65,10 @@ func (s *Server) applyStoredPrefs(w http.ResponseWriter, r *http.Request) *http.
 	}
 	if p.Theme != "" && requestCookie(r, themeCookie) != p.Theme {
 		setPrefsCookie(w, themeCookie, p.Theme)
+	}
+	wantContrast := contrastCookieValue(p.HighContrast)
+	if requestCookie(r, contrastCookie) != wantContrast {
+		setPrefsCookie(w, contrastCookie, wantContrast)
 	}
 	r = syncZoneCookie(w, r, p.Timezone)
 	lang := p.Lang
@@ -133,7 +141,18 @@ func signInAdoptions(r *http.Request, p directory.UserPrefs) directory.UserPrefs
 	if lang := requestCookie(r, langCookie); p.Lang == "" && supportedLang(lang) {
 		u.Lang = &lang
 	}
+	if cVal := requestCookie(r, contrastCookie); cVal == "high" && !p.HighContrast {
+		on := true
+		u.HighContrast = &on
+	}
 	return u
+}
+
+func contrastCookieValue(on bool) string {
+	if on {
+		return "high"
+	}
+	return ""
 }
 
 // requestCookie returns the named cookie's value, or "" when the request has none.
@@ -157,7 +176,23 @@ func prefsUpdate(r *http.Request) directory.UserPrefsUpdate {
 	if v, ok := r.PostForm["lang"]; ok && len(v) > 0 {
 		u.Lang = &v[0]
 	}
+	if v, ok := r.PostForm["contrast"]; ok && len(v) > 0 {
+		u.HighContrast = parseContrastForm(v[0])
+	}
 	return u
+}
+
+func parseContrastForm(raw string) *bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "high", "true", "1":
+		on := true
+		return &on
+	case "normal", "false", "0", "":
+		off := false
+		return &off
+	default:
+		return nil
+	}
 }
 
 // handleUISavePrefs stores the signed-in operator's theme or language in the users
@@ -179,7 +214,7 @@ func (s *Server) handleUISavePrefs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u := prefsUpdate(r)
-	if u.Theme == nil && u.Lang == nil {
+	if u.Theme == nil && u.Lang == nil && u.HighContrast == nil {
 		http.Error(w, "no preference named", http.StatusBadRequest)
 		return
 	}
@@ -203,6 +238,9 @@ func (s *Server) answerPrefsSave(w http.ResponseWriter, u directory.UserPrefsUpd
 		}
 		if u.Lang != nil {
 			setPrefsCookie(w, langCookie, *u.Lang)
+		}
+		if u.HighContrast != nil {
+			setPrefsCookie(w, contrastCookie, contrastCookieValue(*u.HighContrast))
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}

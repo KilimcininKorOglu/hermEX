@@ -13,12 +13,22 @@ type prefsUpdateJSON struct {
 	Theme             *string `json:"theme"`
 	Locale            *string `json:"locale"`
 	ShowWelcomeBanner *bool   `json:"show_welcome_banner"`
+	HighContrast      *bool   `json:"high_contrast"`
+}
+
+func (p prefsUpdateJSON) hasAny() bool {
+	return p.Theme != nil || p.Locale != nil || p.ShowWelcomeBanner != nil || p.HighContrast != nil
 }
 
 // prefsFields renders stored preferences under the keys /auth/me and
 // /account/prefs both answer with.
 func prefsFields(p directory.UserPrefs) map[string]any {
-	return map[string]any{"theme": p.Theme, "locale": p.Lang, "show_welcome_banner": p.ShowWelcome}
+	return map[string]any{
+		"theme":               p.Theme,
+		"locale":              p.Lang,
+		"show_welcome_banner": p.ShowWelcome,
+		"high_contrast":       p.HighContrast,
+	}
 }
 
 // callerPrefs reads the caller's interface preferences, reporting false when the
@@ -52,12 +62,12 @@ func (s *Server) handlePutPrefs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body prefsUpdateJSON
-	if err := decodeJSON(r, &body); err != nil || (body.Theme == nil && body.Locale == nil && body.ShowWelcomeBanner == nil) {
+	if err := decodeJSON(r, &body); err != nil || !body.hasAny() {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
 		return
 	}
 	found, err := store.SetUserPrefs(c.Email, directory.UserPrefsUpdate{
-		Theme: body.Theme, Lang: body.Locale, ShowWelcome: body.ShowWelcomeBanner,
+		Theme: body.Theme, Lang: body.Locale, ShowWelcome: body.ShowWelcomeBanner, HighContrast: body.HighContrast,
 	})
 	switch {
 	case errors.Is(err, directory.ErrInvalidPref):

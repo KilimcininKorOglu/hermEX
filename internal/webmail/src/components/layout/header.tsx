@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { Search, Bell, Sun, Moon, Menu, User, LogOut, ChevronDown, Keyboard, Languages, Check, Download } from "lucide-react"
+import { Search, Bell, Sun, Moon, Contrast, Menu, User, LogOut, ChevronDown, Keyboard, Languages, Check, Download } from "lucide-react"
 import { useTheme } from "@/components/theme-provider"
 import { useI18n } from "@/hooks/useI18n"
 import { Button } from "@/components/ui/button"
@@ -35,7 +35,7 @@ interface HeaderProps {
 }
 
 export function Header({ onMenuToggle, sidebarCollapsed }: HeaderProps) {
-  const { setTheme, resolvedTheme } = useTheme()
+  const { setTheme, resolvedTheme, highContrast, setHighContrast } = useTheme()
   const { logout, user } = useAuth()
   const { t, locale, changeLocale, supportedLocales } = useI18n()
   const navigate = useNavigate()
@@ -150,10 +150,22 @@ export function Header({ onMenuToggle, sidebarCollapsed }: HeaderProps) {
             aria-label={t("header.toggleTheme")}
           >
             {resolvedTheme === "dark" ? (
-              <Sun className="h-5 w-5" />
+              <Sun className="h-5 w-5" aria-hidden="true" />
             ) : (
-              <Moon className="h-5 w-5" />
+              <Moon className="h-5 w-5" aria-hidden="true" />
             )}
+          </Button>
+          {/* High Contrast Toggle */}
+          <Button
+            variant={highContrast ? "default" : "ghost"}
+            size="icon"
+            className="relative"
+            aria-pressed={highContrast}
+            onClick={() => setHighContrast(!highContrast)}
+            title={t("header.toggleContrast")}
+            aria-label={t("header.toggleContrast")}
+          >
+            <Contrast className="h-5 w-5" aria-hidden="true" />
           </Button>
 
           {/* Keyboard Shortcuts */}

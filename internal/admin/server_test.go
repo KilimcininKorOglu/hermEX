@@ -2635,6 +2635,9 @@ func (f *fakeDir) SetUserPrefs(login string, u directory.UserPrefsUpdate) (bool,
 	if u.Timezone != nil {
 		p.Timezone = *u.Timezone
 	}
+	if u.HighContrast != nil {
+		p.HighContrast = *u.HighContrast
+	}
 	f.uiPrefs[login] = p
 	return true, nil
 }

@@ -9,7 +9,7 @@ import { SUPPORTED_LOCALES } from "@/utils/locale"
 import { setShortcutMode, type ShortcutMode } from "@/utils/shortcutMode"
 import { applyIconSet } from "@/utils/iconSet"
 import { setMailColumns } from "@/utils/mailListColumns"
-import { applyUnreadBorder } from "@/utils/displayPrefs"
+import { applyUnreadBorder, applySmartDarkMail } from "@/utils/displayPrefs"
 
 // WELCOME_COOKIE caches a dismissed welcome banner; the users record stores it.
 export const WELCOME_COOKIE = "hermex-welcome-dismissed"
@@ -21,6 +21,7 @@ function mirrorAppearance(s: AppearanceSettings) {
   if (s.iconSet) applyIconSet(s.iconSet)
   if (s.mailListColumns) setMailColumns(s.mailListColumns)
   applyUnreadBorder(s.unreadBorder)
+  applySmartDarkMail(s.smartDarkMail !== false)
 }
 
 // StoredPrefs are the preferences /auth/me read from the users record.
@@ -28,6 +29,7 @@ export interface StoredPrefs {
   theme?: string
   locale?: string
   showWelcomeBanner?: boolean
+  highContrast?: boolean
 }
 
 // BrowserChoices are the choices this browser's cookies cached before the users
@@ -36,6 +38,7 @@ export interface BrowserChoices {
   theme: string | null
   locale: string | null
   bannerDismissed: boolean
+  highContrast: boolean
 }
 
 // readBrowserChoices reads the cookies the preferences were cached in.
@@ -44,6 +47,7 @@ function readBrowserChoices(): BrowserChoices {
     theme: getCookie("webmail-theme"),
     locale: getCookie("hermex-language"),
     bannerDismissed: getCookie(WELCOME_COOKIE) === "1",
+    highContrast: getCookie("webmail-contrast") === "high",
   }
 }
 
@@ -56,6 +60,7 @@ export function adoptions(stored: StoredPrefs, browser: BrowserChoices, appearan
   if (!isTheme(stored.theme) && isTheme(oldTheme)) out.theme = oldTheme
   if (!stored.locale && browser.locale && SUPPORTED_LOCALES.includes(browser.locale)) out.locale = browser.locale
   if (stored.showWelcomeBanner !== false && browser.bannerDismissed) out.show_welcome_banner = false
+  if (stored.highContrast !== true && browser.highContrast) out.high_contrast = true
   return out
 }
 
@@ -89,19 +94,21 @@ function applyStored(
   browser: BrowserChoices,
   applyStoredTheme: (theme: Theme) => void,
   applyStoredLocale: (locale: string) => void,
+  applyStoredHighContrast: (on: boolean) => void,
 ) {
   if (isTheme(stored.theme)) applyStoredTheme(stored.theme)
+  if (typeof stored.highContrast === "boolean") applyStoredHighContrast(stored.highContrast)
   if (stored.locale || !adoptions(stored, browser, undefined).locale) applyStoredLocale(stored.locale ?? "")
   if (stored.showWelcomeBanner === false) setCookie(WELCOME_COOKIE, "1")
 }
 
 // PrefsSync applies the signed-in user's stored preferences once per sign-in:
-// the theme and language from the users record the admin panel shares, and the
-// app-wide parts of the appearance record. A choice this browser made before the
-// record stored it is written to the record once.
+// the theme, high contrast, and language from the users record the admin panel
+// shares, and the app-wide parts of the appearance record. A choice this browser
+// made before the record stored it is written to the record once.
 export function PrefsSync() {
   const { user, isAuthenticated, updatePrefs } = useAuth()
-  const { applyStoredTheme } = useTheme()
+  const { applyStoredTheme, applyStoredHighContrast } = useTheme()
   const { applyStoredLocale } = useI18n()
   const synced = useRef<string | null>(null)
 
@@ -110,22 +117,33 @@ export function PrefsSync() {
     const email = syncTarget(isAuthenticated, user, synced.current)
     if (!email || !user) return
     synced.current = email
-    const stored: StoredPrefs = { theme: user.theme, locale: user.locale, showWelcomeBanner: user.showWelcomeBanner }
+    const stored: StoredPrefs = {
+      theme: user.theme,
+      locale: user.locale,
+      showWelcomeBanner: user.showWelcomeBanner,
+      highContrast: user.highContrast,
+    }
     // Read the cookies before the stored values overwrite them.
     const browser = readBrowserChoices()
-    applyStored(stored, browser, applyStoredTheme, applyStoredLocale)
+    applyStored(stored, browser, applyStoredTheme, applyStoredLocale, applyStoredHighContrast)
     loadAppearance()
       .then((s) => {
         const adopt = adoptions(stored, browser, s?.theme)
         if (Object.keys(adopt).length === 0) return
         return api.setUserPrefs(adopt).then((p) => {
           if (isTheme(p.theme)) applyStoredTheme(p.theme)
+          if (typeof p.high_contrast === "boolean") applyStoredHighContrast(p.high_contrast)
           applyStoredLocale(p.locale)
-          updatePrefs({ theme: p.theme, locale: p.locale, showWelcomeBanner: p.show_welcome_banner })
+          updatePrefs({
+            theme: p.theme,
+            locale: p.locale,
+            showWelcomeBanner: p.show_welcome_banner,
+            highContrast: p.high_contrast,
+          })
         })
       })
       .catch((err) => console.error("adopting the stored preferences:", describeError(err)))
-  }, [isAuthenticated, user, applyStoredTheme, applyStoredLocale, updatePrefs])
+  }, [isAuthenticated, user, applyStoredTheme, applyStoredHighContrast, applyStoredLocale, updatePrefs])
 
   return null
 }

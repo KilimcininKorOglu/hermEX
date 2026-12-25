@@ -60,4 +60,19 @@ describe('ThemeProvider', () => {
     expect(mounted.state().theme).toBe('light')
     expect(save).not.toHaveBeenCalled()
   })
+
+  it('persists high contrast toggle and rolls back on failure', async () => {
+    const save = vi.spyOn(api, 'setUserPrefs').mockResolvedValue({ theme: 'light', locale: '', show_welcome_banner: true, high_contrast: true })
+    const mounted = mountTheme()
+    root = mounted.root
+    await act(async () => mounted.state().setHighContrast(true))
+    expect(save).toHaveBeenCalledWith({ high_contrast: true })
+    expect(document.documentElement.dataset.contrast).toBe('high')
+
+    save.mockRejectedValueOnce(new Error('HTTP 500'))
+    await act(async () => mounted.state().setHighContrast(false))
+    expect(mounted.state().highContrast).toBe(true)
+    expect(document.documentElement.dataset.contrast).toBe('high')
+    document.cookie = 'webmail-contrast=; Max-Age=0; Path=/'
+  })
 })

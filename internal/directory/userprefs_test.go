@@ -45,6 +45,14 @@ func TestUserPrefsRoundTrip(t *testing.T) {
 	set("clear the time zone", UserPrefsUpdate{Timezone: str("")})
 	wantEq(t, "the cleared time zone", prefs("read the cleared time zone").Timezone, "")
 
+	yes := true
+	set("enable high contrast", UserPrefsUpdate{HighContrast: &yes})
+	wantEq(t, "high contrast enabled", prefs("read high contrast enabled").HighContrast, true)
+	set("repeat theme keeps high contrast", UserPrefsUpdate{Theme: str("dark")})
+	wantEq(t, "high contrast preserved", prefs("read high contrast preserved").HighContrast, true)
+	set("disable high contrast", UserPrefsUpdate{HighContrast: &no})
+	wantEq(t, "high contrast disabled", prefs("read high contrast disabled").HighContrast, false)
+
 	for _, u := range []UserPrefsUpdate{{Theme: str("blue")}, {Lang: str("de")}, {Timezone: str("Mars/Olympus")}, {Timezone: str("Local")}} {
 		if ok, err := d.SetUserPrefs("u@acme.test", u); !errors.Is(err, ErrInvalidPref) || ok {
 			t.Errorf("SetUserPrefs(%+v) = %v, %v; want false, ErrInvalidPref", u, ok, err)

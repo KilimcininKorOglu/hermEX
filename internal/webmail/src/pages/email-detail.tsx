@@ -79,7 +79,8 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { toast } from "sonner"
 import { showUndoSendToast } from "@/utils/undoSendToast"
-import { escapeTextBody, sanitizeEmailBody } from "@/utils/sanitize"
+import { escapeTextBody } from "@/utils/sanitize"
+import { SmartEmailBody } from "@/components/smart-email-body"
 import { forwardParams, replyAllParams, replyParams, type QuoteLabels } from "@/utils/replyParams"
 import { MAX_DRAG_BYTES, blobToBase64, setAttachmentDrag } from "@/utils/attachmentDrag"
 import { dragSet, emptySelection, selectOnClick } from "@/utils/attachmentSelection"
@@ -2371,26 +2372,17 @@ function OpenPGPBanner({ email }: { email: EmailDetail }) {
   )
 }
 
-// MessageBody renders the sanitized body, with remote images blocked until
-// the reader asks for them.
+// MessageBody renders the sanitized body with smart dark-mode adaptation and
+// remote-image blocking until the reader asks for them.
 function MessageBody({ content, showImages, onShowImages }: { content: string; showImages: boolean; onShowImages: () => void }) {
-  const { t } = useI18n()
-  const { html, blockedRemote } = sanitizeEmailBody(content, !showImages)
   return (
-    <>
-      {blockedRemote && !showImages && (
-        <div className="mb-4 flex items-center justify-between gap-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200">
-          <span>{t("emailDetail.imagesBlocked")}</span>
-          <Button variant="outline" size="sm" onClick={onShowImages}>
-            {t("emailDetail.showImages")}
-          </Button>
-        </div>
-      )}
-      <div
-        className="prose prose-neutral dark:prose-invert max-w-none prose-headings:font-semibold prose-p:leading-relaxed prose-ul:leading-relaxed whitespace-pre-wrap"
-        dangerouslySetInnerHTML={{ __html: html }}
-      />
-    </>
+    <SmartEmailBody
+      content={content}
+      blockRemote={!showImages}
+      showBlockedNotice
+      onShowImages={onShowImages}
+      className="whitespace-pre-wrap"
+    />
   )
 }
 

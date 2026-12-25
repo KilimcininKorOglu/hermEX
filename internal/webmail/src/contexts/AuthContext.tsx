@@ -12,6 +12,7 @@ interface UserPrefs {
   locale?: string
   theme?: string
   showWelcomeBanner?: boolean
+  highContrast?: boolean
 }
 
 interface AuthUser extends UserPrefs {
@@ -76,6 +77,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       locale: me.locale,
       theme: me.theme,
       showWelcomeBanner: me.show_welcome_banner,
+      highContrast: me.high_contrast,
       mustChangePassword: me.must_change_password,
       secondFactorRequired: me.second_factor_required,
       hasTotp: me.has_totp,

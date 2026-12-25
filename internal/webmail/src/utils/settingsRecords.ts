@@ -27,6 +27,7 @@ export function defaultAppearance(): AppearanceRecord {
     pdfZoom: "page-width",
     inboxNavMode: "pagination",
     inboxPageSize: DEFAULT_PAGE_SIZE,
+    smartDarkMail: true,
     mailListColumns: defaultMailColumns(),
   }
 }

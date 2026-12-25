@@ -352,6 +352,8 @@
     "readReceiptSent": "Read receipt sent",
     "readReceiptFailed": "Could not answer the read receipt request",
     "imagesBlocked": "Remote images were blocked to protect your privacy.",
+    "originalView": "Original light view",
+    "smartDarkView": "Smart dark view",
     "showImages": "Show images",
     "notFound": "Email not found",
     "failedToLoad": "Failed to load email",
@@ -940,6 +942,10 @@
       "showUnreadCounterDescription": "Show the unread mail count in the browser tab title.",
       "unreadBorder": "Unread border",
       "unreadBorderDescription": "Color the border of unread messages.",
+      "smartDarkMail": "Smart dark mode for emails",
+      "smartDarkMailDescription": "Adapt light HTML email colors in dark mode while keeping logos and charts untouched.",
+      "highContrast": "High contrast mode",
+      "highContrastDescription": "Boost foreground, link, border, and focus ring contrast to WCAG 2.2 AA/AAA levels.",
       "hideWidgetPanel": "Hide widget panel",
       "hideWidgetPanelDescription": "Hide the Today dashboard widgets.",
       "startupFolder": "Startup folder",
@@ -2468,6 +2474,8 @@
     "signOut": "Sign Out",
     "keyboardShortcuts": "Keyboard shortcuts (?)",
     "toggleTheme": "Switch between light and dark theme",
+    "toggleContrast": "Toggle high contrast mode",
+    "skipToContent": "Skip to main content",
     "menu": "Menu"
   },
   "publicFolders": {

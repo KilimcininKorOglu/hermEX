@@ -21,7 +21,7 @@ const THEME_BUTTONS: { value: Theme; icon: React.ElementType; titleKey: string }
 // itself.
 function ThemeControls() {
   const { t } = useI18n()
-  const { theme, setTheme, resolvedTheme } = useTheme()
+  const { theme, setTheme, resolvedTheme, highContrast, setHighContrast } = useTheme()
   return (
     <>
       <div className="flex items-center justify-between">
@@ -49,6 +49,13 @@ function ThemeControls() {
         description={t("settings.appearance.darkModeDescription")}
         checked={theme === "dark"}
         onChange={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
+      />
+      <Separator />
+      <SettingRow
+        title={t("settings.appearance.highContrast")}
+        description={t("settings.appearance.highContrastDescription")}
+        checked={highContrast}
+        onChange={() => setHighContrast(!highContrast)}
       />
     </>
   )
@@ -173,6 +180,13 @@ function LayoutFields({ display }: { display: DisplaySettings }) {
         description={t("settings.appearance.unreadBorderDescription")}
         checked={appearance.unreadBorder}
         onChange={(unreadBorder) => saveAppearance({ unreadBorder })}
+      />
+      <Separator />
+      <CheckboxField
+        title={t("settings.appearance.smartDarkMail")}
+        description={t("settings.appearance.smartDarkMailDescription")}
+        checked={appearance.smartDarkMail !== false}
+        onChange={(smartDarkMail) => saveAppearance({ smartDarkMail })}
       />
       <Separator />
       <CheckboxField

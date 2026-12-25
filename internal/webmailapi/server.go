@@ -1084,7 +1084,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	// The theme and the welcome banner are the preferences the admin panel shares;
 	// a directory that cannot answer leaves them out and the SPA keeps its cookies.
 	if p, ok := s.callerPrefs(c.Email); ok {
-		me["theme"], me["show_welcome_banner"] = p.Theme, p.ShowWelcome
+		me["theme"], me["show_welcome_banner"], me["high_contrast"] = p.Theme, p.ShowWelcome, p.HighContrast
 	}
 	writeJSON(w, http.StatusOK, me)
 }

@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react"
-import { Outlet } from "react-router-dom"
+import { Outlet, useLocation } from "react-router-dom"
+import { useI18n } from "@/hooks/useI18n"
 import { Sidebar } from "./sidebar"
 import { Header } from "./header"
 import { ReminderOverlay } from "@/components/reminder-overlay"
@@ -13,6 +14,8 @@ import { cn } from "@/lib/utils"
 const defaultBaseTitle = "hermEX Webmail"
 
 export function Layout() {
+  const { t } = useI18n()
+  const location = useLocation()
   const branding = useBrandingContext()
   const baseTitle = branding?.app_name ? `${branding.app_name} Webmail` : defaultBaseTitle
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
@@ -62,6 +65,23 @@ export function Layout() {
 
   return (
     <div className="min-h-screen bg-background">
+      <a
+        href="#main-content"
+        className="skip-link"
+        onClick={(e) => {
+          e.preventDefault()
+          const target = document.getElementById("main-content")
+          if (target) {
+            target.focus()
+            target.scrollIntoView({ block: "start" })
+          }
+        }}
+      >
+        {t("header.skipToContent")}
+      </a>
+      <div className="sr-only" aria-live="polite" aria-atomic="true" key={location.pathname}>
+        {document.title}
+      </div>
       <Sidebar
         collapsed={sidebarCollapsed}
         onToggle={() => setSidebarCollapsed(!sidebarCollapsed)}
@@ -77,14 +97,17 @@ export function Layout() {
       {/* Backdrop for the mobile sidebar */}
       {mobileMenuOpen && (
         <div
+          aria-hidden="true"
           className="fixed inset-0 z-30 bg-black/40 lg:hidden"
           onClick={() => setMobileMenuOpen(false)}
         />
       )}
 
       <main
+        id="main-content"
+        tabIndex={-1}
         className={cn(
-          "pt-16 transition-all duration-300",
+          "pt-16 transition-all duration-300 focus:outline-none",
           sidebarCollapsed ? "lg:pl-16" : "lg:pl-64"
         )}
       >

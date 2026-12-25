@@ -352,6 +352,8 @@
     "readReceiptSent": "Okundu bilgisi gönderildi",
     "readReceiptFailed": "Okundu bilgisi isteği yanıtlanamadı",
     "imagesBlocked": "Gizliliğinizi korumak için uzak görseller engellendi.",
+    "originalView": "Orijinal açık görünüm",
+    "smartDarkView": "Akıllı karanlık görünüm",
     "showImages": "Görselleri göster",
     "notFound": "E-posta bulunamadı",
     "failedToLoad": "E-posta yüklenemedi",
@@ -940,6 +942,10 @@
       "showUnreadCounterDescription": "Okunmamış posta sayısını tarayıcı sekmesi başlığında göster.",
       "unreadBorder": "Okunmamış kenarlık",
       "unreadBorderDescription": "Okunmamış mesajların kenarlığını renklendir.",
+      "smartDarkMail": "E-postalarda akıllı karanlık mod",
+      "smartDarkMailDescription": "Karanlık modda marka logolarını ve grafikleri bozmadan HTML e-posta renklerini okunabilir hale getir.",
+      "highContrast": "Yüksek kontrast modu",
+      "highContrastDescription": "Metin, bağlantı, kenarlık ve odak halkası kontrastını artır (WCAG 2.2 AA/AAA).",
       "hideWidgetPanel": "Bileşen panelini gizle",
       "hideWidgetPanelDescription": "Bugün panelinin bileşenlerini gizle.",
       "startupFolder": "Açılış klasörü",
@@ -2468,6 +2474,8 @@
     "signOut": "Çıkış Yap",
     "keyboardShortcuts": "Klavye kısayolları (?)",
     "toggleTheme": "Açık ve koyu tema arasında geçiş yap",
+    "toggleContrast": "Yüksek kontrast modunu aç veya kapat",
+    "skipToContent": "Ana içeriğe geç",
     "menu": "Menü"
   },
   "publicFolders": {

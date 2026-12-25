@@ -191,6 +191,47 @@
     });
   }
 
+  function syncContrastButtons() {
+    const high = document.documentElement.dataset.contrast === "high";
+    for (const btn of document.querySelectorAll(".contrast-toggle")) {
+      btn.setAttribute("aria-pressed", String(high));
+    }
+  }
+
+  function setContrast(next, local) {
+    const previous = document.documentElement.dataset.contrast;
+    if (next === "high") {
+      document.documentElement.dataset.contrast = "high";
+    } else {
+      document.documentElement.dataset.contrast = "normal";
+    }
+    syncContrastButtons();
+    if (local) {
+      cachePref("contrast", next);
+      return;
+    }
+    savePref("contrast", next).catch(() => {
+      if (previous) {
+        document.documentElement.dataset.contrast = previous;
+      } else {
+        delete document.documentElement.dataset.contrast;
+      }
+      syncContrastButtons();
+      toast("error", pageText("contrast-failed"));
+    });
+  }
+
+  syncContrastButtons();
+  const mainEl = document.querySelector("main");
+  if (mainEl) {
+    if (!mainEl.id) {
+      mainEl.id = "main-content";
+    }
+    if (!mainEl.hasAttribute("tabindex")) {
+      mainEl.setAttribute("tabindex", "-1");
+    }
+  }
+
   // The language selector stores the choice and reloads the page, which the
   // server renders in the new language. A failed save puts the selector back.
   document.addEventListener("change", (evt) => {
@@ -225,6 +266,13 @@
     }
     if (target.closest(".theme-toggle")) {
       setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark", localPrefs(target));
+    } else if (target.closest(".contrast-toggle")) {
+      setContrast(document.documentElement.dataset.contrast === "high" ? "normal" : "high", localPrefs(target));
+    } else if (target.closest(".skip-link")) {
+      const targetMain = document.getElementById("main-content");
+      if (targetMain) {
+        targetMain.focus();
+      }
     } else if (target.closest(".nav-toggle")) {
       setNav(!document.body.classList.contains("nav-open"));
     } else if (target.closest("[data-nav-close], .sidebar nav a")) {
