@@ -119,7 +119,7 @@ func (s *Server) adoptSignInPrefs(r *http.Request, login string) {
 	p, found, err := store.GetUserPrefs(login)
 	if err == nil && found {
 		u := signInAdoptions(r, p)
-		if u.Theme == nil && u.Lang == nil {
+		if u.Theme == nil && u.Lang == nil && u.HighContrast == nil {
 			return
 		}
 		_, err = store.SetUserPrefs(login, u)

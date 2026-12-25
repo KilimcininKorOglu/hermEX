@@ -128,6 +128,30 @@ func TestUISaveContrastPrefAndRefusal(t *testing.T) {
 	}
 }
 
+// TestSignInAdoptsContrastWithExistingThemeAndLang proves a high-contrast cookie
+// chosen on the sign-in page is persisted even when theme and language already exist.
+func TestSignInAdoptsContrastWithExistingThemeAndLang(t *testing.T) {
+	d := &fakeDir{
+		authOK: true, uid: 7, roles: []directory.AdminRole{{Role: directory.AdminSystem}},
+		uiPrefs: map[string]directory.UserPrefs{"admin@hermex.test": {Theme: "dark", Lang: "tr"}},
+	}
+	ts := adminServer(t, d)
+	form := url.Values{"login": {"admin@hermex.test"}, "password": {"pw"}}
+	req := httptest.NewRequest(http.MethodPost, ts.URL+"/admin/ui/login", strings.NewReader(form.Encode()))
+	req.RequestURI = ""
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: contrastCookie, Value: "high"})
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantStatus(t, resp, http.StatusSeeOther, "sign-in redirect")
+	if got := d.uiPrefs["admin@hermex.test"]; !got.HighContrast || got.Theme != "dark" || got.Lang != "tr" {
+		t.Fatalf("stored prefs = %+v, want HighContrast=true with dark/tr preserved", got)
+	}
+}
+
 // TestSignInKeepsTheStoredPrefs proves a choice the users record already holds
 // wins over the sign-in page's cookies, and a cookie value that is no valid
 // choice is never stored.
