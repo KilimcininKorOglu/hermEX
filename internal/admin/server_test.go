@@ -230,6 +230,8 @@ type fakeDir struct {
 	domainSpamThresholdSet   bool
 	cannedResponses          []directory.CannedResponse
 	cannedSeq                int64
+	cannedAttachments        []directory.CannedResponseAttachment
+	cannedAttSeq             int64
 	auditMu                  sync.Mutex
 	auditEvents              []directory.AuditEvent
 	auditSettings            directory.AuditSettings
@@ -4847,20 +4849,56 @@ func (f *fakeDir) ListDomainCannedResponses(domainID int64) ([]directory.CannedR
 	var out []directory.CannedResponse
 	for _, cr := range f.cannedResponses {
 		if cr.DomainID == domainID {
-			out = append(out, cr)
+			out = append(out, f.hydrateFakeCanned(cr))
 		}
 	}
 	return out, nil
+}
+
+func (f *fakeDir) hydrateFakeCanned(cr directory.CannedResponse) directory.CannedResponse {
+	var atts []directory.CannedResponseAttachment
+	for i := range f.cannedAttachments {
+		if f.cannedAttachments[i].CannedID == cr.ID {
+			meta := f.cannedAttachments[i]
+			meta.Data = nil
+			atts = append(atts, meta)
+		}
+	}
+	cr.Attachments = atts
+	return cr
+}
+
+func (f *fakeDir) GetCannedResponse(domainID, id int64) (directory.CannedResponse, bool, error) {
+	if err := f.readErrs["GetCannedResponse"]; err != nil {
+		return directory.CannedResponse{}, false, err
+	}
+	for i := range f.cannedResponses {
+		if f.cannedResponses[i].DomainID == domainID && f.cannedResponses[i].ID == id {
+			return f.hydrateFakeCanned(f.cannedResponses[i]), true, nil
+		}
+	}
+	return directory.CannedResponse{}, false, nil
+}
+
+func (f *fakeDir) fakeWorkspacesInDomain(domainID int64, wsIDs []string) bool {
+	for _, id := range wsIDs {
+		ws, ok := f.workspaces[id]
+		if !ok || ws.DomainID != domainID {
+			return false
+		}
+	}
+	return true
 }
 
 func (f *fakeDir) CreateDomainCannedResponse(cr directory.CannedResponse) (int64, error) {
 	if err := directory.ValidateCannedResponse(&cr); err != nil {
 		return 0, err
 	}
-	for _, cur := range f.cannedResponses {
-		if cur.DomainID == cr.DomainID && (strings.EqualFold(cur.Name, cr.Name) || (cr.Shortcut != "" && cur.Shortcut == cr.Shortcut)) {
-			return 0, directory.ErrDuplicateCannedResponse
-		}
+	if !f.fakeWorkspacesInDomain(cr.DomainID, cr.WorkspaceIDs) {
+		return 0, directory.ErrInvalidCannedWorkspace
+	}
+	if f.hasCannedConflict(cr) {
+		return 0, directory.ErrDuplicateCannedResponse
 	}
 	f.cannedSeq++
 	cr.ID = f.cannedSeq
@@ -4870,13 +4908,24 @@ func (f *fakeDir) CreateDomainCannedResponse(cr directory.CannedResponse) (int64
 	return cr.ID, nil
 }
 
+func cannedKeyMatches(cur, cr directory.CannedResponse) bool {
+	return strings.EqualFold(cur.Name, cr.Name) || (cr.Shortcut != "" && cur.Shortcut == cr.Shortcut)
+}
+
+func cannedScopesOverlap(cur, cr directory.CannedResponse) bool {
+	if cr.Scope == directory.CannedScopePersonal {
+		return cur.Scope == directory.CannedScopePersonal && cur.OwnerEmail == cr.OwnerEmail
+	}
+	return cur.Scope != directory.CannedScopePersonal
+}
+
 func (f *fakeDir) hasCannedConflict(cr directory.CannedResponse) bool {
 	for i := range f.cannedResponses {
 		cur := f.cannedResponses[i]
 		if cur.DomainID != cr.DomainID || cur.ID == cr.ID {
 			continue
 		}
-		if strings.EqualFold(cur.Name, cr.Name) || (cr.Shortcut != "" && cur.Shortcut == cr.Shortcut) {
+		if cannedScopesOverlap(cur, cr) && cannedKeyMatches(cur, cr) {
 			return true
 		}
 	}
@@ -4886,6 +4935,9 @@ func (f *fakeDir) hasCannedConflict(cr directory.CannedResponse) bool {
 func (f *fakeDir) UpdateDomainCannedResponse(cr directory.CannedResponse) (bool, error) {
 	if err := directory.ValidateCannedResponse(&cr); err != nil {
 		return false, err
+	}
+	if !f.fakeWorkspacesInDomain(cr.DomainID, cr.WorkspaceIDs) {
+		return false, directory.ErrInvalidCannedWorkspace
 	}
 	if f.hasCannedConflict(cr) {
 		return false, directory.ErrDuplicateCannedResponse
@@ -4905,6 +4957,69 @@ func (f *fakeDir) DeleteDomainCannedResponse(domainID, id int64) (bool, error) {
 	for i := range f.cannedResponses {
 		if f.cannedResponses[i].ID == id && f.cannedResponses[i].DomainID == domainID {
 			f.cannedResponses = append(f.cannedResponses[:i], f.cannedResponses[i+1:]...)
+			kept := f.cannedAttachments[:0]
+			for j := range f.cannedAttachments {
+				if f.cannedAttachments[j].CannedID != id {
+					kept = append(kept, f.cannedAttachments[j])
+				}
+			}
+			f.cannedAttachments = kept
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeDir) AddCannedResponseAttachment(domainID, cannedID int64, filename string, data []byte) (directory.CannedResponseAttachment, error) {
+	cleanName, safeCT, sum, err := directory.ValidateCannedAttachment(filename, data)
+	if err != nil {
+		return directory.CannedResponseAttachment{}, err
+	}
+	if _, found, err := f.GetCannedResponse(domainID, cannedID); err != nil {
+		return directory.CannedResponseAttachment{}, err
+	} else if !found {
+		return directory.CannedResponseAttachment{}, directory.ErrCannedResponseNotFound
+	}
+	count, total := 0, 0
+	for i := range f.cannedAttachments {
+		if f.cannedAttachments[i].CannedID == cannedID {
+			count++
+			total += f.cannedAttachments[i].SizeBytes
+		}
+	}
+	if count >= directory.MaxCannedAttachments || total+len(data) > directory.MaxCannedTotalAttachmentBytes {
+		return directory.CannedResponseAttachment{}, directory.ErrCannedAttachmentLimit
+	}
+	f.cannedAttSeq++
+	att := directory.CannedResponseAttachment{
+		ID: f.cannedAttSeq, CannedID: cannedID, Filename: cleanName, ContentType: safeCT,
+		SizeBytes: len(data), SHA256: sum, CreatedAt: time.Now().Unix(), Data: append([]byte(nil), data...),
+	}
+	f.cannedAttachments = append(f.cannedAttachments, att)
+	meta := att
+	meta.Data = nil
+	return meta, nil
+}
+
+func (f *fakeDir) GetCannedResponseAttachment(domainID, cannedID, attID int64) (directory.CannedResponseAttachment, bool, error) {
+	if _, found, err := f.GetCannedResponse(domainID, cannedID); err != nil || !found {
+		return directory.CannedResponseAttachment{}, false, err
+	}
+	for i := range f.cannedAttachments {
+		if f.cannedAttachments[i].CannedID == cannedID && f.cannedAttachments[i].ID == attID {
+			return f.cannedAttachments[i], true, nil
+		}
+	}
+	return directory.CannedResponseAttachment{}, false, nil
+}
+
+func (f *fakeDir) DeleteCannedResponseAttachment(domainID, cannedID, attID int64) (bool, error) {
+	if _, found, err := f.GetCannedResponse(domainID, cannedID); err != nil || !found {
+		return false, err
+	}
+	for i := range f.cannedAttachments {
+		if f.cannedAttachments[i].CannedID == cannedID && f.cannedAttachments[i].ID == attID {
+			f.cannedAttachments = append(f.cannedAttachments[:i], f.cannedAttachments[i+1:]...)
 			return true, nil
 		}
 	}

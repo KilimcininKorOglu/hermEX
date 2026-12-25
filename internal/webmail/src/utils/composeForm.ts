@@ -5,6 +5,10 @@ export interface Recipient {
   id: string
   name: string
   email: string
+  firstName?: string
+  lastName?: string
+  company?: string
+  jobTitle?: string
 }
 
 export type RecipientField = "to" | "cc" | "bcc"

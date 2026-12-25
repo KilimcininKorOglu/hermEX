@@ -199,6 +199,7 @@ func (s *Server) handleUIDomainDetail(w http.ResponseWriter, r *http.Request) {
 	s.addDomainPolicies(data, failed, dd)
 	canned, cannedErr := s.dir.ListDomainCannedResponses(id)
 	data["CannedResponses"] = canned
+	data["CannedWorkspaces"] = s.domainWorkspaces(id)
 	if cannedErr != nil {
 		data["CannedReadError"] = s.notice("domainDetail.cannedUnread", cannedErr)
 	}

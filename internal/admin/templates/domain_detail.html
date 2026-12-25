@@ -582,30 +582,49 @@
 {{if .CannedError}}<p class="error">{{t .CannedError}}</p>{{end}}
 {{if .CannedReadError}}<p class="error">{{t .CannedReadError}}</p>{{else}}
 <table class="grid">
-<thead><tr><th>{{t "domainDetail.cannedName"}}</th><th>{{t "domainDetail.cannedCategory"}}</th><th>{{t "domainDetail.cannedShortcut"}}</th><th>{{t "domainDetail.cannedSubject"}}</th><th></th></tr></thead>
+<thead><tr><th>{{t "domainDetail.cannedName"}}</th><th>{{t "domainDetail.cannedScope"}}</th><th>{{t "domainDetail.cannedCategory"}}</th><th>{{t "domainDetail.cannedShortcut"}}</th><th>{{t "domainDetail.cannedSubject"}}</th><th>{{t "domainDetail.cannedAttachments"}}</th><th></th></tr></thead>
 <tbody>
 {{range .CannedResponses}}<tr>
-<td><strong>{{.Name}}</strong>{{if .IsHTML}} <span class="badge">HTML</span>{{end}}</td>
+<td><strong>{{.Name}}</strong>{{if .IsHTML}} <span class="badge">HTML</span>{{end}}{{if .OwnerEmail}}<small>{{.OwnerEmail}}</small>{{end}}</td>
+<td><span class="badge">{{.Scope}}</span>{{range .WorkspaceIDs}} <small><code>{{.}}</code></small>{{end}}</td>
 <td>{{.Category}}</td>
 <td>{{if .Shortcut}}<code>/{{.Shortcut}}</code>{{end}}</td>
-<td>{{.Subject}}</td>
+<td>{{.Subject}}{{if .DefaultTo}}<small>To: {{range $i, $a := .DefaultTo}}{{if $i}}, {{end}}{{$a}}{{end}}</small>{{end}}{{if .DefaultCc}}<small>Cc: {{range $i, $a := .DefaultCc}}{{if $i}}, {{end}}{{$a}}{{end}}</small>{{end}}{{if .DefaultBcc}}<small>Bcc: {{range $i, $a := .DefaultBcc}}{{if $i}}, {{end}}{{$a}}{{end}}</small>{{end}}</td>
+<td>
+{{range .Attachments}}<div class="inline"><a href="/admin/ui/domains/{{$.Domain.ID}}/canned-responses/{{.CannedID}}/attachments/{{.ID}}">{{.Filename}}</a> <small>({{.SizeBytes}} B)</small>
+<form class="inline" hx-post="/admin/ui/domains/{{$.Domain.ID}}/canned-responses/{{.CannedID}}/attachments/{{.ID}}/delete" hx-target="#canned-responses-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'><button type="submit" class="secondary">{{t "domainDetail.cannedDelete"}}</button></form></div>{{end}}
+<form class="inline" hx-post="/admin/ui/domains/{{$.Domain.ID}}/canned-responses/{{.ID}}/attachments" hx-encoding="multipart/form-data" hx-target="#canned-responses-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="file" name="file" required>
+<button type="submit" class="secondary">{{t "domainDetail.cannedUpload"}}</button>
+</form>
+</td>
 <td>
 <form hx-post="/admin/ui/domains/{{$.Domain.ID}}/canned-responses/{{.ID}}/delete" hx-target="#canned-responses-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
 <button type="submit" class="secondary">{{t "domainDetail.cannedDelete"}}</button>
 </form>
 </td>
 </tr>
-{{else}}<tr><td colspan="5" class="empty">{{t "domainDetail.cannedNone"}}</td></tr>{{end}}
+{{else}}<tr><td colspan="7" class="empty">{{t "domainDetail.cannedNone"}}</td></tr>{{end}}
 </tbody>
 </table>
 <form class="form-grid" hx-post="/admin/ui/domains/{{.Domain.ID}}/canned-responses" hx-target="#canned-responses-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <label>{{t "domainDetail.cannedName"}} <input type="text" name="name" maxlength="120" required></label>
+<label>{{t "domainDetail.cannedScope"}}
+<select name="scope">
+<option value="domain">{{t "domainDetail.cannedScopeDomain"}}</option>
+<option value="team">{{t "domainDetail.cannedScopeTeam"}}</option>
+</select>
+</label>
 <label>{{t "domainDetail.cannedCategory"}} <input type="text" name="category" maxlength="60"></label>
 <label>{{t "domainDetail.cannedShortcut"}} <input type="text" name="shortcut" maxlength="32" placeholder="greet"></label>
 <label>{{t "domainDetail.cannedSubject"}} <input type="text" name="subject" maxlength="255"></label>
+<label>{{t "domainDetail.cannedDefaultTo"}} <input type="text" name="default_to" placeholder="a@example.com, b@example.com"></label>
+<label>{{t "domainDetail.cannedDefaultCc"}} <input type="text" name="default_cc" placeholder="cc@example.com"></label>
+<label>{{t "domainDetail.cannedDefaultBcc"}} <input type="text" name="default_bcc" placeholder="bcc@example.com"></label>
+{{if .CannedWorkspaces}}<fieldset><legend>{{t "domainDetail.cannedTeams"}}</legend>{{range .CannedWorkspaces}}<label class="check"><input type="checkbox" name="workspace_ids" value="{{.ID}}"> {{.Name}} ({{.Address}})</label>{{end}}</fieldset>{{end}}
 <label>{{t "domainDetail.cannedBody"}} <textarea name="body" rows="3" required></textarea></label>
 <label class="check"><input type="checkbox" name="is_html" value="1"> {{t "domainDetail.cannedIsHTML"}}</label>
-<p class="hint">{{t "domainDetail.cannedPlaceholders"}} <code>{{"{{sender_name}}"}}</code> <code>{{"{{sender_email}}"}}</code> <code>{{"{{my_name}}"}}</code> <code>{{"{{my_email}}"}}</code> <code>{{"{{subject}}"}}</code> <code>{{"{{date}}"}}</code> <code>{{"{{time}}"}}</code></p>
+<p class="hint">{{t "domainDetail.cannedPlaceholders"}} <code>{first_name}</code> <code>{last_name}</code> <code>{company}</code> <code>{title}</code> <code>{email}</code> <code>{date}</code> <code>{time}</code> <code>{my_company}</code> <code>{{"{{sender_name}}"}}</code> <code>{{"{{subject}}"}}</code></p>
 <button type="submit">{{t "domainDetail.cannedAdd"}}</button>
 </form>
 {{end}}

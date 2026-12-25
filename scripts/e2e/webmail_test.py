@@ -521,9 +521,27 @@ def _pick_or_seed_inbox_msg(cfg: WebmailConfig, hdrs: dict[str, str]) -> tuple[s
     return "", False
 
 
+def _upload_multipart_template_att(cfg: WebmailConfig, hdrs: dict[str, str], tpl_id: int, filename: str, payload: bytes) -> tuple[int, dict[str, Any] | None]:
+    boundary = f"----hermex{uuid.uuid4().hex}"
+    body = (
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'
+        "Content-Type: text/plain\r\n\r\n"
+    ).encode() + payload + f"\r\n--{boundary}--\r\n".encode()
+    up_hdrs = dict(hdrs)
+    up_hdrs["Content-Type"] = f"multipart/form-data; boundary={boundary}"
+    req = urllib.request.Request(f"{cfg.base_url}/api/v1/templates/{tpl_id}/attachments", data=body, method="POST", headers=up_hdrs)
+    try:
+        with cfg.opener.open(req, timeout=20) as resp:
+            return resp.status, parse_json_obj(resp.read().decode("utf-8", "replace"))
+    except urllib.error.HTTPError as exc:
+        return exc.code, parse_json_obj(exc.read().decode("utf-8", "replace"))
+
+
 def _exercise_personal_templates(cfg: WebmailConfig, hdrs: dict[str, str]) -> None:
     tpl_name = f"E2E Tpl {uuid.uuid4().hex[:6]}"
     shortcut = f"e2e{uuid.uuid4().hex[:5]}"
+    tpl_id = 0
     try:
         st_bad, _, _ = web_req(
             cfg.opener, cfg.base_url, "/api/v1/templates", "POST",
@@ -531,25 +549,54 @@ def _exercise_personal_templates(cfg: WebmailConfig, hdrs: dict[str, str]) -> No
         )
         record("POST_template_bad_shortcut_400", st_bad == 400, f"status={st_bad}")
 
-        st_ok, _, _ = web_req(
+        st_dom, _, _ = web_req(
+            cfg.opener, cfg.base_url, "/api/v1/templates", "POST",
+            json_body={"name": tpl_name + " Dom", "scope": "domain", "body": "nope"}, headers=hdrs,
+        )
+        record("POST_template_domain_scope_403", st_dom == 403, f"status={st_dom}")
+
+        st_ok, _, cr_b = web_req(
             cfg.opener, cfg.base_url, "/api/v1/templates", "POST",
             json_body={
                 "name": tpl_name,
                 "category": "E2E",
                 "shortcut": shortcut,
-                "subject": "Re: {{subject}}",
-                "body": "Hi {{sender_name}}",
+                "subject": "Re: {subject}",
+                "body": "Hi {first_name} from {company} on {date}",
+                "default_to": ["alice@hermesdns.com"],
+                "default_cc": ["bob@hermesdns.com"],
                 "is_html": False,
             },
             headers=hdrs,
         )
+        cr_tpl = (parse_json_obj(cr_b) or {}).get("template") or {}
+        tpl_id = int(cr_tpl.get("id") or 0)
         _, _, get_b = web_req(cfg.opener, cfg.base_url, "/api/v1/templates", headers=hdrs)
         gdata = parse_json_obj(get_b) or {}
-        found = any(isinstance(x, dict) and x.get("name") == tpl_name and x.get("shortcut") == shortcut for x in (gdata.get("templates") or []))
-        has_shared_key = "sharedTemplates" in gdata
-        record("Webmail_canned_response_crud", st_ok == 200 and found and has_shared_key, f"st={st_ok} found={found}")
+        found_item = next(
+            (x for x in (gdata.get("templates") or []) if isinstance(x, dict) and x.get("name") == tpl_name and x.get("shortcut") == shortcut),
+            None,
+        )
+        has_defaults = bool(found_item and found_item.get("default_to") == ["alice@hermesdns.com"] and found_item.get("default_cc") == ["bob@hermesdns.com"])
+        has_keys = "sharedTemplates" in gdata and "teamTemplates" in gdata
+        record("Webmail_canned_response_crud", st_ok == 200 and bool(found_item) and has_keys and has_defaults, f"st={st_ok} id={tpl_id} defaults={has_defaults}")
+
+        if tpl_id > 0:
+            st_up, att_obj = _upload_multipart_template_att(cfg, hdrs, tpl_id, "guide.txt", b"template attachment e2e")
+            att_id = int((att_obj or {}).get("id") or 0)
+            st_dl, dl_hdrs, dl_body = web_req(cfg.opener, cfg.base_url, f"/api/v1/templates/{tpl_id}/attachments/{att_id}", headers=hdrs)
+            nosniff = str(dl_hdrs.get("X-Content-Type-Options", "")).lower() == "nosniff"
+            st_da, _, _ = web_req(cfg.opener, cfg.base_url, f"/api/v1/templates/{tpl_id}/attachments/{att_id}", "DELETE", headers=hdrs)
+            record(
+                "Webmail_canned_attachment_roundtrip",
+                st_up == 201 and att_id > 0 and st_dl == 200 and dl_body == "template attachment e2e" and nosniff and st_da == 200,
+                f"up={st_up} dl={st_dl} nosniff={nosniff} del={st_da}",
+            )
     finally:
-        web_req(cfg.opener, cfg.base_url, f"/api/v1/templates?name={urllib.parse.quote(tpl_name)}", "DELETE", headers=hdrs)
+        if tpl_id > 0:
+            web_req(cfg.opener, cfg.base_url, f"/api/v1/templates?id={tpl_id}", "DELETE", headers=hdrs)
+        else:
+            web_req(cfg.opener, cfg.base_url, f"/api/v1/templates?name={urllib.parse.quote(tpl_name)}", "DELETE", headers=hdrs)
 
 
 def _verify_snoozed_listed(cfg: WebmailConfig, hdrs: dict[str, str], snoozed_id: str) -> str:

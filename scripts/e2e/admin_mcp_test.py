@@ -398,19 +398,33 @@ def verify_mcp_domain_and_dns(cfg: AdminMCPConfig, token: str, sid: str) -> None
 
 
 def verify_mcp_canned_responses(cfg: AdminMCPConfig, token: str, sid: str, dom_name: str) -> None:
+    import base64
     name = f"E2E Canned {uuid.uuid4().hex[:6]}"
     shortcut = f"mcpe2e{uuid.uuid4().hex[:4]}"
     cr_id = 0
     try:
         ok_cr, cr_obj = mcp_tool_json(
             cfg, token, sid, 27, "create_canned_response",
-            {"domain": dom_name, "name": name, "category": "E2E", "shortcut": shortcut, "subject": "Subj {{subject}}", "body": "Hi {{sender_name}}"},
+            {
+                "domain": dom_name, "name": name, "category": "E2E", "shortcut": shortcut,
+                "subject": "Subj {first_name}", "body": "Hi {company} on {date}",
+                "default_to": [f"postmaster@{dom_name}"], "default_cc": [f"alice@{dom_name}"],
+            },
         )
         cr_id = int(cr_obj.get("id", cr_obj.get("ID", 0)) or 0) if isinstance(cr_obj, dict) else 0
         ok_ls, ls_obj = mcp_tool_json(cfg, token, sid, 28, "list_canned_responses", {"domain": dom_name})
         listed = any(isinstance(x, dict) and int(x.get("id", x.get("ID", 0)) or 0) == cr_id for x in (ls_obj if isinstance(ls_obj, list) else []))
         record("MCP_canned_response_create_list", bool(ok_cr and cr_id > 0 and ok_ls and listed), f"id={cr_id}")
         if cr_id > 0:
+            ok_att, att_obj = mcp_tool_json(
+                cfg, token, sid, 290, "add_canned_response_attachment",
+                {"domain": dom_name, "id": cr_id, "filename": "mcp.txt", "content_base64": base64.b64encode(b"mcp-att").decode("ascii")},
+            )
+            att_id = int(att_obj.get("id", att_obj.get("ID", 0)) or 0) if isinstance(att_obj, dict) else 0
+            ok_la, la_obj = mcp_tool_json(cfg, token, sid, 291, "list_canned_response_attachments", {"domain": dom_name, "id": cr_id})
+            att_listed = any(isinstance(x, dict) and int(x.get("id", x.get("ID", 0)) or 0) == att_id for x in (la_obj if isinstance(la_obj, list) else []))
+            ok_da, _ = mcp_tool_json(cfg, token, sid, 292, "delete_canned_response_attachment", {"domain": dom_name, "id": cr_id, "attachment_id": att_id})
+            record("MCP_canned_response_attachments", bool(ok_att and att_id > 0 and ok_la and att_listed and ok_da), f"att_id={att_id}")
             ok_up, up_obj = mcp_tool_json(
                 cfg, token, sid, 29, "update_canned_response",
                 {"domain": dom_name, "id": cr_id, "name": name + " Upd", "category": "E2E", "shortcut": shortcut, "subject": "Upd", "body": "Body"},

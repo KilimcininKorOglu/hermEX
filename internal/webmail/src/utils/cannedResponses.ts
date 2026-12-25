@@ -1,10 +1,17 @@
 import type { TemplateEntry } from "./api"
 
 export interface TemplateVariableContext {
+  firstName?: string
+  lastName?: string
+  company?: string
+  title?: string
+  email?: string
   senderName?: string
   senderEmail?: string
   myName?: string
   myEmail?: string
+  myFirstName?: string
+  myCompany?: string
   subject?: string
   now?: Date
 }
@@ -32,6 +39,12 @@ function stripHtmlTags(raw: string): string {
     .trim()
 }
 
+function firstWord(value: string | undefined): string {
+  const cleaned = (value ?? "").trim()
+  if (!cleaned || cleaned.includes("@")) return ""
+  return cleaned.split(/\s+/)[0] ?? ""
+}
+
 function buildVarMap(ctx: TemplateVariableContext): Record<string, string> {
   const dt = ctx.now ?? new Date()
   const yyyy = dt.getFullYear()
@@ -39,38 +52,62 @@ function buildVarMap(ctx: TemplateVariableContext): Record<string, string> {
   const dd = String(dt.getDate()).padStart(2, "0")
   const hh = String(dt.getHours()).padStart(2, "0")
   const min = String(dt.getMinutes()).padStart(2, "0")
+  const senderName = ctx.senderName?.trim() || ctx.senderEmail?.trim() || ""
+  const senderEmail = ctx.senderEmail?.trim() || ctx.email?.trim() || ""
+  const myName = ctx.myName?.trim() || ctx.myEmail?.trim() || ""
   return {
-    sender_name: ctx.senderName?.trim() || ctx.senderEmail?.trim() || "",
-    sender_email: ctx.senderEmail?.trim() || "",
-    my_name: ctx.myName?.trim() || ctx.myEmail?.trim() || "",
+    first_name: ctx.firstName?.trim() || firstWord(ctx.senderName),
+    last_name: ctx.lastName?.trim() || "",
+    company: ctx.company?.trim() || "",
+    title: ctx.title?.trim() || "",
+    email: ctx.email?.trim() || senderEmail,
+    sender_name: senderName,
+    sender_email: senderEmail,
+    my_name: myName,
     my_email: ctx.myEmail?.trim() || "",
+    my_first_name: ctx.myFirstName?.trim() || firstWord(ctx.myName),
+    my_company: ctx.myCompany?.trim() || "",
     subject: ctx.subject?.trim() || "",
     date: `${yyyy}-${mm}-${dd}`,
     time: `${hh}:${min}`,
   }
 }
 
+const KNOWN_VAR_RE = /\{\{([a-zA-Z0-9_]+)\}\}|\{([a-zA-Z0-9_]+)\}/g
+
 function substituteVars(text: string, vars: Record<string, string>, escapeValues: boolean): string {
-  return text.replace(/\{\{([a-zA-Z0-9_]+)\}\}/g, (match, key: string) => {
+  return text.replace(KNOWN_VAR_RE, (match, dbl?: string, sgl?: string) => {
+    const key = dbl ?? sgl ?? ""
+    if (!Object.prototype.hasOwnProperty.call(vars, key)) return match
     const val = vars[key]
-    if (val === undefined) return match
     return escapeValues ? escapeHtml(val) : val
   })
+}
+
+export interface RenderedCannedResponse {
+  subject: string
+  body: string
+  defaultTo: string[]
+  defaultCc: string[]
+  defaultBcc: string[]
 }
 
 export function renderCannedResponse(
   entry: TemplateEntry,
   ctx: TemplateVariableContext,
   targetIsHtml: boolean
-): { subject: string; body: string } {
+): RenderedCannedResponse {
   const vars = buildVarMap(ctx)
   const subject = substituteVars(entry.subject || "", vars, false)
+  const defaultTo = entry.default_to ?? []
+  const defaultCc = entry.default_cc ?? []
+  const defaultBcc = entry.default_bcc ?? []
   if (targetIsHtml) {
     const source = entry.is_html ? entry.body : escapeHtml(entry.body).replace(/\n/g, "<br>")
-    return { subject, body: substituteVars(source, vars, true) }
+    return { subject, body: substituteVars(source, vars, true), defaultTo, defaultCc, defaultBcc }
   }
   const plainSource = entry.is_html ? stripHtmlTags(entry.body) : entry.body
-  return { subject, body: substituteVars(plainSource, vars, false) }
+  return { subject, body: substituteVars(plainSource, vars, false), defaultTo, defaultCc, defaultBcc }
 }
 
 export function filterCannedResponses(entries: TemplateEntry[], query: string, category: string): TemplateEntry[] {
@@ -81,7 +118,15 @@ export function filterCannedResponses(entries: TemplateEntry[], query: string, c
       return false
     }
     if (!q) return true
-    const hay = [item.name, item.category || "", item.shortcut || "", item.subject, item.body]
+    const hay = [
+      item.name,
+      item.category || "",
+      item.shortcut || "",
+      item.subject,
+      item.body,
+      ...(item.default_to ?? []),
+      ...(item.default_cc ?? []),
+    ]
       .join(" ")
       .toLowerCase()
     return hay.includes(q)

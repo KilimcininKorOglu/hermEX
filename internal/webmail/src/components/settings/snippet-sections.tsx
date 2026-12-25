@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { FileText, Mail, Trash2 } from "lucide-react"
+import { FileText, Mail, Paperclip, Trash2, Upload, Users } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { HelpTip } from "@/components/ui/help-tip"
@@ -7,13 +7,13 @@ import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { RichTextEditor } from "@/components/RichTextEditor"
 import { useI18n } from "@/hooks/useI18n"
-import api, { type SignatureEntry, type TemplateEntry } from "@/utils/api"
+import api, { type SignatureEntry, type TeamWorkspace, type TemplateAttachment, type TemplateEntry } from "@/utils/api"
 import { SettingSection } from "./setting-layout"
 
 type EditorHandle = { getHTML: () => string; setHTML: (html: string) => void }
 
-// SnippetDraft is the add/edit form shared by signatures and templates.
 interface SnippetDraft {
+  id?: number
   originalName?: string
   name: string
   category: string
@@ -21,11 +21,18 @@ interface SnippetDraft {
   subject: string
   body: string
   isHtml: boolean
+  scope: "personal" | "team"
+  defaultTo: string
+  defaultCc: string
+  defaultBcc: string
+  workspaceIds: string[]
 }
 
-const EMPTY_DRAFT: SnippetDraft = { name: "", category: "", shortcut: "", subject: "", body: "", isHtml: false }
+const EMPTY_DRAFT: SnippetDraft = {
+  name: "", category: "", shortcut: "", subject: "", body: "", isHtml: false,
+  scope: "personal", defaultTo: "", defaultCc: "", defaultBcc: "", workspaceIds: [],
+}
 
-// SaveKeys names the translation keys a save reports through.
 interface SaveKeys {
   nameRequired: string
   saved: string
@@ -44,8 +51,14 @@ const templateSaveKeys: SaveKeys = {
   saveFailed: "settings.template.saveFailed",
 }
 
-// useSnippetDraft holds the add/edit form and reads the body from the rich-text
-// editor while the form is in HTML mode.
+function splitRecipients(raw: string): string[] {
+  return raw.split(/[,;]/).map((s) => s.trim()).filter(Boolean)
+}
+
+function toggleID(list: string[], id: string): string[] {
+  return list.includes(id) ? list.filter((x) => x !== id) : [...list, id]
+}
+
 function useSnippetDraft() {
   const [draft, setDraft] = useState<SnippetDraft>(EMPTY_DRAFT)
   const [saving, setSaving] = useState(false)
@@ -63,7 +76,6 @@ function useSnippetDraft() {
   }
   const body = () => (draft.isHtml && bodyRef.current ? bodyRef.current.getHTML() : draft.body)
 
-  // save runs a store call for a named draft and clears the form when it lands.
   const save = async (store: (name: string, body: string) => Promise<void>, keys: SaveKeys, t: (k: string) => string) => {
     const name = draft.name.trim()
     if (!name) { setError(t(keys.nameRequired)); return }
@@ -89,8 +101,6 @@ function FormatBadge({ isHtml }: { isHtml: boolean }) {
   return <span className="text-xs rounded px-1.5 py-0.5 bg-muted font-mono">{isHtml ? "HTML" : "TXT"}</span>
 }
 
-// SnippetRow is one stored signature or template with its edit and delete
-// buttons.
 function SnippetRow({ isHtml, name, detail, onEdit, onDelete }: {
   isHtml: boolean
   name: string
@@ -116,8 +126,6 @@ function SnippetRow({ isHtml, name, detail, onEdit, onDelete }: {
   )
 }
 
-// SnippetBody is the body field: the rich-text editor in HTML mode, a textarea
-// otherwise.
 function SnippetBody({ form, htmlPlaceholder, textPlaceholder }: { form: Draft; htmlPlaceholder: string; textPlaceholder: string }) {
   if (form.draft.isHtml) {
     return (
@@ -139,11 +147,66 @@ function SnippetBody({ form, htmlPlaceholder, textPlaceholder }: { form: Draft; 
   )
 }
 
-// SnippetForm is the add/edit form. withSubject adds the template subject.
-function SnippetForm({ form, keys, withSubject, onSave }: {
+function TemplateExtrasFields({ form, workspaces }: { form: Draft; workspaces: TeamWorkspace[] }) {
+  const { t } = useI18n()
+  const { draft } = form
+  return (
+    <>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        <Input
+          value={draft.defaultTo}
+          onChange={(e) => form.patch({ defaultTo: e.target.value })}
+          placeholder={t("settings.template.defaultToPlaceholder")}
+        />
+        <Input
+          value={draft.defaultCc}
+          onChange={(e) => form.patch({ defaultCc: e.target.value })}
+          placeholder={t("settings.template.defaultCcPlaceholder")}
+        />
+        <Input
+          value={draft.defaultBcc}
+          onChange={(e) => form.patch({ defaultBcc: e.target.value })}
+          placeholder={t("settings.template.defaultBccPlaceholder")}
+        />
+      </div>
+      {workspaces.length > 0 && (
+        <div className="rounded-md border p-2.5 space-y-2">
+          <div className="flex flex-wrap items-center gap-4 text-xs">
+            <span className="font-medium text-muted-foreground">{t("settings.template.scopeLabel")}:</span>
+            <label className="flex items-center gap-1.5 cursor-pointer">
+              <input type="radio" name="settings-tpl-scope" checked={draft.scope === "personal"} onChange={() => form.patch({ scope: "personal" })} />
+              {t("settings.template.scopePersonal")}
+            </label>
+            <label className="flex items-center gap-1.5 cursor-pointer">
+              <input type="radio" name="settings-tpl-scope" checked={draft.scope === "team"} onChange={() => form.patch({ scope: "team" })} />
+              {t("settings.template.scopeTeam")}
+            </label>
+          </div>
+          {draft.scope === "team" && (
+            <div className="flex flex-wrap gap-3">
+              {workspaces.map((ws) => (
+                <label key={ws.id} className="flex items-center gap-1.5 text-xs cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={draft.workspaceIds.includes(ws.id)}
+                    onChange={() => form.patch({ workspaceIds: toggleID(draft.workspaceIds, ws.id) })}
+                  />
+                  <span>{ws.name}</span>
+                </label>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  )
+}
+
+function SnippetForm({ form, keys, withSubject, workspaces = [], onSave }: {
   form: Draft
   keys: { edit: string; addNew: string; name: string; subject?: string; bodyHtml: string; body: string }
   withSubject: boolean
+  workspaces?: TeamWorkspace[]
   onSave: () => void
 }) {
   const { t } = useI18n()
@@ -151,7 +214,7 @@ function SnippetForm({ form, keys, withSubject, onSave }: {
   return (
     <div className="space-y-2 rounded-md border p-3">
       <p className="text-sm font-medium">{draft.name ? t(keys.edit) : t(keys.addNew)}</p>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Input value={draft.name} onChange={(e) => form.patch({ name: e.target.value })} placeholder={t(keys.name)} className="max-w-xs" />
         {withSubject && (
           <>
@@ -181,6 +244,7 @@ function SnippetForm({ form, keys, withSubject, onSave }: {
           <HelpTip text={t("help.snippetHtml")} />
         </label>
       </div>
+      {withSubject && <TemplateExtrasFields form={form} workspaces={workspaces} />}
       {form.error && <p className="text-xs text-destructive">{form.error}</p>}
       <SnippetBody form={form} htmlPlaceholder={t(keys.bodyHtml)} textPlaceholder={t(keys.body)} />
       <div className="flex items-center gap-2">
@@ -195,13 +259,10 @@ function SnippetForm({ form, keys, withSubject, onSave }: {
   )
 }
 
-// preview shortens a signature body for its list row.
 function preview(body: string): string {
   return body.length > 60 ? `${body.slice(0, 60)}…` : body
 }
 
-// useStoredList loads a list once and keeps it for local edits. The loader is a
-// module-level function, so the effect runs once.
 function useStoredList<T>(load: () => Promise<T[]>) {
   const [items, setItems] = useState<T[]>([])
   useEffect(() => {
@@ -216,7 +277,6 @@ function useStoredList<T>(load: () => Promise<T[]>) {
 
 const loadSignatures = async () => (await api.getSignatures()).signatures ?? []
 
-// SignatureSection manages the outgoing-mail signatures (backed by /api/v1/signatures).
 export function SignatureSection() {
   const { t } = useI18n()
   const [signatures, setSignatures] = useStoredList<SignatureEntry>(loadSignatures)
@@ -249,7 +309,9 @@ export function SignatureSection() {
                 isHtml={sig.is_html}
                 name={sig.name}
                 detail={<span className="text-xs text-muted-foreground truncate hidden sm:inline">{preview(sig.body)}</span>}
-                onEdit={() => form.edit({ name: sig.name, category: "", shortcut: "", subject: "", body: sig.body, isHtml: sig.is_html })}
+                onEdit={() => form.edit({
+                  ...EMPTY_DRAFT, name: sig.name, body: sig.body, isHtml: sig.is_html,
+                })}
                 onDelete={() => void remove(sig.name)}
               />
             ))}
@@ -272,43 +334,163 @@ export function SignatureSection() {
   )
 }
 
-// TemplateSection manages the message templates (backed by /api/v1/templates).
+function AttachmentBadges({
+  templateId,
+  attachments,
+  canEdit,
+  onUpload,
+  onDelete,
+}: {
+  templateId?: number
+  attachments?: TemplateAttachment[]
+  canEdit: boolean
+  onUpload: (tplId: number, file: File) => void
+  onDelete: (tplId: number, attId: number) => void
+}) {
+  const { t } = useI18n()
+  const list = attachments ?? []
+  if (!templateId) return null
+  if (!canEdit && list.length === 0) return null
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 mt-1.5 pl-1">
+      {list.map((att) => (
+        <span key={att.id} className="inline-flex items-center gap-1 rounded bg-muted px-2 py-0.5 text-xs">
+          <Paperclip className="h-3 w-3" />
+          <a href={api.templateAttachmentUrl(templateId, att.id)} className="hover:underline" target="_blank" rel="noreferrer">
+            {att.filename}
+          </a>
+          {canEdit && (
+            <button type="button" className="text-destructive ml-0.5" onClick={() => onDelete(templateId, att.id)}>×</button>
+          )}
+        </span>
+      ))}
+      {canEdit && (
+        <label className="inline-flex items-center gap-1 rounded border px-2 py-0.5 text-xs cursor-pointer hover:bg-accent">
+          <Upload className="h-3 w-3" />
+          {t("settings.template.uploadAttachment")}
+          <input
+            type="file"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0]
+              if (f) onUpload(templateId, f)
+              e.target.value = ""
+            }}
+          />
+        </label>
+      )}
+    </div>
+  )
+}
+
+function toDraft(tpl: TemplateEntry): SnippetDraft {
+  return {
+    id: tpl.id,
+    originalName: tpl.name,
+    name: tpl.name,
+    category: tpl.category ?? "",
+    shortcut: tpl.shortcut ?? "",
+    subject: tpl.subject,
+    body: tpl.body,
+    isHtml: tpl.is_html,
+    scope: tpl.scope === "team" ? "team" : "personal",
+    defaultTo: (tpl.default_to ?? []).join(", "),
+    defaultCc: (tpl.default_cc ?? []).join(", "),
+    defaultBcc: (tpl.default_bcc ?? []).join(", "),
+    workspaceIds: tpl.workspace_ids ?? [],
+  }
+}
+
+function TemplateDetailSummary({ tpl }: { tpl: TemplateEntry }) {
+  const { t } = useI18n()
+  const rcpts = (tpl.default_to?.length ?? 0) + (tpl.default_cc?.length ?? 0) + (tpl.default_bcc?.length ?? 0)
+  return (
+    <span className="text-xs text-muted-foreground truncate hidden sm:inline-flex items-center gap-1.5">
+      {tpl.category ? `[${tpl.category}]` : ""}
+      {tpl.shortcut ? `/${tpl.shortcut}` : ""}
+      {tpl.subject ? `${t("settings.template.subject")}: ${tpl.subject}` : ""}
+      {rcpts > 0 && (
+        <span className="inline-flex items-center gap-0.5">
+          <Users className="h-3 w-3" />
+          {rcpts}
+        </span>
+      )}
+    </span>
+  )
+}
+
 export function TemplateSection() {
   const { t } = useI18n()
   const [templates, setTemplates] = useState<TemplateEntry[]>([])
+  const [teamTemplates, setTeamTemplates] = useState<TemplateEntry[]>([])
   const [sharedTemplates, setSharedTemplates] = useState<TemplateEntry[]>([])
+  const [workspaces, setWorkspaces] = useState<TeamWorkspace[]>([])
   const form = useSnippetDraft()
 
   const refreshTemplates = async () => {
     const res = await api.getTemplates()
     setTemplates(res.templates ?? [])
+    setTeamTemplates(res.teamTemplates ?? [])
     setSharedTemplates(res.sharedTemplates ?? [])
   }
 
   useEffect(() => {
     refreshTemplates().catch(() => {})
+    api.getWorkspaces().then((r) => setWorkspaces((r.workspaces ?? []).filter((w) => w.status === "active"))).catch(() => {})
   }, [])
 
-  const save = () => form.save(async (name, body) => {
-    await api.saveTemplate({
-      originalName: form.draft.originalName,
-      name,
-      category: form.draft.category,
-      shortcut: form.draft.shortcut,
-      subject: form.draft.subject,
-      body,
-      is_html: form.draft.isHtml,
-    })
-    await refreshTemplates()
-  }, templateSaveKeys, t)
+  const save = () => {
+    if (form.draft.scope === "team" && form.draft.workspaceIds.length === 0) {
+      toast.error(t("settings.template.teamRequired"))
+      return
+    }
+    void form.save(async (name, body) => {
+      await api.saveTemplate({
+        id: form.draft.id,
+        originalName: form.draft.originalName,
+        name,
+        category: form.draft.category,
+        shortcut: form.draft.shortcut,
+        subject: form.draft.subject,
+        body,
+        is_html: form.draft.isHtml,
+        scope: form.draft.scope,
+        default_to: splitRecipients(form.draft.defaultTo),
+        default_cc: splitRecipients(form.draft.defaultCc),
+        default_bcc: splitRecipients(form.draft.defaultBcc),
+        workspace_ids: form.draft.scope === "team" ? form.draft.workspaceIds : undefined,
+      })
+      await refreshTemplates()
+    }, templateSaveKeys, t)
+  }
 
-  const remove = async (name: string) => {
+  const remove = async (tpl: TemplateEntry) => {
     try {
-      await api.deleteTemplate(name)
-      setTemplates((prev) => prev.filter((tpl) => tpl.name !== name))
+      await api.deleteTemplate(tpl.id ?? tpl.name)
+      await refreshTemplates()
       toast.success(t("settings.template.deleted"))
     } catch {
       toast.error(t("settings.template.deleteFailed"))
+    }
+  }
+
+  const uploadAttachment = async (tplId: number, file: File) => {
+    try {
+      await api.uploadTemplateAttachment(tplId, file)
+      await refreshTemplates()
+      toast.success(t("settings.template.attachmentUploaded"))
+    } catch {
+      toast.error(t("settings.template.attachmentFailed"))
+    }
+  }
+
+  const removeAttachment = async (tplId: number, attId: number) => {
+    try {
+      await api.deleteTemplateAttachment(tplId, attId)
+      await refreshTemplates()
+      toast.success(t("settings.template.attachmentDeleted"))
+    } catch {
+      toast.error(t("settings.template.attachmentFailed"))
     }
   }
 
@@ -319,28 +501,43 @@ export function TemplateSection() {
           <div className="space-y-2">
             <p className="text-sm font-medium">{t("settings.template.current")}</p>
             {templates.map((tpl) => (
-              <SnippetRow
-                key={tpl.name}
-                isHtml={tpl.is_html}
-                name={tpl.name}
-                detail={
-                  <span className="text-xs text-muted-foreground truncate hidden sm:inline">
-                    {tpl.category ? `[${tpl.category}] ` : ""}
-                    {tpl.shortcut ? `/${tpl.shortcut} ` : ""}
-                    {tpl.subject ? `${t("settings.template.subject")}: ${tpl.subject}` : ""}
-                  </span>
-                }
-                onEdit={() => form.edit({
-                  originalName: tpl.name,
-                  name: tpl.name,
-                  category: tpl.category ?? "",
-                  shortcut: tpl.shortcut ?? "",
-                  subject: tpl.subject,
-                  body: tpl.body,
-                  isHtml: tpl.is_html,
-                })}
-                onDelete={() => void remove(tpl.name)}
-              />
+              <div key={tpl.id ?? tpl.name} className="rounded-md border p-2">
+                <SnippetRow
+                  isHtml={tpl.is_html}
+                  name={tpl.name}
+                  detail={<TemplateDetailSummary tpl={tpl} />}
+                  onEdit={() => form.edit(toDraft(tpl))}
+                  onDelete={() => void remove(tpl)}
+                />
+                <AttachmentBadges templateId={tpl.id} attachments={tpl.attachments} canEdit onUpload={(id, f) => void uploadAttachment(id, f)} onDelete={(id, a) => void removeAttachment(id, a)} />
+              </div>
+            ))}
+          </div>
+        )}
+        {teamTemplates.length > 0 && (
+          <div className="space-y-2">
+            <p className="text-sm font-medium">{t("settings.template.teamCurrent")}</p>
+            {teamTemplates.map((tpl) => (
+              <div key={tpl.id ?? tpl.name} className="rounded-md border p-2 bg-muted/20">
+                {tpl.editable ? (
+                  <SnippetRow
+                    isHtml={tpl.is_html}
+                    name={tpl.name}
+                    detail={<TemplateDetailSummary tpl={tpl} />}
+                    onEdit={() => form.edit(toDraft(tpl))}
+                    onDelete={() => void remove(tpl)}
+                  />
+                ) : (
+                  <div className="flex items-center justify-between px-3 py-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <FormatBadge isHtml={tpl.is_html} />
+                      <span className="truncate text-sm font-medium">{tpl.name}</span>
+                      <TemplateDetailSummary tpl={tpl} />
+                    </div>
+                  </div>
+                )}
+                <AttachmentBadges templateId={tpl.id} attachments={tpl.attachments} canEdit={!!tpl.editable} onUpload={(id, f) => void uploadAttachment(id, f)} onDelete={(id, a) => void removeAttachment(id, a)} />
+              </div>
             ))}
           </div>
         )}
@@ -348,13 +545,16 @@ export function TemplateSection() {
           <div className="space-y-2">
             <p className="text-sm font-medium">{t("compose.sharedTemplates")}</p>
             {sharedTemplates.map((tpl) => (
-              <div key={tpl.name} className="flex items-center justify-between rounded-md border px-3 py-2 bg-muted/30">
-                <div className="flex items-center gap-2 min-w-0">
-                  <FormatBadge isHtml={tpl.is_html} />
-                  <span className="truncate text-sm font-medium">{tpl.name}</span>
-                  {tpl.shortcut && <code className="text-xs text-muted-foreground">/{tpl.shortcut}</code>}
+              <div key={tpl.id ?? tpl.name} className="rounded-md border px-3 py-2 bg-muted/30">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <FormatBadge isHtml={tpl.is_html} />
+                    <span className="truncate text-sm font-medium">{tpl.name}</span>
+                    {tpl.shortcut && <code className="text-xs text-muted-foreground">/{tpl.shortcut}</code>}
+                  </div>
+                  {tpl.category && <span className="text-xs text-muted-foreground">{tpl.category}</span>}
                 </div>
-                {tpl.category && <span className="text-xs text-muted-foreground">{tpl.category}</span>}
+                <AttachmentBadges templateId={tpl.id} attachments={tpl.attachments} canEdit={false} onUpload={() => {}} onDelete={() => {}} />
               </div>
             ))}
           </div>
@@ -363,6 +563,7 @@ export function TemplateSection() {
         <SnippetForm
           form={form}
           withSubject
+          workspaces={workspaces}
           keys={{
             edit: "settings.template.edit",
             addNew: "settings.template.addNew",
@@ -371,7 +572,7 @@ export function TemplateSection() {
             bodyHtml: "settings.template.bodyPlaceholderHtml",
             body: "settings.template.bodyPlaceholder",
           }}
-          onSave={() => void save()}
+          onSave={save}
         />
       </div>
     </SettingSection>

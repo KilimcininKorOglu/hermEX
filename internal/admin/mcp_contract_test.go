@@ -714,9 +714,20 @@ func (e *contractEnv) runDomainToolContracts() {
 	e.callOK("export_dkim", map[string]any{"domain": "contract.test"})
 	e.runDKIMRotationContracts()
 	e.callOK("delete_dkim", map[string]any{"domain": "contract.test"})
-	crRaw := e.callOK("create_canned_response", map[string]any{"domain": "contract.test", "name": "Support Greeting", "category": "Support", "shortcut": "sup", "subject": "Hello", "body": "Hi {{sender_name}}"})
+	crRaw := e.callOK("create_canned_response", map[string]any{
+		"domain": "contract.test", "name": "Support Greeting", "category": "Support",
+		"shortcut": "sup", "subject": "Hello {first_name}", "body": "Hi {company} on {date}",
+		"default_to": []string{"help@contract.test"}, "default_cc": []string{"mgr@contract.test"},
+	})
 	crID := unmarshalJSONID(e.t, crRaw, "create_canned_response")
 	e.callOK("list_canned_responses", map[string]any{"domain": "contract.test"})
+	attRaw := e.callOK("add_canned_response_attachment", map[string]any{
+		"domain": "contract.test", "id": crID, "filename": "guide.txt",
+		"content_base64": base64.StdEncoding.EncodeToString([]byte("welcome guide")),
+	})
+	attID := unmarshalJSONID(e.t, attRaw, "add_canned_response_attachment")
+	e.callOK("list_canned_response_attachments", map[string]any{"domain": "contract.test", "id": crID})
+	e.callOK("delete_canned_response_attachment", map[string]any{"domain": "contract.test", "id": crID, "attachment_id": attID})
 	e.callOK("update_canned_response", map[string]any{"domain": "contract.test", "id": crID, "name": "Support Greeting v2", "body": "Hello again"})
 	e.callOK("delete_canned_response", map[string]any{"domain": "contract.test", "id": crID})
 	e.callOK("delete_domain", map[string]any{"domain": "temp.contract.test"})

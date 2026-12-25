@@ -204,18 +204,33 @@ func TestApplyCannedOptions(t *testing.T) {
 	cr := directory.CannedResponse{DomainID: 1}
 	err := applyCannedOptions(&cr, []string{
 		"--name=Greeting", "--category=Support", "--shortcut=/hi",
-		"--subject=Hello {{sender_name}}", "--body=<p>Hi</p>", "--html",
+		"--subject=Hello {first_name}", "--body=<p>Hi</p>", "--html",
+		"--scope=team", "--owner=alice@one.test", "--workspaces=ws_1,ws_2",
+		"--to=a@one.test,b@one.test", "--cc=c@one.test", "--bcc=d@one.test",
 	})
 	if err != nil {
 		t.Fatalf("applyCannedOptions: %v", err)
 	}
 	if cr.Name != "Greeting" || cr.Shortcut != "hi" || !cr.IsHTML {
-		t.Errorf("cr = %+v", cr)
+		t.Errorf("core fields = %+v", cr)
+	}
+	if cr.Scope != "team" || len(cr.WorkspaceIDs) != 2 || len(cr.DefaultTo) != 2 {
+		t.Errorf("extended fields = %+v", cr)
 	}
 	if err := applyCannedOptions(&cr, []string{"--unknown=1"}); err == nil {
 		t.Error("expected unknown flag error")
 	}
+}
+
+func TestParseCannedAttachFlagsAndFind(t *testing.T) {
 	if _, ok := findCannedByID([]directory.CannedResponse{{ID: 5}}, 5); !ok {
 		t.Error("findCannedByID missed id 5")
+	}
+	fp, nm, ferr := parseCannedAttachFlags([]string{"--file=/tmp/guide.pdf"})
+	if ferr != nil || fp != "/tmp/guide.pdf" || nm != "guide.pdf" {
+		t.Errorf("parseCannedAttachFlags = (%q, %q, %v)", fp, nm, ferr)
+	}
+	if _, _, merr := parseCannedAttachFlags([]string{"--name=x.txt"}); merr == nil {
+		t.Error("expected error when --file is missing")
 	}
 }

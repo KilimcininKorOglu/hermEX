@@ -1617,6 +1617,15 @@ export interface SignatureEntry {
   ord: number
 }
 
+export interface TemplateAttachment {
+  id: number
+  canned_id: number
+  filename: string
+  content_type: string
+  size_bytes: number
+  sha256?: string
+}
+
 export interface TemplateEntry {
   id?: number
   name: string
@@ -1625,7 +1634,14 @@ export interface TemplateEntry {
   subject: string
   body: string
   is_html: boolean
-  scope?: 'personal' | 'domain'
+  scope?: 'personal' | 'team' | 'domain'
+  owner_email?: string
+  editable?: boolean
+  default_to?: string[]
+  default_cc?: string[]
+  default_bcc?: string[]
+  workspace_ids?: string[]
+  attachments?: TemplateAttachment[]
   originalName?: string
 }
 
@@ -2826,16 +2842,46 @@ class API {
   }
 
   // Message templates / canned responses
-  async getTemplates(): Promise<{ templates?: TemplateEntry[]; sharedTemplates?: TemplateEntry[] }> {
-    return this.get<{ templates?: TemplateEntry[]; sharedTemplates?: TemplateEntry[] }>('/templates')
+  async getTemplates(): Promise<{ templates?: TemplateEntry[]; teamTemplates?: TemplateEntry[]; sharedTemplates?: TemplateEntry[] }> {
+    return this.get<{ templates?: TemplateEntry[]; teamTemplates?: TemplateEntry[]; sharedTemplates?: TemplateEntry[] }>('/templates')
   }
 
   async saveTemplate(entry: TemplateEntry): Promise<{ template?: TemplateEntry }> {
     return this.post<{ template?: TemplateEntry }>('/templates', entry)
   }
 
-  async deleteTemplate(name: string): Promise<void> {
-    await this.delete('/templates?name=' + encodeURIComponent(name))
+  async deleteTemplate(nameOrId: string | number): Promise<void> {
+    if (typeof nameOrId === 'number') {
+      await this.delete(`/templates?id=${encodeURIComponent(String(nameOrId))}`)
+      return
+    }
+    await this.delete('/templates?name=' + encodeURIComponent(nameOrId))
+  }
+
+  templateAttachmentUrl(templateId: number, attId: number): string {
+    return `${API_URL}/templates/${templateId}/attachments/${attId}`
+  }
+
+  async uploadTemplateAttachment(templateId: number, file: File): Promise<TemplateAttachment> {
+    const form = new FormData()
+    form.append('file', file)
+    const headers: Record<string, string> = {}
+    if (this.token) headers['Authorization'] = `Bearer ${this.token}`
+    const res = await fetch(`${API_URL}/templates/${templateId}/attachments`, {
+      method: 'POST',
+      headers,
+      body: form,
+      credentials: 'include',
+    })
+    if (!res.ok) {
+      const msg = await res.text().catch(() => '')
+      throw new Error(msg || `HTTP ${res.status}`)
+    }
+    return res.json() as Promise<TemplateAttachment>
+  }
+
+  async deleteTemplateAttachment(templateId: number, attId: number): Promise<void> {
+    await this.delete(`/templates/${templateId}/attachments/${attId}`)
   }
 
   // Snooze management

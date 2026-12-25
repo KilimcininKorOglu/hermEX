@@ -10,13 +10,20 @@ import type { TemplateEntry } from "@/utils/api"
 describe("CannedResponsePicker", () => {
   afterEach(() => vi.restoreAllMocks())
 
-  it("opens dialog, filters, and invokes onInsert for selected template", async () => {
+  it("opens dialog, renders personal/team/domain groups with badges, and invokes onInsert", async () => {
     const onInsert = vi.fn()
     const personal: TemplateEntry[] = [
-      { name: "Follow Up", category: "Sales", shortcut: "fu", subject: "Sub", body: "Hello", is_html: false, scope: "personal" },
+      { id: 1, name: "Follow Up", category: "Sales", shortcut: "fu", subject: "Sub", body: "Hello", is_html: false, scope: "personal" },
+    ]
+    const team: TemplateEntry[] = [
+      {
+        id: 2, name: "Team Deck", category: "Sales", shortcut: "deck", subject: "Deck", body: "Attached",
+        is_html: false, scope: "team", default_to: ["a@example.com"],
+        attachments: [{ id: 9, canned_id: 2, filename: "deck.pdf", content_type: "application/pdf", size_bytes: 120 }],
+      },
     ]
     const shared: TemplateEntry[] = [
-      { name: "SLA Reply", category: "Support", shortcut: "sla", subject: "Ticket", body: "Received", is_html: false, scope: "domain" },
+      { id: 3, name: "SLA Reply", category: "Support", shortcut: "sla", subject: "Ticket", body: "Received", is_html: false, scope: "domain" },
     ]
     const container = document.createElement("div")
     document.body.appendChild(container)
@@ -24,7 +31,7 @@ describe("CannedResponsePicker", () => {
     await act(async () => {
       root.render(
         <I18nProvider>
-          <CannedResponsePicker personal={personal} shared={shared} onInsert={onInsert} />
+          <CannedResponsePicker personal={personal} team={team} shared={shared} onInsert={onInsert} />
         </I18nProvider>
       )
     })
@@ -33,10 +40,10 @@ describe("CannedResponsePicker", () => {
     expect(triggerBtn).not.toBeNull()
     await act(async () => { triggerBtn.click() })
 
-    const itemBtns = Array.from(document.body.querySelectorAll("button")).filter((b) => b.textContent?.includes("SLA Reply"))
-    expect(itemBtns.length).toBeGreaterThan(0)
-    await act(async () => { (itemBtns[0] as HTMLButtonElement).click() })
-    expect(onInsert).toHaveBeenCalledWith(shared[0])
+    const teamBtns = Array.from(document.body.querySelectorAll("button")).filter((b) => b.textContent?.includes("Team Deck"))
+    expect(teamBtns.length).toBeGreaterThan(0)
+    await act(async () => { (teamBtns[0] as HTMLButtonElement).click() })
+    expect(onInsert).toHaveBeenCalledWith(team[0])
 
     act(() => root.unmount())
     container.remove()

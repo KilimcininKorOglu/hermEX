@@ -43,7 +43,7 @@ import {
   type LucideIcon,
 } from "lucide-react"
 import { SnoozePopover } from "@/components/snooze-popover"
-import { CannedResponsePicker } from "@/components/canned-response-picker"
+import { CannedResponsePicker, type SaveTemplateMeta } from "@/components/canned-response-picker"
 import { matchShortcutTrigger, renderCannedResponse } from "@/utils/cannedResponses"
 import type { QuickStep, TemplateEntry } from "@/utils/api"
 import { Button } from "@/components/ui/button"
@@ -664,7 +664,9 @@ function useInlineReply(email: EmailDetail | null) {
   const [open, setOpen] = useState(false)
   const [body, setBody] = useState("")
   const [personalTemplates, setPersonalTemplates] = useState<TemplateEntry[]>([])
+  const [teamTemplates, setTeamTemplates] = useState<TemplateEntry[]>([])
   const [sharedTemplates, setSharedTemplates] = useState<TemplateEntry[]>([])
+  const [myProfile, setMyProfile] = useState<{ displayName?: string; firstName?: string; company?: string }>({})
   const { busy, begin, end } = useBusyGate()
 
   useEffect(() => {
@@ -673,7 +675,15 @@ function useInlineReply(email: EmailDetail | null) {
       .then((res) => {
         if (cancelled) return
         setPersonalTemplates(res.templates ?? [])
+        setTeamTemplates(res.teamTemplates ?? [])
         setSharedTemplates(res.sharedTemplates ?? [])
+      })
+      .catch(() => undefined)
+    api.getProfile()
+      .then((p) => {
+        if (cancelled) return
+        const prof = p as { display_name?: string; first_name?: string; company?: string }
+        setMyProfile({ displayName: prof.display_name, firstName: prof.first_name, company: prof.company })
       })
       .catch(() => undefined)
     return () => { cancelled = true }
@@ -685,34 +695,46 @@ function useInlineReply(email: EmailDetail | null) {
       {
         senderName: email?.from,
         senderEmail: email?.fromEmail,
-        myName: user?.email,
+        email: email?.fromEmail,
+        myName: myProfile.displayName || user?.email,
         myEmail: user?.email,
+        myFirstName: myProfile.firstName,
+        myCompany: myProfile.company,
         subject: email?.subject,
       },
       false
     )
+    if (entry.attachments && entry.attachments.length > 0) {
+      toast.info(t("compose.templateAttachmentsHint"))
+    }
     setBody((prev) => (prev ? `${prev}\n\n${rendered.body}` : rendered.body))
   }
 
   const expandShortcutAt = (cursorPos: number): boolean => {
-    const m = matchShortcutTrigger(body, cursorPos, [...personalTemplates, ...sharedTemplates])
+    const m = matchShortcutTrigger(body, cursorPos, [...personalTemplates, ...teamTemplates, ...sharedTemplates])
     if (!m) return false
     const rendered = renderCannedResponse(
       m.entry,
       {
         senderName: email?.from,
         senderEmail: email?.fromEmail,
-        myName: user?.email,
+        email: email?.fromEmail,
+        myName: myProfile.displayName || user?.email,
         myEmail: user?.email,
+        myFirstName: myProfile.firstName,
+        myCompany: myProfile.company,
         subject: email?.subject,
       },
       false
     )
+    if (m.entry.attachments && m.entry.attachments.length > 0) {
+      toast.info(t("compose.templateAttachmentsHint"))
+    }
     setBody(body.slice(0, m.start) + rendered.body + body.slice(m.end))
     return true
   }
 
-  const saveAsTemplate = async (meta: { name: string; category: string; shortcut: string }) => {
+  const saveAsTemplate = async (meta: SaveTemplateMeta) => {
     await api.saveTemplate({
       name: meta.name,
       category: meta.category,
@@ -720,9 +742,12 @@ function useInlineReply(email: EmailDetail | null) {
       subject: email ? replySubject(email.subject) : "",
       body,
       is_html: false,
+      scope: meta.scope ?? "personal",
+      workspace_ids: meta.workspace_ids,
     })
     const res = await api.getTemplates()
     setPersonalTemplates(res.templates ?? [])
+    setTeamTemplates(res.teamTemplates ?? [])
     toast.success(t("settings.template.saved"))
   }
 
@@ -744,7 +769,7 @@ function useInlineReply(email: EmailDetail | null) {
 
   return {
     open, setOpen, body, setBody, busy, send,
-    personalTemplates, sharedTemplates, applyTemplateText, expandShortcutAt, saveAsTemplate,
+    personalTemplates, teamTemplates, sharedTemplates, applyTemplateText, expandShortcutAt, saveAsTemplate,
   }
 }
 
@@ -2601,6 +2626,7 @@ function InlineReply({ email, reply }: { email: EmailDetail; reply: InlineReplyS
         <div className="flex items-center gap-2">
           <CannedResponsePicker
             personal={reply.personalTemplates}
+            team={reply.teamTemplates}
             shared={reply.sharedTemplates}
             onInsert={reply.applyTemplateText}
             onSaveCurrent={reply.saveAsTemplate}

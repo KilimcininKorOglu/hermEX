@@ -53,7 +53,7 @@ import {
 } from "@/components/ui/dialog"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
-import api, { SenderIdentity, DiagnosticEntry, Contact as ContactType, MailAttachment, SignatureEntry, TemplateEntry, Mail as MailMessage, CalendarEvent, Task, Note, type CentralSignaturePreview, type DLPCheckResult, type IRMTemplateItem, type SensitivityLabelItem, type SendMailResponse } from "@/utils/api"
+import api, { SenderIdentity, DiagnosticEntry, Contact as ContactType, MailAttachment, SignatureEntry, TemplateEntry, Mail as MailMessage, CalendarEvent, Task, Note, type CentralSignaturePreview, type DLPCheckResult, type IRMTemplateItem, type SensitivityLabelItem, type SendMailResponse, type TeamWorkspace } from "@/utils/api"
 import { MailTipsBanner, useMailTips } from "@/components/mail-tips-banner"
 import { sanitizeHTML } from "@/utils/sanitize"
 import { canProceedWithDLP, needsDLPPrompt, summarizeDLPMatches } from "@/utils/dlpCheck"
@@ -99,7 +99,7 @@ import { zonedInputToISO, formatDay, formatWhen } from "@/utils/date"
 import { RichTextEditor } from "@/components/RichTextEditor"
 import { RecurringMailDialog } from "@/components/recurring-mail-dialog"
 import { VotingButtonsPicker } from "@/components/voting-buttons-picker"
-import { CannedResponsePicker } from "@/components/canned-response-picker"
+import { CannedResponsePicker, type SaveTemplateMeta } from "@/components/canned-response-picker"
 import { matchShortcutTrigger, renderCannedResponse } from "@/utils/cannedResponses"
 
 type TFunc = ReturnType<typeof useI18n>["t"]
@@ -334,7 +334,17 @@ function useContacts() {
   useEffect(() => {
     api.getContacts()
       .then((result) => {
-        if (result.contacts) setContacts(result.contacts.map((c: ContactType) => ({ id: c.id, name: c.name, email: c.email })))
+        if (result.contacts) {
+          setContacts(result.contacts.map((c: ContactType) => ({
+            id: c.id,
+            name: c.name,
+            email: c.email,
+            firstName: c.firstName,
+            lastName: c.lastName,
+            company: c.company,
+            jobTitle: c.jobTitle,
+          })))
+        }
       })
       .catch((err) => console.error("Failed to load contacts:", err))
   }, [])
@@ -446,7 +456,7 @@ function useRecipients(searchParams: URLSearchParams) {
 
   return {
     lists, setField, input, activeField, setActiveField, showCc, setShowCc, showBcc, setShowBcc,
-    searchQuery, setSearchQuery, suggestions, checking, add, remove, pick, type, commitTyped, checkNames,
+    searchQuery, setSearchQuery, suggestions, contacts, checking, add, remove, pick, type, commitTyped, checkNames,
   }
 }
 
@@ -458,7 +468,10 @@ function useSignaturesAndTemplates(searchParams: URLSearchParams, setBody: (f: (
   const [signatures, setSignatures] = useState<SignatureEntry[]>([])
   const [signature, setSignature] = useState<SignatureEntry | null>(null)
   const [templates, setTemplates] = useState<TemplateEntry[]>([])
+  const [teamTemplates, setTeamTemplates] = useState<TemplateEntry[]>([])
   const [sharedTemplates, setSharedTemplates] = useState<TemplateEntry[]>([])
+  const [workspaces, setWorkspaces] = useState<TeamWorkspace[]>([])
+  const [myProfile, setMyProfile] = useState<{ displayName?: string; firstName?: string; company?: string }>({})
   const [richTextMode, setRichTextMode] = useState(false)
   const signatureApplied = useRef(false)
 
@@ -466,6 +479,7 @@ function useSignaturesAndTemplates(searchParams: URLSearchParams, setBody: (f: (
     api.getTemplates()
       .then((res) => {
         setTemplates(res.templates ?? [])
+        setTeamTemplates(res.teamTemplates ?? [])
         setSharedTemplates(res.sharedTemplates ?? [])
       })
       .catch(() => undefined)
@@ -485,7 +499,18 @@ function useSignaturesAndTemplates(searchParams: URLSearchParams, setBody: (f: (
       .then((res) => {
         if (cancelled) return
         setTemplates(res.templates ?? [])
+        setTeamTemplates(res.teamTemplates ?? [])
         setSharedTemplates(res.sharedTemplates ?? [])
+      })
+      .catch(() => undefined)
+    api.getWorkspaces()
+      .then((res) => { if (!cancelled) setWorkspaces((res.workspaces ?? []).filter((w) => w.status === "active")) })
+      .catch(() => undefined)
+    api.getProfile()
+      .then((p) => {
+        if (cancelled) return
+        const prof = p as { display_name?: string; first_name?: string; company?: string }
+        setMyProfile({ displayName: prof.display_name, firstName: prof.first_name, company: prof.company })
       })
       .catch(() => undefined)
     api.getPreferences()
@@ -502,7 +527,7 @@ function useSignaturesAndTemplates(searchParams: URLSearchParams, setBody: (f: (
     setBody((prev) => withSignature(prev, signature))
   }, [signature, searchParams, setBody, suppressPersonal])
 
-  return { signatures, signature, setSignature, templates, sharedTemplates, reloadTemplates, richTextMode }
+  return { signatures, signature, setSignature, templates, teamTemplates, sharedTemplates, workspaces, myProfile, reloadTemplates, richTextMode }
 }
 
 type SignaturesAndTemplates = ReturnType<typeof useSignaturesAndTemplates>
@@ -1219,12 +1244,49 @@ export function ComposePage() {
 
   const buildTemplateCtx = () => {
     const firstTo = recipients.lists.to[0]
+    const matched = firstTo
+      ? recipients.contacts.find((c) => c.email.toLowerCase() === firstTo.email.toLowerCase())
+      : undefined
     return {
-      senderName: firstTo?.name || firstTo?.email || "",
+      firstName: matched?.firstName || firstTo?.firstName || "",
+      lastName: matched?.lastName || firstTo?.lastName || "",
+      company: matched?.company || firstTo?.company || "",
+      title: matched?.jobTitle || firstTo?.jobTitle || "",
+      email: firstTo?.email || "",
+      senderName: matched?.name || firstTo?.name || firstTo?.email || "",
       senderEmail: firstTo?.email || "",
-      myName: user?.email || "",
+      myName: extras.myProfile.displayName || user?.email || "",
       myEmail: user?.email || "",
+      myFirstName: extras.myProfile.firstName || "",
+      myCompany: extras.myProfile.company || "",
       subject: content.subject,
+    }
+  }
+
+  const mergeDefaultRecipients = (field: RecipientField, addrs: string[]) => {
+    if (addrs.length === 0) return
+    if (field === "cc") recipients.setShowCc(true)
+    if (field === "bcc") recipients.setShowBcc(true)
+    const chips = addrs.map((addr) => ({ id: `tpl-${field}-${addr}`, name: addr, email: addr }))
+    recipients.setField(field, dedupeRecipients([...recipients.lists[field], ...chips]))
+  }
+
+  const applyCannedExtras = async (entry: TemplateEntry) => {
+    mergeDefaultRecipients("to", entry.default_to ?? [])
+    mergeDefaultRecipients("cc", entry.default_cc ?? [])
+    mergeDefaultRecipients("bcc", entry.default_bcc ?? [])
+    if (!entry.id || !entry.attachments || entry.attachments.length === 0) return
+    try {
+      const files: File[] = []
+      for (const att of entry.attachments) {
+        const res = await fetch(api.templateAttachmentUrl(entry.id, att.id), { credentials: "include" })
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        const blob = await res.blob()
+        files.push(new File([blob], att.filename, { type: att.content_type || blob.type || "application/octet-stream" }))
+      }
+      attachments.attachFiles(files)
+    } catch {
+      toast.error(t("compose.templateAttachmentFailed"))
     }
   }
 
@@ -1233,6 +1295,7 @@ export function ComposePage() {
     if (rendered.subject && !content.subject.trim()) {
       content.setSubject(rendered.subject)
     }
+    void applyCannedExtras(entry)
     if (extras.richTextMode && richTextRef.current) {
       const cur = richTextRef.current.getHTML()
       const next = cur ? `${cur}<br><br>${rendered.body}` : rendered.body
@@ -1245,17 +1308,19 @@ export function ComposePage() {
 
   const expandComposeShortcut = (cursorPos: number): boolean => {
     if (extras.richTextMode) return false
-    const m = matchShortcutTrigger(content.body, cursorPos, [...extras.templates, ...extras.sharedTemplates])
+    const allTemplates = [...extras.templates, ...extras.teamTemplates, ...extras.sharedTemplates]
+    const m = matchShortcutTrigger(content.body, cursorPos, allTemplates)
     if (!m) return false
     const rendered = renderCannedResponse(m.entry, buildTemplateCtx(), false)
     if (rendered.subject && !content.subject.trim()) {
       content.setSubject(rendered.subject)
     }
+    void applyCannedExtras(m.entry)
     content.setBody(content.body.slice(0, m.start) + rendered.body + content.body.slice(m.end))
     return true
   }
 
-  const saveCurrentAsTemplate = async (meta: { name: string; category: string; shortcut: string }) => {
+  const saveCurrentAsTemplate = async (meta: SaveTemplateMeta) => {
     const body = extras.richTextMode && richTextRef.current ? richTextRef.current.getHTML() : content.body
     await api.saveTemplate({
       name: meta.name,
@@ -1264,6 +1329,11 @@ export function ComposePage() {
       subject: content.subject,
       body,
       is_html: extras.richTextMode,
+      scope: meta.scope ?? "personal",
+      workspace_ids: meta.workspace_ids,
+      default_to: recipients.lists.to.map((r) => r.email),
+      default_cc: recipients.lists.cc.map((r) => r.email),
+      default_bcc: recipients.lists.bcc.map((r) => r.email),
     })
     extras.reloadTemplates()
     toast.success(t("settings.template.saved"))
@@ -1443,7 +1513,7 @@ interface ComposeHeaderProps {
   onToggleSchedule: () => void
   extras: SignaturesAndTemplates
   onInsertTemplate: (entry: TemplateEntry) => void
-  onSaveTemplate: (meta: { name: string; category: string; shortcut: string }) => Promise<void>
+  onSaveTemplate: (meta: SaveTemplateMeta) => Promise<void>
   canSaveTemplate: boolean
   sender: Sender
   canSend: boolean
@@ -1484,7 +1554,9 @@ function ComposeHeader(p: ComposeHeaderProps) {
         />
         <CannedResponsePicker
           personal={p.extras.templates}
+          team={p.extras.teamTemplates}
           shared={p.extras.sharedTemplates}
+          workspaces={p.extras.workspaces}
           onInsert={p.onInsertTemplate}
           onSaveCurrent={p.onSaveTemplate}
           canSaveCurrent={p.canSaveTemplate}

@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"net/http"
 	"strings"
@@ -181,29 +182,59 @@ type mcpRetireDKIMIn struct {
 }
 
 type mcpCreateCannedIn struct {
-	Domain   string `json:"domain" jsonschema:"domain name or numeric ID"`
-	Name     string `json:"name" jsonschema:"template display name"`
-	Category string `json:"category,omitempty" jsonschema:"optional template category"`
-	Shortcut string `json:"shortcut,omitempty" jsonschema:"optional /shortcut trigger ([a-z0-9_-])"`
-	Subject  string `json:"subject,omitempty" jsonschema:"optional subject template"`
-	Body     string `json:"body" jsonschema:"template body"`
-	IsHTML   bool   `json:"is_html,omitempty" jsonschema:"true when body contains HTML"`
+	Domain       string   `json:"domain" jsonschema:"domain name or numeric ID"`
+	Name         string   `json:"name" jsonschema:"template display name"`
+	Category     string   `json:"category,omitempty" jsonschema:"optional template category"`
+	Shortcut     string   `json:"shortcut,omitempty" jsonschema:"optional /shortcut trigger ([a-z0-9_-])"`
+	Subject      string   `json:"subject,omitempty" jsonschema:"optional subject template"`
+	Body         string   `json:"body" jsonschema:"template body"`
+	IsHTML       bool     `json:"is_html,omitempty" jsonschema:"true when body contains HTML"`
+	Scope        string   `json:"scope,omitempty" jsonschema:"sharing scope: domain, team, or personal"`
+	OwnerEmail   string   `json:"owner_email,omitempty" jsonschema:"optional owner email for personal or user-owned team templates"`
+	DefaultTo    []string `json:"default_to,omitempty" jsonschema:"optional default To recipient emails"`
+	DefaultCc    []string `json:"default_cc,omitempty" jsonschema:"optional default Cc recipient emails"`
+	DefaultBcc   []string `json:"default_bcc,omitempty" jsonschema:"optional default Bcc recipient emails"`
+	WorkspaceIDs []string `json:"workspace_ids,omitempty" jsonschema:"team workspace IDs when scope is team"`
 }
 
 type mcpUpdateCannedIn struct {
-	Domain   string `json:"domain" jsonschema:"domain name or numeric ID"`
-	ID       int64  `json:"id" jsonschema:"canned response ID"`
-	Name     string `json:"name" jsonschema:"template display name"`
-	Category string `json:"category,omitempty" jsonschema:"optional template category"`
-	Shortcut string `json:"shortcut,omitempty" jsonschema:"optional /shortcut trigger ([a-z0-9_-])"`
-	Subject  string `json:"subject,omitempty" jsonschema:"optional subject template"`
-	Body     string `json:"body" jsonschema:"template body"`
-	IsHTML   bool   `json:"is_html,omitempty" jsonschema:"true when body contains HTML"`
+	Domain       string   `json:"domain" jsonschema:"domain name or numeric ID"`
+	ID           int64    `json:"id" jsonschema:"canned response ID"`
+	Name         string   `json:"name" jsonschema:"template display name"`
+	Category     string   `json:"category,omitempty" jsonschema:"optional template category"`
+	Shortcut     string   `json:"shortcut,omitempty" jsonschema:"optional /shortcut trigger ([a-z0-9_-])"`
+	Subject      string   `json:"subject,omitempty" jsonschema:"optional subject template"`
+	Body         string   `json:"body" jsonschema:"template body"`
+	IsHTML       bool     `json:"is_html,omitempty" jsonschema:"true when body contains HTML"`
+	Scope        string   `json:"scope,omitempty" jsonschema:"sharing scope: domain, team, or personal"`
+	OwnerEmail   string   `json:"owner_email,omitempty" jsonschema:"optional owner email"`
+	DefaultTo    []string `json:"default_to,omitempty" jsonschema:"optional default To recipient emails"`
+	DefaultCc    []string `json:"default_cc,omitempty" jsonschema:"optional default Cc recipient emails"`
+	DefaultBcc   []string `json:"default_bcc,omitempty" jsonschema:"optional default Bcc recipient emails"`
+	WorkspaceIDs []string `json:"workspace_ids,omitempty" jsonschema:"team workspace IDs when scope is team"`
 }
 
 type mcpDeleteCannedIn struct {
 	Domain string `json:"domain" jsonschema:"domain name or numeric ID"`
 	ID     int64  `json:"id" jsonschema:"canned response ID"`
+}
+
+type mcpListCannedAttachmentsIn struct {
+	Domain string `json:"domain" jsonschema:"domain name or numeric ID"`
+	ID     int64  `json:"id" jsonschema:"canned response ID"`
+}
+
+type mcpAddCannedAttachmentIn struct {
+	Domain        string `json:"domain" jsonschema:"domain name or numeric ID"`
+	ID            int64  `json:"id" jsonschema:"canned response ID"`
+	Filename      string `json:"filename" jsonschema:"attachment filename"`
+	ContentBase64 string `json:"content_base64" jsonschema:"base64-encoded file payload (max 5 MiB decoded)"`
+}
+
+type mcpDeleteCannedAttachmentIn struct {
+	Domain       string `json:"domain" jsonschema:"domain name or numeric ID"`
+	ID           int64  `json:"id" jsonschema:"canned response ID"`
+	AttachmentID int64  `json:"attachment_id" jsonschema:"attachment ID to delete"`
 }
 
 func (s *Server) registerDomainMCPTools(srv *mcp.Server, sess mcpSession) {
@@ -997,6 +1028,9 @@ func (s *Server) mcpCreateCannedResponse(sess mcpSession, in mcpCreateCannedIn) 
 	cr := directory.CannedResponse{
 		DomainID: dd.ID, Name: in.Name, Category: in.Category,
 		Shortcut: in.Shortcut, Subject: in.Subject, Body: in.Body, IsHTML: in.IsHTML,
+		Scope: in.Scope, OwnerEmail: in.OwnerEmail,
+		DefaultTo: in.DefaultTo, DefaultCc: in.DefaultCc, DefaultBcc: in.DefaultBcc,
+		WorkspaceIDs: in.WorkspaceIDs,
 	}
 	if err := directory.ValidateCannedResponse(&cr); err != nil {
 		return errResult(err.Error()), nil
@@ -1017,6 +1051,9 @@ func (s *Server) mcpUpdateCannedResponse(sess mcpSession, in mcpUpdateCannedIn) 
 	cr := directory.CannedResponse{
 		ID: in.ID, DomainID: dd.ID, Name: in.Name, Category: in.Category,
 		Shortcut: in.Shortcut, Subject: in.Subject, Body: in.Body, IsHTML: in.IsHTML,
+		Scope: in.Scope, OwnerEmail: in.OwnerEmail,
+		DefaultTo: in.DefaultTo, DefaultCc: in.DefaultCc, DefaultBcc: in.DefaultBcc,
+		WorkspaceIDs: in.WorkspaceIDs,
 	}
 	if err := directory.ValidateCannedResponse(&cr); err != nil {
 		return errResult(err.Error()), nil
@@ -1046,21 +1083,85 @@ func (s *Server) mcpDeleteCannedResponse(sess mcpSession, in mcpDeleteCannedIn) 
 	return textResult("canned response deleted"), nil
 }
 
+func (s *Server) mcpListCannedAttachments(sess mcpSession, in mcpListCannedAttachmentsIn) (*mcp.CallToolResult, error) {
+	dd, err := s.requireDomainAccess(sess, in.Domain, false)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	cr, found, err := s.dir.GetCannedResponse(dd.ID, in.ID)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	if !found {
+		return errResult("canned response not found"), nil
+	}
+	if cr.Attachments == nil {
+		return jsonResult([]directory.CannedResponseAttachment{})
+	}
+	return jsonResult(cr.Attachments)
+}
+
+func (s *Server) mcpAddCannedAttachment(sess mcpSession, in mcpAddCannedAttachmentIn) (*mcp.CallToolResult, error) {
+	dd, err := s.requireDomainAccess(sess, in.Domain, true)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(in.ContentBase64))
+	if err != nil {
+		return errResult("invalid content_base64"), nil
+	}
+	if !s.scanCannedAttachment(dd.ID, in.Filename, raw) {
+		return errResult("attachment blocked by antivirus scan"), nil
+	}
+	att, err := s.dir.AddCannedResponseAttachment(dd.ID, in.ID, in.Filename, raw)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	return jsonResult(att)
+}
+
+func (s *Server) mcpDeleteCannedAttachment(sess mcpSession, in mcpDeleteCannedAttachmentIn) (*mcp.CallToolResult, error) {
+	dd, err := s.requireDomainAccess(sess, in.Domain, true)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	deleted, err := s.dir.DeleteCannedResponseAttachment(dd.ID, in.ID, in.AttachmentID)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	if !deleted {
+		return errResult("attachment not found"), nil
+	}
+	return textResult("attachment deleted"), nil
+}
+
 func (s *Server) registerDomainCannedResponseTools(srv *mcp.Server, sess mcpSession) {
-	addMCPTool(srv, sess, tierDomainRead, false, "list_canned_responses", "List shared canned responses configured for a domain",
+	addMCPTool(srv, sess, tierDomainRead, false, "list_canned_responses", "List canned responses configured for a domain",
 		func(ctx context.Context, in mcpDomainIn) (*mcp.CallToolResult, error) {
 			return s.mcpListCannedResponses(sess, in)
 		})
-	addMCPTool(srv, sess, tierDomainWrite, true, "create_canned_response", "Create a domain-shared canned response template",
+	addMCPTool(srv, sess, tierDomainWrite, true, "create_canned_response", "Create a canned response template with optional defaults, team sharing, and placeholders",
 		func(ctx context.Context, in mcpCreateCannedIn) (*mcp.CallToolResult, error) {
 			return s.mcpCreateCannedResponse(sess, in)
 		})
-	addMCPTool(srv, sess, tierDomainWrite, true, "update_canned_response", "Update an existing domain-shared canned response",
+	addMCPTool(srv, sess, tierDomainWrite, true, "update_canned_response", "Update an existing canned response template",
 		func(ctx context.Context, in mcpUpdateCannedIn) (*mcp.CallToolResult, error) {
 			return s.mcpUpdateCannedResponse(sess, in)
 		})
-	addMCPTool(srv, sess, tierDomainWrite, true, "delete_canned_response", "Delete a domain-shared canned response",
+	addMCPTool(srv, sess, tierDomainWrite, true, "delete_canned_response", "Delete a canned response template",
 		func(ctx context.Context, in mcpDeleteCannedIn) (*mcp.CallToolResult, error) {
 			return s.mcpDeleteCannedResponse(sess, in)
+		})
+	addMCPTool(srv, sess, tierDomainRead, false, "list_canned_response_attachments", "List reusable attachments stored on a canned response template",
+		func(ctx context.Context, in mcpListCannedAttachmentsIn) (*mcp.CallToolResult, error) {
+			return s.mcpListCannedAttachments(sess, in)
+		})
+	addMCPTool(srv, sess, tierDomainWrite, true, "add_canned_response_attachment", "Upload a base64-encoded reusable attachment to a canned response template",
+		func(ctx context.Context, in mcpAddCannedAttachmentIn) (*mcp.CallToolResult, error) {
+			return s.mcpAddCannedAttachment(sess, in)
+		})
+	addMCPTool(srv, sess, tierDomainWrite, true, "delete_canned_response_attachment", "Delete a reusable attachment from a canned response template",
+		func(ctx context.Context, in mcpDeleteCannedAttachmentIn) (*mcp.CallToolResult, error) {
+			return s.mcpDeleteCannedAttachment(sess, in)
 		})
 }

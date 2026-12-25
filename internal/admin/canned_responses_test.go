@@ -84,6 +84,92 @@ func TestAdminCannedResponsesRESTAndSecurity(t *testing.T) {
 	wantStatus(t, apiReqWithSession(t, ts, http.MethodDelete, "/admin/domains/1/canned-responses/1", session, csrf, ""), http.StatusOK, "delete canned")
 }
 
+func assertCannedAttRoundtrip(t *testing.T, ts *httptest.Server, session, csrf string, crID int64) {
+	t.Helper()
+	attResp := uploadMultipart(t, ts.URL+"/admin/domains/1/canned-responses/"+jsonInt(crID)+"/attachments", session, csrf, "note.html", []byte("<script>x</script>"))
+	if attResp.StatusCode != http.StatusCreated {
+		t.Fatalf("upload att status=%d", attResp.StatusCode)
+	}
+	var att directory.CannedResponseAttachment
+	if err := json.NewDecoder(attResp.Body).Decode(&att); err != nil {
+		t.Fatal(err)
+	}
+	if err := attResp.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	attPath := "/admin/domains/1/canned-responses/" + jsonInt(crID) + "/attachments/" + jsonInt(att.ID)
+	dlResp := apiReqWithSession(t, ts, http.MethodGet, attPath, session, csrf, "")
+	if dlResp.StatusCode != http.StatusOK {
+		t.Fatalf("download status=%d", dlResp.StatusCode)
+	}
+	if dlResp.Header.Get("X-Content-Type-Options") != "nosniff" || dlResp.Header.Get("Content-Type") != "application/octet-stream" {
+		t.Errorf("unsafe headers: %v", dlResp.Header)
+	}
+	if err := dlResp.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	wantStatus(t, apiReqWithSession(t, ts, http.MethodGet, "/admin/domains/2/canned-responses/"+jsonInt(crID)+"/attachments/"+jsonInt(att.ID), session, csrf, ""), http.StatusForbidden, "foreign dl")
+	wantStatus(t, apiReqWithSession(t, ts, http.MethodDelete, attPath, session, csrf, ""), http.StatusOK, "delete att")
+}
+
+func TestAdminCannedAttachmentsAndTeamScope(t *testing.T) {
+	d := &fakeDir{
+		authOK: true, uid: 1,
+		roles:   []directory.AdminRole{{Role: directory.AdminDomain, ScopeID: 1}},
+		domains: []directory.DomainInfo{{ID: 1, Name: "one.test"}, {ID: 2, Name: "two.test"}},
+		workspaces: map[string]directory.TeamWorkspace{
+			"ws_team1": {ID: "ws_team1", DomainID: 1, Name: "Sales", Status: directory.WorkspaceStatusActive},
+			"ws_other": {ID: "ws_other", DomainID: 2, Name: "Other", Status: directory.WorkspaceStatusActive},
+		},
+		domainDetail: directory.DomainDetail{ID: 1, Name: "one.test"},
+	}
+	ts := adminServer(t, d)
+	session, csrf := loginCookies(t, ts)
+
+	wantStatus(t, apiReqWithSession(t, ts, http.MethodPost, "/admin/domains/1/canned-responses", session, csrf,
+		`{"name":"BadTeam","scope":"team","workspace_ids":["ws_other"],"body":"Hi"}`), http.StatusBadRequest, "cross-domain ws")
+
+	created := wantBody(t, apiReqWithSession(t, ts, http.MethodPost, "/admin/domains/1/canned-responses", session, csrf,
+		`{"name":"TeamKit","scope":"team","workspace_ids":["ws_team1"],"default_to":["lead@one.test"],"body":"Hi {first_name}"}`), http.StatusCreated, "team canned")
+	var cr directory.CannedResponse
+	if err := json.Unmarshal([]byte(created), &cr); err != nil {
+		t.Fatal(err)
+	}
+	if cr.Scope != directory.CannedScopeTeam || len(cr.WorkspaceIDs) != 1 || len(cr.DefaultTo) != 1 {
+		t.Fatalf("unexpected team canned: %+v", cr)
+	}
+	assertCannedAttRoundtrip(t, ts, session, csrf, cr.ID)
+}
+
+func jsonInt(v int64) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "0"
+	}
+	return string(b)
+}
+
+func uploadMultipart(t *testing.T, targetURL, session, csrf, filename string, data []byte) *http.Response {
+	t.Helper()
+	boundary := "hermex-test-boundary"
+	payload := "--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" + filename + "\"\r\nContent-Type: text/plain\r\n\r\n" + string(data) + "\r\n--" + boundary + "--\r\n"
+	req, err := http.NewRequest(http.MethodPost, targetURL, strings.NewReader(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "multipart/form-data; boundary="+boundary)
+	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: session})
+	req.AddCookie(&http.Cookie{Name: csrfCookie, Value: csrf})
+	req.Header.Set(csrfHeader, csrf)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp
+}
+
 func TestAdminCannedResponsesReadOnlyAndUI(t *testing.T) {
 	d := &fakeDir{
 		authOK: true, uid: 2,

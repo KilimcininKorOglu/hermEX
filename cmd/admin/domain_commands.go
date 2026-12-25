@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -144,30 +146,51 @@ var domainCommands = []command{
 	{
 		name:    "list-canned-responses",
 		args:    "<domain>",
-		note:    "list shared canned response templates configured for a domain",
+		note:    "list canned response templates configured for a domain",
 		minArgs: 2, maxArgs: 2,
 		run: runListCannedResponses,
 	},
 	{
 		name:    "create-canned-response",
 		args:    "<domain> [options]...",
-		note:    "create a domain-shared canned response template (--name=, --body=, --category=, --shortcut=, --subject=, --html)",
+		note:    "create a canned response template (--name=, --body=, --category=, --shortcut=, --subject=, --html, --scope=domain|team|personal, --owner=, --to=, --cc=, --bcc=, --workspaces=)",
 		minArgs: 2, maxArgs: 0,
 		run: runCreateCannedResponse,
 	},
 	{
 		name:    "update-canned-response",
 		args:    "<domain> <id> [options]...",
-		note:    "update a domain-shared canned response template (--name=, --category=, --shortcut=, --subject=, --body=, --html=true|false)",
+		note:    "update a canned response template (--name=, --category=, --shortcut=, --subject=, --body=, --html=true|false, --scope=, --owner=, --to=, --cc=, --bcc=, --workspaces=)",
 		minArgs: 3, maxArgs: 0,
 		run: runUpdateCannedResponse,
 	},
 	{
 		name:    "delete-canned-response",
 		args:    "<domain> <id>",
-		note:    "delete a domain-shared canned response template by id",
+		note:    "delete a canned response template by id",
 		minArgs: 3, maxArgs: 3,
 		run: runDeleteCannedResponse,
+	},
+	{
+		name:    "list-canned-attachments",
+		args:    "<domain> <id>",
+		note:    "list reusable attachments stored on a canned response template",
+		minArgs: 3, maxArgs: 3,
+		run: runListCannedAttachments,
+	},
+	{
+		name:    "add-canned-attachment",
+		args:    "<domain> <id> --file=<path> [--name=<filename>]",
+		note:    "upload a reusable file attachment to a canned response template",
+		minArgs: 4, maxArgs: 5,
+		run: runAddCannedAttachment,
+	},
+	{
+		name:    "delete-canned-attachment",
+		args:    "<domain> <id> <attID>",
+		note:    "delete a reusable file attachment from a canned response template",
+		minArgs: 4, maxArgs: 4,
+		run: runDeleteCannedAttachment,
 	},
 }
 
@@ -1254,11 +1277,26 @@ func runListCannedResponses(c *cmdContext) {
 		outln("no canned responses found")
 		return
 	}
-	outf("%-6s %-24s %-14s %-12s %-6s %s\n", "ID", "NAME", "CATEGORY", "SHORTCUT", "HTML", "SUBJECT")
+	outf("%-6s %-22s %-8s %-12s %-10s %-5s %-4s %-4s %s\n", "ID", "NAME", "SCOPE", "CATEGORY", "SHORTCUT", "HTML", "WS", "ATT", "SUBJECT")
 	for i := range list {
 		cr := list[i]
-		outf("%-6d %-24s %-14s %-12s %-6t %s\n", cr.ID, cr.Name, cr.Category, cr.Shortcut, cr.IsHTML, cr.Subject)
+		outf("%-6d %-22s %-8s %-12s %-10s %-5t %-4d %-4d %s\n",
+			cr.ID, cr.Name, cr.Scope, cr.Category, cr.Shortcut, cr.IsHTML, len(cr.WorkspaceIDs), len(cr.Attachments), cr.Subject)
 	}
+}
+
+func splitCannedCLICSV(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	parts := strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == ';' })
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if v := strings.TrimSpace(p); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 func parseCannedFlag(cr *directory.CannedResponse, arg string) (bool, error) {
@@ -1270,22 +1308,30 @@ func parseCannedFlag(cr *directory.CannedResponse, arg string) (bool, error) {
 	if !ok {
 		return false, fmt.Errorf("option %q must be --key=value or --html", arg)
 	}
-	switch k {
-	case "--name":
-		cr.Name = v
-	case "--category":
-		cr.Category = v
-	case "--shortcut":
-		cr.Shortcut = v
-	case "--subject":
-		cr.Subject = v
-	case "--body":
-		cr.Body = v
-	case "--html":
-		cr.IsHTML = strings.EqualFold(v, "true") || v == "1"
-	default:
+	return applyCannedKV(cr, k, v)
+}
+
+var cannedFlagSetters = map[string]func(*directory.CannedResponse, string){
+	"--name":       func(cr *directory.CannedResponse, v string) { cr.Name = v },
+	"--category":   func(cr *directory.CannedResponse, v string) { cr.Category = v },
+	"--shortcut":   func(cr *directory.CannedResponse, v string) { cr.Shortcut = v },
+	"--subject":    func(cr *directory.CannedResponse, v string) { cr.Subject = v },
+	"--body":       func(cr *directory.CannedResponse, v string) { cr.Body = v },
+	"--html":       func(cr *directory.CannedResponse, v string) { cr.IsHTML = strings.EqualFold(v, "true") || v == "1" },
+	"--scope":      func(cr *directory.CannedResponse, v string) { cr.Scope = v },
+	"--owner":      func(cr *directory.CannedResponse, v string) { cr.OwnerEmail = v },
+	"--to":         func(cr *directory.CannedResponse, v string) { cr.DefaultTo = splitCannedCLICSV(v) },
+	"--cc":         func(cr *directory.CannedResponse, v string) { cr.DefaultCc = splitCannedCLICSV(v) },
+	"--bcc":        func(cr *directory.CannedResponse, v string) { cr.DefaultBcc = splitCannedCLICSV(v) },
+	"--workspaces": func(cr *directory.CannedResponse, v string) { cr.WorkspaceIDs = splitCannedCLICSV(v) },
+}
+
+func applyCannedKV(cr *directory.CannedResponse, k, v string) (bool, error) {
+	setter, ok := cannedFlagSetters[k]
+	if !ok {
 		return false, fmt.Errorf("unknown canned response option %q", k)
 	}
+	setter(cr, v)
 	return true, nil
 }
 
@@ -1366,4 +1412,102 @@ func runDeleteCannedResponse(c *cmdContext) {
 		log.Fatalf("hermex-admin: delete-canned-response: canned response %d not found", id)
 	}
 	outf("deleted canned response %d\n", id)
+}
+
+func runListCannedAttachments(c *cmdContext) {
+	domID, err := resolveDomainID(c.dir, c.args[1])
+	if err != nil {
+		log.Fatalf("hermex-admin: list-canned-attachments: %v", err)
+	}
+	id, err := strconv.ParseInt(c.args[2], 10, 64)
+	if err != nil || id <= 0 {
+		log.Fatalf("hermex-admin: list-canned-attachments: invalid id %q", c.args[2])
+	}
+	cr, found, err := c.dir.GetCannedResponse(domID, id)
+	if err != nil {
+		log.Fatalf("hermex-admin: list-canned-attachments: %v", err)
+	}
+	if !found {
+		log.Fatalf("hermex-admin: list-canned-attachments: canned response %d not found", id)
+	}
+	if len(cr.Attachments) == 0 {
+		outln("no attachments found")
+		return
+	}
+	outf("%-6s %-32s %-26s %s\n", "ID", "FILENAME", "TYPE", "BYTES")
+	for i := range cr.Attachments {
+		a := cr.Attachments[i]
+		outf("%-6d %-32s %-26s %d\n", a.ID, a.Filename, a.ContentType, a.SizeBytes)
+	}
+}
+
+func parseCannedAttachFlags(args []string) (filePath, name string, err error) {
+	for _, arg := range args {
+		k, v, ok := strings.Cut(arg, "=")
+		if !ok {
+			return "", "", fmt.Errorf("option %q must be --file=<path> or --name=<filename>", arg)
+		}
+		switch k {
+		case "--file":
+			filePath = v
+		case "--name":
+			name = v
+		default:
+			return "", "", fmt.Errorf("unknown option %q", k)
+		}
+	}
+	if filePath == "" {
+		return "", "", fmt.Errorf("--file=<path> is required")
+	}
+	if name == "" {
+		name = filepath.Base(filePath)
+	}
+	return filePath, name, nil
+}
+
+func runAddCannedAttachment(c *cmdContext) {
+	domID, err := resolveDomainID(c.dir, c.args[1])
+	if err != nil {
+		log.Fatalf("hermex-admin: add-canned-attachment: %v", err)
+	}
+	id, err := strconv.ParseInt(c.args[2], 10, 64)
+	if err != nil || id <= 0 {
+		log.Fatalf("hermex-admin: add-canned-attachment: invalid id %q", c.args[2])
+	}
+	filePath, name, err := parseCannedAttachFlags(c.args[3:])
+	if err != nil {
+		log.Fatalf("hermex-admin: add-canned-attachment: %v", err)
+	}
+	data, err := os.ReadFile(filePath)
+	if err != nil {
+		log.Fatalf("hermex-admin: add-canned-attachment: %v", err)
+	}
+	att, err := c.dir.AddCannedResponseAttachment(domID, id, name, data)
+	if err != nil {
+		log.Fatalf("hermex-admin: add-canned-attachment: %v", err)
+	}
+	outf("added attachment %d (%s, %d bytes) to canned response %d\n", att.ID, att.Filename, att.SizeBytes, id)
+}
+
+func runDeleteCannedAttachment(c *cmdContext) {
+	domID, err := resolveDomainID(c.dir, c.args[1])
+	if err != nil {
+		log.Fatalf("hermex-admin: delete-canned-attachment: %v", err)
+	}
+	id, err := strconv.ParseInt(c.args[2], 10, 64)
+	if err != nil || id <= 0 {
+		log.Fatalf("hermex-admin: delete-canned-attachment: invalid id %q", c.args[2])
+	}
+	attID, err := strconv.ParseInt(c.args[3], 10, 64)
+	if err != nil || attID <= 0 {
+		log.Fatalf("hermex-admin: delete-canned-attachment: invalid attachment id %q", c.args[3])
+	}
+	deleted, err := c.dir.DeleteCannedResponseAttachment(domID, id, attID)
+	if err != nil {
+		log.Fatalf("hermex-admin: delete-canned-attachment: %v", err)
+	}
+	if !deleted {
+		log.Fatalf("hermex-admin: delete-canned-attachment: attachment %d not found", attID)
+	}
+	outf("deleted attachment %d from canned response %d\n", attID, id)
 }
