@@ -1,0 +1,67 @@
+{{define "onboarding_public.html"}}{{template "head" .}}
+<link rel="stylesheet" href="{{asset "badge.css"}}">
+<div class="badge-page">
+<div class="badge-prefs" data-prefs-local>
+{{template "lang-select"}}
+{{template "theme-toggle"}}
+</div>
+<main class="badge"{{if .Error}} data-state="refused"{{end}}>
+<div class="badge-band">
+<h1 class="badge-name">hermEX</h1>
+<span class="badge-slot" aria-hidden="true"></span>
+<span class="badge-door">{{t "onboarding.publicBadge"}}<span class="badge-led" aria-hidden="true"></span></span>
+</div>
+<div class="badge-body">
+{{if .Disabled}}
+<p class="badge-error" role="alert">{{t "onboarding.publicDisabled"}}</p>
+<a class="badge-link" href="/admin/ui/login">{{t "onboarding.backToLogin"}}</a>
+{{else if .Request}}
+<div class="stack">
+<h2>{{.Request.DomainName}}</h2>
+{{if .Verified}}<p class="ok">{{t "onboarding.verified"}}</p>{{end}}
+{{if .Error}}<p class="badge-error" role="alert">{{.Error}}</p>{{end}}
+<p>{{t "onboarding.colStatus"}}: <strong>{{.Request.Status}}</strong></p>
+<p>{{t "onboarding.publicTXTInstructions"}}</p>
+<label class="badge-field">{{t "onboarding.colTXT"}}
+<code class="dns-record">{{.Request.VerifyRecordName}}</code>
+<code class="dns-record">TXT {{.Request.VerifyRecordValue}}</code>
+</label>
+<p><span class="badge">DKIM: {{.Request.DKIMStatus}}</span> <span class="badge">DNS: {{.Request.DNSSyncStatus}}</span> <span class="badge">ACME: {{.Request.ACMEStatus}}</span></p>
+{{if .Request.LastError}}<p class="badge-error">{{.Request.LastError}}</p>{{end}}
+{{if eq .Request.Status "pending"}}
+<form class="badge-form" method="post" action="/admin/ui/register-domain/{{.StatusToken}}/verify">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<button class="badge-submit" type="submit">{{t "onboarding.verifyNow"}}</button>
+</form>
+{{else if eq .Request.Status "active"}}
+<a class="badge-submit" href="/admin/ui/login">{{t "onboarding.signInNow"}}</a>
+{{end}}
+<a class="badge-link" href="/admin/ui/login">{{t "onboarding.backToLogin"}}</a>
+</div>
+{{else}}
+<form class="badge-form" method="post" action="/admin/ui/register-domain" data-badge-form>
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+{{if .Error}}<p class="badge-error" role="alert">{{.Error}}</p>{{end}}
+<label class="badge-field">{{t "onboarding.domain"}}
+<input type="text" name="domain_name" placeholder="company.example" required autofocus>
+</label>
+<label class="badge-field">{{t "onboarding.orgName"}}
+<input type="text" name="org_name" maxlength="32" placeholder="Company Name" required>
+</label>
+<label class="badge-field">{{t "onboarding.orgDesc"}}
+<input type="text" name="org_description" maxlength="255">
+</label>
+<label class="badge-field">{{t "onboarding.adminLocal"}}
+<input type="text" name="admin_local_part" placeholder="postmaster" required>
+</label>
+<label class="badge-field">{{t "onboarding.adminPassword"}}
+<input type="password" name="admin_password" autocomplete="new-password" required>
+</label>
+<button class="badge-submit" type="submit">{{t "onboarding.publicSubmit"}}</button>
+<a class="badge-link" href="/admin/ui/login">{{t "onboarding.backToLogin"}}</a>
+</form>
+{{end}}
+</div>
+</main>
+</div>
+{{template "foot" .}}{{end}}

@@ -602,6 +602,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runContactDedupToolContracts()
 	env.runStorageAnalyticsToolContracts()
 	env.runDNSSyncToolContracts()
+	env.runDomainOnboardingToolContracts()
 	env.runMobilePushToolContracts()
 	env.runSMIMEGatewayToolContracts()
 	env.runFederationToolContracts()
@@ -4025,6 +4026,57 @@ func (e *contractEnv) runDNSSyncToolContracts() {
 	e.callOK("list_dns_sync_runs", map[string]any{"domain": "contract.test", "limit": 10})
 	e.callOK("show_dns_sync_run", map[string]any{"id": planOut.RunID})
 	callMustFail(e.t, e.sess, "show_dns_sync_run", map[string]any{"id": 0})
+}
+
+func (e *contractEnv) runDomainOnboardingToolContracts() {
+	e.t.Helper()
+	e.callOK("show_domain_onboarding_settings", map[string]any{})
+	e.callOK("set_domain_onboarding_settings", map[string]any{
+		"enabled": true, "public_signup_enabled": false, "check_interval_minutes": 10,
+		"token_ttl_hours": 72, "auto_dkim": true, "auto_dns_sync": true, "auto_acme": true,
+		"default_dns_sync_mode": "detect_only",
+	})
+	callMustFail(e.t, e.sess, "set_domain_onboarding_settings", map[string]any{"check_interval_minutes": 0})
+	raw := e.callOK("create_domain_onboarding", map[string]any{
+		"domain_name": "contract-onboard.test", "create_org": true, "org_name": "ContractOnboard",
+	})
+	var created struct {
+		Request struct {
+			ID int64 `json:"id"`
+		} `json:"request"`
+	}
+	if err := json.Unmarshal([]byte(raw), &created); err != nil || created.Request.ID <= 0 {
+		e.t.Fatalf("create_domain_onboarding raw=%s err=%v", raw, err)
+	}
+	reqID := created.Request.ID
+	e.callOK("list_domain_onboarding", map[string]any{"status": "pending", "limit": 10})
+	e.callOK("show_domain_onboarding", map[string]any{"id": reqID})
+	callMustFail(e.t, e.sess, "show_domain_onboarding", map[string]any{"id": 0})
+	e.callOK("verify_domain_onboarding", map[string]any{"id": reqID})
+	callMustFail(e.t, e.sess, "retry_domain_onboarding", map[string]any{"id": reqID})
+	e.callOK("run_domain_onboarding_sweep", map[string]any{})
+	e.callOK("cancel_domain_onboarding", map[string]any{"id": reqID})
+
+	actRaw := e.callOK("create_domain_onboarding", map[string]any{
+		"domain_name": "contract-onboard-active.test", "create_org": true, "org_name": "ContractOnboardAct",
+	})
+	var actCreated struct {
+		Request struct {
+			ID                int64  `json:"id"`
+			VerifyRecordName  string `json:"verify_record_name"`
+			VerifyRecordValue string `json:"verify_record_value"`
+		} `json:"request"`
+	}
+	if err := json.Unmarshal([]byte(actRaw), &actCreated); err != nil || actCreated.Request.ID <= 0 {
+		e.t.Fatalf("create_domain_onboarding active raw=%s err=%v", actRaw, err)
+	}
+	prevRes := e.srv.resolver
+	e.srv.resolver = fakeResolver{txt: map[string][]string{
+		actCreated.Request.VerifyRecordName: {actCreated.Request.VerifyRecordValue},
+	}}
+	defer func() { e.srv.resolver = prevRes }()
+	e.callOK("verify_domain_onboarding", map[string]any{"id": actCreated.Request.ID})
+	e.callOK("retry_domain_onboarding", map[string]any{"id": actCreated.Request.ID})
 }
 
 func (e *contractEnv) runMobilePushToolContracts() {

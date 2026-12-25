@@ -111,6 +111,7 @@
     "servers": "Küme sunucuları",
     "tls": "TLS sertifikaları",
     "dnsSync": "Otomatik DNS Sync",
+    "onboarding": "Domain Onboarding",
     "declarativeConfig": "Config-as-Code / GitOps",
     "audit": "Audit izi",
     "mailboxAudit": "Posta kutusu denetimi",

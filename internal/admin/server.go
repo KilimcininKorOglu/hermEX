@@ -134,6 +134,19 @@ type Directory interface {
 	CheckOrgStorageQuotaForNewUser(email string, initialStorageKB int64) error
 	SetUserAllocatedQuotaKB(username string, storageKB int64) error
 	SetUserAllocatedQuotaKBByMaildir(maildir string, storageKB int64) error
+	GetDomainOnboardingSettings() (directory.DomainOnboardingSettings, bool, error)
+	SetDomainOnboardingSettings(directory.DomainOnboardingSettings) error
+	CreateDomainOnboardingRequest(directory.DomainOnboardingCreateInput) (directory.DomainOnboardingRequest, string, error)
+	GetDomainOnboardingRequest(id int64) (directory.DomainOnboardingRequest, bool, error)
+	GetDomainOnboardingRequestByStatusToken(statusToken string) (directory.DomainOnboardingRequest, bool, error)
+	ListDomainOnboardingRequests(directory.DomainOnboardingFilter) ([]directory.DomainOnboardingRequest, error)
+	ListPendingDomainOnboardingDue(nowMs int64, intervalMin, limit int) ([]directory.DomainOnboardingRequest, error)
+	ExpireStaleDomainOnboardingRequests(nowMs int64) (int64, error)
+	RecordDomainOnboardingCheck(id, checkedAtMs int64, lastErr string) error
+	CancelDomainOnboardingRequest(id int64) (bool, error)
+	UpdateDomainOnboardingProvisioning(id int64, p directory.DomainOnboardingProvisioning) error
+	MarkDomainOnboardingActivationFailed(id, verifiedAtMs int64, msg string) error
+	ActivateDomainOnboardingRequest(id int64, homedir string, maildirFor func(email string) string) (directory.DomainOnboardingRequest, error)
 	ListLDAPBindings(connectionID int64) ([]directory.LDAPBinding, error)
 	LDAPConfigForBinding(bindingID int64) (directory.LDAPConfig, bool, error)
 	CreateLDAPConnection(c directory.LDAPConnection) (int64, error)
@@ -1922,6 +1935,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerDomainAliasRoutes(mux)
 	s.registerFederationRoutes(mux)
 	s.registerABPHABRoutes(mux)
+	s.registerDomainOnboardingRoutes(mux)
 	mux.Handle("GET /admin/mcp-tokens", s.protect(http.HandlerFunc(s.handleListMCPTokens)))
 	mux.Handle("POST /admin/mcp-tokens", s.protect(http.HandlerFunc(s.handleCreateMCPToken)))
 	mux.Handle("DELETE /admin/mcp-tokens/{id}", s.protect(http.HandlerFunc(s.handleDeleteMCPToken)))

@@ -111,6 +111,7 @@
     "servers": "Cluster servers",
     "tls": "TLS certificates",
     "dnsSync": "Managed DNS Sync",
+    "onboarding": "Domain Onboarding",
     "declarativeConfig": "Config-as-Code / GitOps",
     "audit": "Audit trail",
     "mailboxAudit": "Mailbox audit log",

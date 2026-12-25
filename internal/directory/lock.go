@@ -114,6 +114,8 @@ const (
 	LockSMIMELifecycle = "hermex_smime_lifecycle"
 	// LockTransactionalPrune serializes periodic pruning of transactional mail usage and idempotency rows.
 	LockTransactionalPrune = "hermex_transactional_prune"
+	// LockDomainOnboarding serializes periodic DNS TXT ownership verification sweeps across admin pods.
+	LockDomainOnboarding = "hermex_domain_onboarding"
 )
 
 // NodeLockName scopes an advisory lock base name by backend node ID while keeping

@@ -119,6 +119,7 @@ func (s *Server) adminLoginPageData(r *http.Request, errKey string) map[string]a
 		"LocalBypass":      localBypass,
 		"PasswordDisabled": !localBypass && s.isAdminPasswordDisabled(r),
 		"SSOProviders":     s.listEnabledAdminSSOButtons(),
+		"PublicOnboarding": s.isPublicOnboardingEnabled(),
 	}
 	return data
 }

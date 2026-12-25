@@ -271,6 +271,11 @@ type fakeDir struct {
 	orgs                       map[int64]directory.OrgInfo
 	nextOrgID                  int64
 	orgQuotas                  map[int64]directory.OrgQuotas
+	onboardingSettings         directory.DomainOnboardingSettings
+	onboardingHasSettings      bool
+	onboardingReqs             map[int64]directory.DomainOnboardingRequest
+	onboardingStatusTokens     map[string]int64
+	onboardingSeq              int64
 	orgUsage                   map[int64]directory.OrgUsage
 	orgStorageErr              error
 	namedRoles                 map[int64]directory.RoleDetail
@@ -776,6 +781,157 @@ func (f *fakeDir) SetUserAllocatedQuotaKB(_ string, _ int64) error {
 }
 func (f *fakeDir) SetUserAllocatedQuotaKBByMaildir(_ string, _ int64) error {
 	return f.orgStorageErr
+}
+func (f *fakeDir) GetDomainOnboardingSettings() (directory.DomainOnboardingSettings, bool, error) {
+	if !f.onboardingHasSettings {
+		return directory.DefaultDomainOnboardingSettings(), false, nil
+	}
+	return f.onboardingSettings, true, nil
+}
+func (f *fakeDir) SetDomainOnboardingSettings(s directory.DomainOnboardingSettings) error {
+	if err := directory.ValidateDomainOnboardingSettings(s); err != nil {
+		return err
+	}
+	f.onboardingSettings = s
+	f.onboardingHasSettings = true
+	return nil
+}
+func (f *fakeDir) CreateDomainOnboardingRequest(in directory.DomainOnboardingCreateInput) (directory.DomainOnboardingRequest, string, error) {
+	if f.onboardingReqs == nil {
+		f.onboardingReqs = map[int64]directory.DomainOnboardingRequest{}
+		f.onboardingStatusTokens = map[string]int64{}
+	}
+	f.onboardingSeq++
+	id := f.onboardingSeq
+	dom := strings.ToLower(strings.TrimSpace(in.DomainName))
+	tok := "fake-verify-" + strconv.FormatInt(id, 10)
+	statusTok := "fake-status-" + strconv.FormatInt(id, 10)
+	now := time.Now().UnixMilli()
+	req := directory.DomainOnboardingRequest{
+		ID: id, DomainName: dom, OrgID: in.OrgID, CreateOrg: in.CreateOrg, OrgName: in.OrgName,
+		OrgDescription: in.OrgDescription, AdminLocalPart: in.AdminLocalPart, DNSProviderID: in.DNSProviderID,
+		VerifyRecordName: directory.OnboardingVerifyRecordName(dom), VerifyToken: tok,
+		VerifyRecordValue: directory.OnboardingVerifyRecordValue(tok), Status: directory.OnboardingStatusPending,
+		RequestedBy: in.RequestedBy, RequestedIP: in.RequestedIP, ExpiresAt: now + 3600_000,
+		DKIMStatus: directory.OnboardingStepPending, DNSSyncStatus: directory.OnboardingStepPending,
+		ACMEStatus: directory.OnboardingStepPending, CreatedAt: now, UpdatedAt: now,
+	}
+	f.onboardingReqs[id] = req
+	f.onboardingStatusTokens[statusTok] = id
+	return req, statusTok, nil
+}
+func (f *fakeDir) GetDomainOnboardingRequest(id int64) (directory.DomainOnboardingRequest, bool, error) {
+	r, ok := f.onboardingReqs[id]
+	return r, ok, nil
+}
+func (f *fakeDir) GetDomainOnboardingRequestByStatusToken(tok string) (directory.DomainOnboardingRequest, bool, error) {
+	id, ok := f.onboardingStatusTokens[tok]
+	if !ok {
+		return directory.DomainOnboardingRequest{}, false, nil
+	}
+	return f.GetDomainOnboardingRequest(id)
+}
+func (f *fakeDir) ListDomainOnboardingRequests(flt directory.DomainOnboardingFilter) ([]directory.DomainOnboardingRequest, error) {
+	var out []directory.DomainOnboardingRequest
+	for _, r := range f.onboardingReqs {
+		if flt.Status != "" && r.Status != flt.Status {
+			continue
+		}
+		if flt.OrgID > 0 && r.OrgID != flt.OrgID {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+func (f *fakeDir) ListPendingDomainOnboardingDue(nowMs int64, intervalMin, _ int) ([]directory.DomainOnboardingRequest, error) {
+	var out []directory.DomainOnboardingRequest
+	cutoff := nowMs - int64(intervalMin)*60_000
+	for _, r := range f.onboardingReqs {
+		if r.Status == directory.OnboardingStatusPending && r.ExpiresAt > nowMs && (r.LastCheckedAt == 0 || r.LastCheckedAt <= cutoff) {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+func (f *fakeDir) ExpireStaleDomainOnboardingRequests(nowMs int64) (int64, error) {
+	var n int64
+	for id, r := range f.onboardingReqs {
+		if r.Status == directory.OnboardingStatusPending && r.ExpiresAt <= nowMs {
+			r.Status = directory.OnboardingStatusExpired
+			f.onboardingReqs[id] = r
+			n++
+		}
+	}
+	return n, nil
+}
+func (f *fakeDir) RecordDomainOnboardingCheck(id, checkedAtMs int64, lastErr string) error {
+	r, ok := f.onboardingReqs[id]
+	if !ok {
+		return directory.ErrOnboardingNotFound
+	}
+	r.LastCheckedAt = checkedAtMs
+	r.CheckCount++
+	r.LastError = lastErr
+	f.onboardingReqs[id] = r
+	return nil
+}
+func (f *fakeDir) CancelDomainOnboardingRequest(id int64) (bool, error) {
+	r, ok := f.onboardingReqs[id]
+	if !ok {
+		return false, nil
+	}
+	if r.Status != directory.OnboardingStatusPending {
+		return false, directory.ErrOnboardingConflict
+	}
+	r.Status = directory.OnboardingStatusCancelled
+	f.onboardingReqs[id] = r
+	return true, nil
+}
+func (f *fakeDir) UpdateDomainOnboardingProvisioning(id int64, p directory.DomainOnboardingProvisioning) error {
+	r, ok := f.onboardingReqs[id]
+	if !ok {
+		return directory.ErrOnboardingNotFound
+	}
+	r.DKIMStatus, r.DKIMError = p.DKIMStatus, p.DKIMError
+	r.DNSSyncStatus, r.DNSSyncError = p.DNSSyncStatus, p.DNSSyncError
+	r.ACMEStatus, r.ACMEError = p.ACMEStatus, p.ACMEError
+	r.LastError = p.LastError
+	f.onboardingReqs[id] = r
+	return nil
+}
+func (f *fakeDir) MarkDomainOnboardingActivationFailed(id, verifiedAtMs int64, msg string) error {
+	r, ok := f.onboardingReqs[id]
+	if !ok {
+		return directory.ErrOnboardingNotFound
+	}
+	r.Status = directory.OnboardingStatusFailed
+	if r.VerifiedAt == 0 {
+		r.VerifiedAt = verifiedAtMs
+	}
+	r.LastError = msg
+	f.onboardingReqs[id] = r
+	return nil
+}
+func (f *fakeDir) ActivateDomainOnboardingRequest(id int64, homedir string, _ func(string) string) (directory.DomainOnboardingRequest, error) {
+	r, ok := f.onboardingReqs[id]
+	if !ok {
+		return directory.DomainOnboardingRequest{}, directory.ErrOnboardingNotFound
+	}
+	domID, err := f.CreateDomain(r.DomainName, homedir)
+	if err != nil {
+		return directory.DomainOnboardingRequest{}, err
+	}
+	f.domains = append(f.domains, directory.DomainInfo{ID: domID, Name: r.DomainName, OrgID: r.OrgID, Status: 0})
+	f.domainDetail = directory.DomainDetail{ID: domID, Name: r.DomainName, OrgID: r.OrgID, Status: 0}
+	r.Status = directory.OnboardingStatusActive
+	r.DomainID = domID
+	r.ActivatedAt = time.Now().UnixMilli()
+	if r.VerifiedAt == 0 {
+		r.VerifiedAt = r.ActivatedAt
+	}
+	f.onboardingReqs[id] = r
+	return r, nil
 }
 func (f *fakeDir) UpsertLDAPUser(username string, _ []byte, _ string) (bool, error) {
 	f.upsertedUsers = append(f.upsertedUsers, username)

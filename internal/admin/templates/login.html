@@ -36,6 +36,7 @@
 {{else}}
 <a class="badge-link" href="/admin/ui/login?local=1">{{t "login.ssoLocalBypass"}}</a>
 {{end}}
+{{if .PublicOnboarding}}<a class="badge-link" href="/admin/ui/register-domain">{{t "onboarding.publicLink"}}</a>{{end}}
 </form>
 </div>
 </main>

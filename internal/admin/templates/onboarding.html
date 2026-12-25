@@ -1,0 +1,95 @@
+{{define "onboarding.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head"><div><h1>{{t "onboarding.title"}}</h1><p class="page-desc">{{t "onboarding.desc"}}</p></div></header>
+{{template "onboarding-panel" .}}
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "onboarding-panel"}}<div id="onboarding-panel" class="stack">
+{{template "notice" .Notice}}
+{{if .IsSysRead}}
+<section class="card">
+{{template "card-head" (dict "Icon" "settings" "Title" "onboarding.settingsTitle" "Desc" "onboarding.settingsDesc")}}
+{{if .SettingsError}}<p class="error">{{t .SettingsError}}</p>{{else}}
+<form class="form-grid" hx-post="/admin/ui/onboarding/settings" hx-target="#onboarding-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label class="check"><input type="checkbox" name="enabled" {{if .Settings.Enabled}}checked{{end}}> {{t "onboarding.enabled"}}</label>
+<label class="check"><input type="checkbox" name="public_signup_enabled" {{if .Settings.PublicSignupEnabled}}checked{{end}}> {{t "onboarding.publicSignup"}}</label>
+<label>{{t "onboarding.intervalMin"}} <input type="number" name="check_interval_minutes" value="{{.Settings.CheckIntervalMinutes}}" min="1" max="1440" required></label>
+<label>{{t "onboarding.tokenTTLHours"}} <input type="number" name="token_ttl_hours" value="{{.Settings.TokenTTLHours}}" min="1" max="720" required></label>
+<label class="check"><input type="checkbox" name="auto_dkim" {{if .Settings.AutoDKIM}}checked{{end}}> {{t "onboarding.autoDKIM"}}</label>
+<label class="check"><input type="checkbox" name="auto_dns_sync" {{if .Settings.AutoDNSSync}}checked{{end}}> {{t "onboarding.autoDNSSync"}}</label>
+<label class="check"><input type="checkbox" name="auto_acme" {{if .Settings.AutoACME}}checked{{end}}> {{t "onboarding.autoACME"}}</label>
+<label>{{t "onboarding.defaultDNSSyncMode"}}
+<select name="default_dns_sync_mode">
+<option value="auto_repair"{{if eq .Settings.DefaultDNSSyncMode "auto_repair"}} selected{{end}}>auto_repair</option>
+<option value="detect_only"{{if eq .Settings.DefaultDNSSyncMode "detect_only"}} selected{{end}}>detect_only</option>
+</select></label>
+{{if .IsSysWrite}}
+<div class="form-actions">
+<button type="submit">{{t "onboarding.saveSettings"}}</button>
+<button type="button" class="secondary" hx-post="/admin/ui/onboarding/sweep" hx-target="#onboarding-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>{{t "onboarding.sweepNow"}}</button>
+</div>
+{{end}}
+</form>
+{{if .Settings.PublicSignupEnabled}}<p class="hint">{{t "onboarding.publicURLHint"}} <a href="/admin/ui/register-domain"><code>/admin/ui/register-domain</code></a></p>{{end}}
+{{end}}
+</section>
+{{end}}
+
+<section class="card">
+{{template "card-head" (dict "Icon" "plus" "Title" "onboarding.addTitle" "Desc" "onboarding.addDesc")}}
+<form class="form-grid" data-reset hx-post="/admin/ui/onboarding/requests" hx-target="#onboarding-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "onboarding.domain"}} <input type="text" name="domain_name" placeholder="new-tenant.example" required></label>
+<label>{{t "onboarding.org"}}
+<select name="org_id">
+{{if .IsSysWrite}}<option value="0">{{t "onboarding.noOrg"}}</option>{{end}}
+{{range .Orgs}}<option value="{{.ID}}">{{.Name}} (#{{.ID}})</option>{{end}}
+</select></label>
+{{if .IsSysWrite}}
+<label class="check"><input type="checkbox" name="create_org"> {{t "onboarding.createOrg"}}</label>
+<label>{{t "onboarding.orgName"}} <input type="text" name="org_name" maxlength="32" placeholder="Acme Corp"></label>
+<label>{{t "onboarding.orgDesc"}} <input type="text" name="org_description" maxlength="255"></label>
+{{end}}
+<label>{{t "onboarding.adminLocal"}} <input type="text" name="admin_local_part" placeholder="postmaster"></label>
+<label>{{t "onboarding.adminPassword"}} <input type="password" name="admin_password" autocomplete="new-password"></label>
+{{if .DNSProviders}}
+<label>{{t "onboarding.dnsProvider"}}
+<select name="dns_provider_id">
+<option value="0">{{t "onboarding.autoProvider"}}</option>
+{{range .DNSProviders}}<option value="{{.ID}}">{{.Name}} ({{.Provider}})</option>{{end}}
+</select></label>
+{{end}}
+<div class="form-actions"><button type="submit">{{t "onboarding.create"}}</button></div>
+</form>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "circle-check" "Title" "onboarding.requestsTitle" "Desc" "onboarding.requestsDesc")}}
+{{if .RequestsError}}<p class="error">{{t .RequestsError}}</p>{{else}}
+<table class="grid">
+<thead><tr><th>{{t "onboarding.colDomain"}}</th><th>{{t "onboarding.colStatus"}}</th><th>{{t "onboarding.colTXT"}}</th><th>{{t "onboarding.colSteps"}}</th><th></th></tr></thead>
+<tbody>
+{{range .Requests}}<tr>
+<td><code>{{.DomainName}}</code>{{if .CreateOrg}}<small>{{t "onboarding.newOrgLabel"}}: {{.OrgName}}</small>{{else if .OrgID}}<small>org #{{.OrgID}}</small>{{end}}{{if .AdminLocalPart}}<small>{{.AdminLocalPart}}@{{.DomainName}}</small>{{end}}</td>
+<td><span class="status {{if eq .Status "active"}}status-ok{{else if eq .Status "pending"}}status-warn{{else}}status-off{{end}}">{{.Status}}</span><small>{{t "onboarding.checks"}}: {{.CheckCount}}</small>{{if .LastError}}<small class="error">{{.LastError}}</small>{{end}}</td>
+<td><code class="dns-record">{{.VerifyRecordName}}</code><small><code class="dns-record">TXT {{.VerifyRecordValue}}</code></small></td>
+<td><span class="badge">DKIM: {{.DKIMStatus}}</span> <span class="badge">DNS: {{.DNSSyncStatus}}</span> <span class="badge">ACME: {{.ACMEStatus}}</span>{{if .DKIMError}}<small class="error">DKIM: {{.DKIMError}}</small>{{end}}{{if .DNSSyncError}}<small class="error">DNS: {{.DNSSyncError}}</small>{{end}}{{if .ACMEError}}<small class="error">ACME: {{.ACMEError}}</small>{{end}}</td>
+<td class="actions">
+{{if eq .Status "pending"}}
+<button type="button" class="primary" hx-post="/admin/ui/onboarding/requests/{{.ID}}/verify" hx-target="#onboarding-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>{{t "onboarding.verifyNow"}}</button>
+<button type="button" class="secondary" hx-post="/admin/ui/onboarding/requests/{{.ID}}/cancel" hx-target="#onboarding-panel" hx-swap="outerHTML" hx-confirm="{{t "onboarding.confirmCancel" .DomainName}}" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>{{t "onboarding.cancel"}}</button>
+{{else if or (eq .Status "active") (eq .Status "failed")}}
+<button type="button" class="secondary" hx-post="/admin/ui/onboarding/requests/{{.ID}}/retry" hx-target="#onboarding-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>{{t "onboarding.retry"}}</button>
+{{end}}
+</td>
+</tr>
+{{else}}<tr><td colspan="5" class="empty">{{t "onboarding.none"}}</td></tr>
+{{end}}
+</tbody>
+</table>
+{{end}}
+</section>
+</div>{{end}}
