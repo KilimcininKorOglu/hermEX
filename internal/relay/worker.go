@@ -85,6 +85,9 @@ type Worker struct {
 	// OnRelayed, if set, emits an RFC 2852 "relayed" DSN when by-trace="T" or when
 	// a mode-N message is relayed to a server without DELIVERBY support.
 	OnRelayed func(it Item, remoteHost string, hasDeliverBy bool) error
+	// OnSafetyNetCapture, if set, retains a post-delivery recovery copy after
+	// an outbound SMTP relay succeeds (including null-sender messages).
+	OnSafetyNetCapture func(it Item, remoteHost string, now time.Time)
 	// DeliverLocal delivers an RFC 4865 future-release message whose target is local.
 	DeliverLocal func(it Item, now time.Time) error
 	// Guard, if set, is asked for permission before each pass and must report
@@ -554,6 +557,9 @@ func (w *Worker) attempt(it Item, now time.Time) (bool, error) {
 	if e == nil {
 		w.emitAttempt(it, out, "relay_delivered", "delivered", 250, "accepted by remote server", now)
 		if !it.LocalRelease {
+			if w.OnSafetyNetCapture != nil {
+				w.OnSafetyNetCapture(it, out.host, now)
+			}
 			w.notifyRelayed(it, out)
 			w.notifyDelivered(it, out)
 		}

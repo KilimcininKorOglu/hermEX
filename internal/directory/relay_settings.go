@@ -25,12 +25,19 @@ const (
 	DefaultSMTPRcptDomainMax        = 100
 	MaxFutureReleaseIntervalSeconds = 999999999
 	MaxSMTPLimitsValue              = 999999
+	DefaultSafetyNetRetentionHours  = 48
+	DefaultSafetyNetMaxMessageMB    = 25
+	DefaultSafetyNetMaxStorageMB    = 2048
+	MaxSafetyNetRetentionHours      = 168
+	MaxSafetyNetMessageMB           = 100
+	MinSafetyNetStorageMB           = 64
+	MaxSafetyNetStorageMB           = 1048576
 )
 
 // RelaySettings is the operator-editable outbound delivery retry, RFC 6710
-// priority-lane, RFC 4865 FUTURERELEASE, RFC 2852 DELIVERBY, and RFC 9422 LIMITS
-// policy. It is stored as a single row; the MTA polls it and applies changes
-// without a restart.
+// priority-lane, RFC 4865 FUTURERELEASE, RFC 2852 DELIVERBY, RFC 9422 LIMITS,
+// and post-delivery Safety Net retention policy. It is stored as a single row;
+// the MTA polls it and applies changes without a restart.
 type RelaySettings struct {
 	BackoffSeconds           int   `json:"backoff_seconds"`
 	MaxAttempts              int   `json:"max_attempts"`
@@ -49,6 +56,10 @@ type RelaySettings struct {
 	SMTPMailMax              int   `json:"smtp_mail_max"`
 	SMTPRcptMax              int   `json:"smtp_rcpt_max"`
 	SMTPRcptDomainMax        int   `json:"smtp_rcpt_domain_max"`
+	SafetyNetEnabled         *bool `json:"safety_net_enabled,omitempty"`
+	SafetyNetRetentionHours  int   `json:"safety_net_retention_hours"`
+	SafetyNetMaxMessageMB    int   `json:"safety_net_max_message_mb"`
+	SafetyNetMaxStorageMB    int   `json:"safety_net_max_storage_mb"`
 }
 
 // IsFutureReleaseEnabled reports whether RFC 4865 FUTURERELEASE is enabled (default true).
@@ -61,6 +72,11 @@ func (s RelaySettings) IsDeliverByEnabled() bool {
 	return s.DeliverByEnabled == nil || *s.DeliverByEnabled
 }
 
+// IsSafetyNetEnabled reports whether post-delivery Safety Net capture is enabled (default true).
+func (s RelaySettings) IsSafetyNetEnabled() bool {
+	return s.SafetyNetEnabled == nil || *s.SafetyNetEnabled
+}
+
 func boolPtr(v bool) *bool { return &v }
 
 // NormalizeRelaySettings fills unset lane weights, backoffs, and SMTP extension
@@ -68,7 +84,23 @@ func boolPtr(v bool) *bool { return &v }
 func NormalizeRelaySettings(s RelaySettings) RelaySettings {
 	normalizeRelayLaneFields(&s)
 	normalizeRelayExtensionFields(&s)
+	normalizeSafetyNetFields(&s)
 	return s
+}
+
+func normalizeSafetyNetFields(s *RelaySettings) {
+	if s.SafetyNetEnabled == nil {
+		s.SafetyNetEnabled = boolPtr(true)
+	}
+	if s.SafetyNetRetentionHours == 0 {
+		s.SafetyNetRetentionHours = DefaultSafetyNetRetentionHours
+	}
+	if s.SafetyNetMaxMessageMB == 0 {
+		s.SafetyNetMaxMessageMB = DefaultSafetyNetMaxMessageMB
+	}
+	if s.SafetyNetMaxStorageMB == 0 {
+		s.SafetyNetMaxStorageMB = DefaultSafetyNetMaxStorageMB
+	}
 }
 
 func normalizeRelayLaneFields(s *RelaySettings) {
@@ -124,7 +156,26 @@ func ValidateRelaySettings(s RelaySettings) error {
 	if err := validateFutureReleaseLimits(s); err != nil {
 		return err
 	}
-	return validateDeliverByAndSMTPLimits(s)
+	if err := validateDeliverByAndSMTPLimits(s); err != nil {
+		return err
+	}
+	return validateSafetyNetSettings(s)
+}
+
+func validateSafetyNetSettings(s RelaySettings) error {
+	if s.SafetyNetRetentionHours < 1 || s.SafetyNetRetentionHours > MaxSafetyNetRetentionHours {
+		return errors.New("directory: safety net retention hours must be between 1 and 168")
+	}
+	if s.SafetyNetMaxMessageMB < 1 || s.SafetyNetMaxMessageMB > MaxSafetyNetMessageMB {
+		return errors.New("directory: safety net max message size MB must be between 1 and 100")
+	}
+	if s.SafetyNetMaxStorageMB < MinSafetyNetStorageMB || s.SafetyNetMaxStorageMB > MaxSafetyNetStorageMB {
+		return errors.New("directory: safety net max storage MB must be between 64 and 1048576")
+	}
+	if s.SafetyNetMaxMessageMB > s.SafetyNetMaxStorageMB {
+		return errors.New("directory: safety net max message MB cannot exceed max storage MB")
+	}
+	return nil
 }
 
 func validateRelayRetryAndLanes(s RelaySettings) error {
@@ -175,7 +226,7 @@ func validateDeliverByAndSMTPLimits(s RelaySettings) error {
 // When none has, found is false and the caller keeps the relay worker's built-in defaults.
 func (d *SQLDirectory) GetRelaySettings() (RelaySettings, bool, error) {
 	var s RelaySettings
-	var frEnabled, dbEnabled int
+	var frEnabled, dbEnabled, snEnabled int
 	err := d.db.QueryRow(`
 		SELECT backoff_seconds, max_attempts, dsn_delay_seconds,
 		       lane_high_weight, lane_normal_weight, lane_bulk_weight,
@@ -183,7 +234,9 @@ func (d *SQLDirectory) GetRelaySettings() (RelaySettings, bool, error) {
 		       future_release_enabled, future_release_max_seconds,
 		       future_release_user_quota, future_release_system_quota,
 		       deliverby_enabled, deliverby_min_seconds,
-		       smtp_mail_max, smtp_rcpt_max, smtp_rcpt_domain_max
+		       smtp_mail_max, smtp_rcpt_max, smtp_rcpt_domain_max,
+		       safety_net_enabled, safety_net_retention_hours,
+		       safety_net_max_message_mb, safety_net_max_storage_mb
 		  FROM relay_settings WHERE id = 1`).
 		Scan(
 			&s.BackoffSeconds, &s.MaxAttempts, &s.DSNDelaySeconds,
@@ -193,6 +246,8 @@ func (d *SQLDirectory) GetRelaySettings() (RelaySettings, bool, error) {
 			&s.FutureReleaseUserQuota, &s.FutureReleaseSystemQuota,
 			&dbEnabled, &s.DeliverByMinSeconds,
 			&s.SMTPMailMax, &s.SMTPRcptMax, &s.SMTPRcptDomainMax,
+			&snEnabled, &s.SafetyNetRetentionHours,
+			&s.SafetyNetMaxMessageMB, &s.SafetyNetMaxStorageMB,
 		)
 	if errors.Is(err, sql.ErrNoRows) {
 		return RelaySettings{}, false, nil
@@ -202,6 +257,7 @@ func (d *SQLDirectory) GetRelaySettings() (RelaySettings, bool, error) {
 	}
 	s.FutureReleaseEnabled = boolPtr(frEnabled != 0)
 	s.DeliverByEnabled = boolPtr(dbEnabled != 0)
+	s.SafetyNetEnabled = boolPtr(snEnabled != 0)
 	return NormalizeRelaySettings(s), true, nil
 }
 
@@ -220,8 +276,10 @@ func (d *SQLDirectory) SetRelaySettings(s RelaySettings) error {
 			future_release_enabled, future_release_max_seconds,
 			future_release_user_quota, future_release_system_quota,
 			deliverby_enabled, deliverby_min_seconds,
-			smtp_mail_max, smtp_rcpt_max, smtp_rcpt_domain_max, updated_at
-		) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			smtp_mail_max, smtp_rcpt_max, smtp_rcpt_domain_max,
+			safety_net_enabled, safety_net_retention_hours,
+			safety_net_max_message_mb, safety_net_max_storage_mb, updated_at
+		) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON DUPLICATE KEY UPDATE
 			backoff_seconds = VALUES(backoff_seconds),
 			max_attempts = VALUES(max_attempts),
@@ -240,6 +298,10 @@ func (d *SQLDirectory) SetRelaySettings(s RelaySettings) error {
 			smtp_mail_max = VALUES(smtp_mail_max),
 			smtp_rcpt_max = VALUES(smtp_rcpt_max),
 			smtp_rcpt_domain_max = VALUES(smtp_rcpt_domain_max),
+			safety_net_enabled = VALUES(safety_net_enabled),
+			safety_net_retention_hours = VALUES(safety_net_retention_hours),
+			safety_net_max_message_mb = VALUES(safety_net_max_message_mb),
+			safety_net_max_storage_mb = VALUES(safety_net_max_storage_mb),
 			updated_at = VALUES(updated_at)`,
 		s.BackoffSeconds, s.MaxAttempts, s.DSNDelaySeconds,
 		s.LaneHighWeight, s.LaneNormalWeight, s.LaneBulkWeight,
@@ -248,6 +310,8 @@ func (d *SQLDirectory) SetRelaySettings(s RelaySettings) error {
 		s.FutureReleaseUserQuota, s.FutureReleaseSystemQuota,
 		boolToInt(s.IsDeliverByEnabled()), s.DeliverByMinSeconds,
 		s.SMTPMailMax, s.SMTPRcptMax, s.SMTPRcptDomainMax,
+		boolToInt(s.IsSafetyNetEnabled()), s.SafetyNetRetentionHours,
+		s.SafetyNetMaxMessageMB, s.SafetyNetMaxStorageMB,
 		time.Now().UnixMilli())
 	return err
 }

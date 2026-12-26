@@ -160,6 +160,10 @@
 <label>{{t "antispam.smtpMailMax"}} <input type="number" name="smtp_mail_max" value="{{.RelaySMTPMailMax}}" min="1" max="999999"></label>
 <label>{{t "antispam.smtpRcptMax"}} <input type="number" name="smtp_rcpt_max" value="{{.RelaySMTPRcptMax}}" min="1" max="999999"></label>
 <label>{{t "antispam.smtpRcptDomainMax"}} <input type="number" name="smtp_rcpt_domain_max" value="{{.RelaySMTPRcptDomainMax}}" min="1" max="999999"></label>
+<label class="check"><input type="checkbox" name="safety_net_enabled" value="1"{{if .RelaySafetyNetEnabled}} checked{{end}}> {{t "antispam.safetyNetEnabled"}}</label>
+<label>{{t "antispam.safetyNetRetentionHours"}} <input type="number" name="safety_net_retention_hours" value="{{.RelaySafetyNetRetentionHours}}" min="1" max="168"></label>
+<label>{{t "antispam.safetyNetMaxMessageMB"}} <input type="number" name="safety_net_max_message_mb" value="{{.RelaySafetyNetMaxMessageMB}}" min="1" max="100"></label>
+<label>{{t "antispam.safetyNetMaxStorageMB"}} <input type="number" name="safety_net_max_storage_mb" value="{{.RelaySafetyNetMaxStorageMB}}" min="64" max="1048576"></label>
 <button type="submit">{{t "antispam.saveSettings"}}</button>
 </form>
 {{end}}

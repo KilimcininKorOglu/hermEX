@@ -384,6 +384,10 @@ func (s *Server) addRelaySettings(data map[string]any, failed readFailures) {
 	data["RelaySMTPMailMax"] = rs.SMTPMailMax
 	data["RelaySMTPRcptMax"] = rs.SMTPRcptMax
 	data["RelaySMTPRcptDomainMax"] = rs.SMTPRcptDomainMax
+	data["RelaySafetyNetEnabled"] = rs.IsSafetyNetEnabled()
+	data["RelaySafetyNetRetentionHours"] = rs.SafetyNetRetentionHours
+	data["RelaySafetyNetMaxMessageMB"] = rs.SafetyNetMaxMessageMB
+	data["RelaySafetyNetMaxStorageMB"] = rs.SafetyNetMaxStorageMB
 }
 
 // addDigestSettings reports the quarantine digest: the stored settings, or the
@@ -592,9 +596,11 @@ func (s *Server) handleUISaveRelay(w http.ResponseWriter, r *http.Request) {
 func buildNextRelaySettings(r *http.Request, cur directory.RelaySettings, backoff, attempts, dsnDelay int) directory.RelaySettings {
 	frEnabled := cur.IsFutureReleaseEnabled()
 	dbEnabled := cur.IsDeliverByEnabled()
+	snEnabled := cur.IsSafetyNetEnabled()
 	if r.FormValue("ext_fields_present") == "1" {
 		frEnabled = r.FormValue("future_release_enabled") == "1"
 		dbEnabled = r.FormValue("deliverby_enabled") == "1"
+		snEnabled = r.FormValue("safety_net_enabled") == "1"
 	}
 	return directory.RelaySettings{
 		BackoffSeconds:           backoff,
@@ -614,6 +620,10 @@ func buildNextRelaySettings(r *http.Request, cur directory.RelaySettings, backof
 		SMTPMailMax:              optionalFormInt(r, "smtp_mail_max", cur.SMTPMailMax),
 		SMTPRcptMax:              optionalFormInt(r, "smtp_rcpt_max", cur.SMTPRcptMax),
 		SMTPRcptDomainMax:        optionalFormInt(r, "smtp_rcpt_domain_max", cur.SMTPRcptDomainMax),
+		SafetyNetEnabled:         &snEnabled,
+		SafetyNetRetentionHours:  optionalFormInt(r, "safety_net_retention_hours", cur.SafetyNetRetentionHours),
+		SafetyNetMaxMessageMB:    optionalFormInt(r, "safety_net_max_message_mb", cur.SafetyNetMaxMessageMB),
+		SafetyNetMaxStorageMB:    optionalFormInt(r, "safety_net_max_storage_mb", cur.SafetyNetMaxStorageMB),
 	}
 }
 

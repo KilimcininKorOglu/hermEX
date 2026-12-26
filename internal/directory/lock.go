@@ -118,6 +118,8 @@ const (
 	LockDomainOnboarding = "hermex_domain_onboarding"
 	// LockStatusPage serializes periodic public status page component sampling and auto-incident evaluation.
 	LockStatusPage = "hermex_status_page"
+	// LockSafetyNetPurge serializes expired Safety Net recovery copy cleanup across MTA pods.
+	LockSafetyNetPurge = "hermex_safety_net_purge"
 )
 
 // NodeLockName scopes an advisory lock base name by backend node ID while keeping

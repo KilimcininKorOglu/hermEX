@@ -1,0 +1,73 @@
+{{define "safety_net.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head">
+<div><h1>{{t "safetyNet.title"}}</h1><p class="page-desc">{{t "safetyNet.desc"}}</p></div>
+<div class="page-actions">
+<button type="button" class="secondary" hx-get="/admin/ui/safety-net/panel" hx-target="#safety-net-panel" hx-swap="innerHTML"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "refresh-cw"}}"/></svg>{{t "safetyNet.refresh"}}</button>
+{{if .CanPurge}}
+<form class="inline" hx-post="/admin/ui/safety-net/purge" hx-target="#safety-net-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<button type="submit" class="secondary">{{t "safetyNet.purgeExpired"}}</button>
+</form>
+{{end}}
+</div>
+</header>
+<div id="safety-net-panel">{{template "safety-net-panel" .}}</div>
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "safety-net-panel"}}
+{{template "notice" .Notice}}
+{{if .Error}}<p class="error">{{t .Error}}</p>{{end}}
+{{if .LagWarning}}<p class="warn">{{t "safetyNet.lagWarning"}}</p>{{end}}
+<div class="stats">
+<div class="stat"><span class="num">{{.Stats.TotalCount}}</span><span class="label">{{t "safetyNet.total"}}</span></div>
+<div class="stat"><span class="num">{{.Stats.LocalCount}}</span><span class="label">{{t "safetyNet.local"}}</span></div>
+<div class="stat"><span class="num">{{.Stats.RelayCount}}</span><span class="label">{{t "safetyNet.relay"}}</span></div>
+<div class="stat"><span class="num">{{.Stats.TotalBytes}}</span><span class="label">{{t "safetyNet.bytes"}}</span></div>
+</div>
+<form class="toolbar" hx-get="/admin/ui/safety-net/panel" hx-target="#safety-net-panel" hx-swap="innerHTML">
+<label>{{t "safetyNet.kind"}}
+<select name="kind">
+<option value=""{{if eq .Kind ""}} selected{{end}}>{{t "safetyNet.all"}}</option>
+<option value="local"{{if eq .Kind "local"}} selected{{end}}>{{t "safetyNet.local"}}</option>
+<option value="relay"{{if eq .Kind "relay"}} selected{{end}}>{{t "safetyNet.relay"}}</option>
+</select></label>
+<label>{{t "safetyNet.recipient"}} <input type="text" name="recipient" value="{{.Recipient}}"></label>
+<label>{{t "safetyNet.domain"}} <input type="text" name="domain" value="{{.Domain}}"></label>
+<button type="submit" class="secondary">{{t "safetyNet.filter"}}</button>
+</form>
+<table class="grid">
+<thead><tr><th>{{t "safetyNet.colID"}}</th><th>{{t "safetyNet.kind"}}</th><th>{{t "safetyNet.colMessage"}}</th><th>{{t "safetyNet.colNode"}}</th><th>{{t "safetyNet.colSize"}}</th><th>{{t "safetyNet.colReplays"}}</th><th></th></tr></thead>
+<tbody>
+{{range .Items}}<tr>
+<td><code>{{.ID}}</code></td>
+<td><span class="badge">{{.Kind}}</span></td>
+<td><strong>{{.Recipient}}</strong><small>{{.EnvelopeFrom}} · {{.Subject}}</small></td>
+<td><code>#{{.NodeID}}</code></td>
+<td>{{.SizeBytes}} B</td>
+<td>{{.ReplayCount}}</td>
+<td class="actions">
+{{if $.CanOperate}}
+<form class="inline" hx-post="/admin/ui/safety-net/replay" hx-target="#safety-net-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="id" value="{{.ID}}">
+<input type="hidden" name="mode" value="auto">
+<button type="submit" class="secondary">{{t "safetyNet.replay"}}</button>
+</form>
+{{end}}
+{{if $.CanPurge}}
+<a href="/admin/safety-net/{{.ID}}/download" class="secondary">{{t "safetyNet.download"}}</a>
+<form class="inline" hx-post="/admin/ui/safety-net/delete" hx-target="#safety-net-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="id" value="{{.ID}}">
+<button type="submit" class="danger">{{t "safetyNet.delete"}}</button>
+</form>
+{{end}}
+</td>
+</tr>
+{{else}}<tr><td colspan="7" class="empty">{{t "safetyNet.empty"}}</td></tr>
+{{end}}
+</tbody>
+</table>
+{{end}}

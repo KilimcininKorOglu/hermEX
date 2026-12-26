@@ -155,6 +155,7 @@ func (s *Server) registerSystemMCPTools(srv *mcp.Server, sess mcpSession) {
 	s.registerReportsAndTLSTools(srv, sess)
 	s.registerPolicyAPITools(srv, sess)
 	s.registerQueueAndMonitoringTools(srv, sess)
+	s.registerSafetyNetMCPTools(srv, sess)
 	s.registerServerTools(srv, sess)
 	s.registerEgressTools(srv, sess)
 	s.registerDNSBLTools(srv, sess)

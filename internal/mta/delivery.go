@@ -2200,6 +2200,9 @@ func fileDeliveryWithMeta(accounts directory.Accounts, from, rcptAddr, path stri
 	if err != nil {
 		return err
 	}
+	if !meta.skipSafetyNet {
+		CaptureLocalSafetyNet(from, rcptAddr, raw, received)
+	}
 	emitInboundDeliveryWebhook(accounts, from, rcptAddr, raw, folder, received)
 	recordMaskedEmailDelivery(accounts, rcptAddr, received)
 	enqueueMobilePushDelivery(accounts, st, from, rcptAddr, raw, folder, received)

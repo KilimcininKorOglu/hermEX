@@ -931,16 +931,18 @@ type ctxKey struct{}
 
 // Server answers the admin API. Build one with NewServer.
 type Server struct {
-	dir      Directory
-	paths    Paths
-	secret   []byte
-	logs     LogReader
-	syncer   LDAPSyncer
-	store    MailboxStore
-	limiter  *authlimit.Limiter // failed-login throttle keyed by admin login
-	pub      *publicfolder.Service
-	mailq    MailQueue
-	resolver dnsResolver
+	dir        Directory
+	paths      Paths
+	secret     []byte
+	logs       LogReader
+	syncer     LDAPSyncer
+	store      MailboxStore
+	limiter    *authlimit.Limiter // failed-login throttle keyed by admin login
+	pub        *publicfolder.Service
+	mailq      MailQueue
+	safetyNet  SafetyNetStore
+	snReplayer SafetyNetReplayer
+	resolver   dnsResolver
 
 	// digestSigning records whether a digest signing secret is configured. The
 	// quarantine digest cannot send a single summary without one, so the panel has
@@ -1086,7 +1088,7 @@ func NewServer(dir Directory, paths Paths, secret []byte) *Server {
 	s := &Server{
 		dir: dir, paths: paths, secret: secret,
 		store: mailboxStore{}, pub: publicfolder.New(paths),
-		mailq: relaySpool{target: paths.RelayDSN()}, resolver: net.DefaultResolver,
+		mailq: relaySpool{target: paths.RelayDSN()}, safetyNet: relaySafetyNetStore{target: paths.RelayDSN()}, resolver: net.DefaultResolver,
 		limiter: authlimit.New(0, 0, 0),
 	}
 	if dir != nil {
@@ -1207,6 +1209,13 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /admin/mailq/{id}/retry", s.protect(s.requireMethodCap(s.canReadQueue, s.canOperateQueue, s.handleRetryMailq)))
 	mux.Handle("POST /admin/mailq/{id}/priority", s.protect(s.requireMethodCap(s.canReadQueue, s.canOperateQueue, s.handleReprioritizeMailq)))
 	mux.Handle("DELETE /admin/mailq/{id}", s.protect(s.requireMethodCap(s.canReadQueue, s.canOperateQueue, s.handleDeleteMailq)))
+	mux.Handle("GET /admin/safety-net", s.protect(s.requireMethodCap(s.canReadQueue, s.canOperateQueue, s.handleListSafetyNet)))
+	mux.Handle("GET /admin/safety-net/stats", s.protect(s.requireMethodCap(s.canReadQueue, s.canOperateQueue, s.handleSafetyNetStats)))
+	mux.Handle("GET /admin/safety-net/{id}", s.protect(s.requireMethodCap(s.canReadQueue, s.canOperateQueue, s.handleShowSafetyNet)))
+	mux.Handle("GET /admin/safety-net/{id}/download", s.protect(s.requireSystem(s.handleDownloadSafetyNet)))
+	mux.Handle("POST /admin/safety-net/replay", s.protect(s.requireMethodCap(s.canReadQueue, s.canOperateQueue, s.handleReplaySafetyNet)))
+	mux.Handle("DELETE /admin/safety-net/{id}", s.protect(s.requireSystem(s.handleDeleteSafetyNet)))
+	mux.Handle("POST /admin/safety-net/purge", s.protect(s.requireSystem(s.handlePurgeSafetyNet)))
 	mux.Handle("GET /admin/egress-pools", s.protect(s.requireMethodCap(s.canReadQueue, s.isSystemAdmin, s.handleListEgressPools)))
 	mux.Handle("POST /admin/egress-pools", s.protect(s.requireSystem(s.handleCreateEgressPool)))
 	mux.Handle("GET /admin/egress-pools/{poolID}", s.protect(s.requireMethodCap(s.canReadQueue, s.isSystemAdmin, s.handleGetEgressPool)))
@@ -1405,6 +1414,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/ui/mailq/retry", s.handleUIMailqRetry)
 	mux.HandleFunc("POST /admin/ui/mailq/priority", s.handleUIMailqPriority)
 	mux.HandleFunc("POST /admin/ui/mailq/delete", s.handleUIMailqDelete)
+	mux.HandleFunc("GET /admin/ui/safety-net", s.handleUISafetyNet)
+	mux.HandleFunc("GET /admin/ui/safety-net/panel", s.handleUISafetyNetPanel)
+	mux.HandleFunc("POST /admin/ui/safety-net/replay", s.handleUISafetyNetReplay)
+	mux.HandleFunc("POST /admin/ui/safety-net/purge", s.handleUISafetyNetPurge)
+	mux.HandleFunc("POST /admin/ui/safety-net/delete", s.handleUISafetyNetDelete)
 	mux.HandleFunc("GET /admin/ui/egress-pools", s.handleUIEgressPools)
 	mux.HandleFunc("POST /admin/ui/egress-pools", s.handleUICreateEgressPool)
 	mux.HandleFunc("POST /admin/ui/egress-pools/{poolID}", s.handleUIUpdateEgressPool)

@@ -60,6 +60,10 @@ func TestRelaySettingsRefuseANonPositiveValue(t *testing.T) {
 		{BackoffSeconds: 120, MaxAttempts: 5, FutureReleaseMaxSeconds: -1},
 		{BackoffSeconds: 120, MaxAttempts: 5, DeliverByMinSeconds: -1},
 		{BackoffSeconds: 120, MaxAttempts: 5, SMTPRcptMax: 1000000},
+		{BackoffSeconds: 120, MaxAttempts: 5, SafetyNetRetentionHours: 169},
+		{BackoffSeconds: 120, MaxAttempts: 5, SafetyNetMaxMessageMB: 101},
+		{BackoffSeconds: 120, MaxAttempts: 5, SafetyNetMaxStorageMB: 32},
+		{BackoffSeconds: 120, MaxAttempts: 5, SafetyNetMaxMessageMB: 100, SafetyNetMaxStorageMB: 64},
 	} {
 		wantErr(t, "SetRelaySettings accepted an invalid value", d.SetRelaySettings(bad))
 		got, found, err := d.GetRelaySettings()

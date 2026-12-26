@@ -127,10 +127,11 @@ type serverMetadataReader interface {
 }
 
 type deliveryMeta struct {
-	spam         sieve.SpamInfo
-	virus        sieve.VirusInfo
-	env          map[string]string
-	targetFolder string
+	spam          sieve.SpamInfo
+	virus         sieve.VirusInfo
+	env           map[string]string
+	targetFolder  string
+	skipSafetyNet bool
 }
 
 func buildSessionDeliveryMeta(s *session, t target, sc scoring, avInfo sieve.VirusInfo, folder int64) deliveryMeta {

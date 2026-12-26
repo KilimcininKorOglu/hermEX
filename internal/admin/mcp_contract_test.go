@@ -1965,6 +1965,8 @@ func (e *contractEnv) runOpsToolContracts() {
 	e.callOK("flush_queue", map[string]any{"id": fmt.Sprintf("%d", qItems[0].RecipientID)})
 	e.callOK("delete_queue_item", map[string]any{"id": fmt.Sprintf("%d", qItems[1].RecipientID)})
 
+	e.runSafetyNetContracts()
+
 	e.callOK("status", nil)
 	e.callOK("list_all_devices", nil)
 	e.callOK("taskq_status", nil)
@@ -4593,4 +4595,27 @@ func (e *contractEnv) runMobileConfigToolContracts() {
 	callMustFail(e.t, e.sess, "preview_mobileconfig", map[string]any{"email": "alice@contract.test", "mode": "eas", "platform": "macos"})
 	callMustFail(e.t, e.sess, "preview_mobileconfig", map[string]any{"email": "invalid"})
 	e.callOK("set_mobileconfig_settings", map[string]any{"allow_unsigned": false})
+}
+
+func (e *contractEnv) runSafetyNetContracts() {
+	e.t.Helper()
+	sp, err := relay.Open(e.paths.RelayDSN())
+	if err != nil {
+		e.t.Fatalf("relay.Open for safety net: %v", err)
+	}
+	snID, err := sp.RecordSafetyNet(relay.SafetyNetRecordInput{
+		Kind: relay.SafetyNetKindLocal, NodeID: 0, EnvelopeFrom: "sys@contract.test",
+		Recipient: "alice@contract.test", Body: []byte("From: sys@contract.test\r\nSubject: SN\r\n\r\nhi\r\n"),
+		DeliveredAt: time.Now(), Retention: 48 * time.Hour,
+	})
+	closeCloser(e.t, "safety net spool", sp)
+	if err != nil || snID <= 0 {
+		e.t.Fatalf("RecordSafetyNet: id=%d err=%v", snID, err)
+	}
+	e.callOK("list_safety_net", map[string]any{"kind": "local", "domain": "contract.test"})
+	e.callOK("safety_net_stats", nil)
+	e.callOK("show_safety_net", map[string]any{"id": snID})
+	e.callOK("replay_safety_net", map[string]any{"id": snID, "mode": "local", "dry_run": true})
+	e.callOK("delete_safety_net", map[string]any{"id": snID})
+	e.callOK("purge_safety_net", map[string]any{"all": false})
 }

@@ -110,7 +110,7 @@ func main() {
 	lim := d.startLimiters(scorer)
 	d.wireRuleHooks(lim)
 	srv, provider := d.startServer(scorer, lim, addr, ln)
-	comps := []lifecycle.Component{srv, d.sendLaterLoop(), d.relayLoop(srv), d.moderationExpireLoop(), d.messageTracePruneLoop(), d.spamTrapPruneLoop(), lifecycle.Loop(d.router.RunMaintenance)}
+	comps := []lifecycle.Component{srv, d.sendLaterLoop(), d.relayLoop(srv), d.moderationExpireLoop(), d.messageTracePruneLoop(), d.spamTrapPruneLoop(), d.safetyNetPurgeLoop(), lifecycle.Loop(d.router.RunMaintenance)}
 	comps = append(comps, d.reportEndpoint(provider)...)
 	d.run(provider, comps, addr)
 }
@@ -195,6 +195,7 @@ func (d *mtaDaemon) wireDelivery() {
 	mta.EnableAntiBEC(d.dir, d.logger)
 	mta.EnablePriorityLanes(d.dir, d.logger)
 	mta.EnableMessageTrace(d.dir, d.cfg.NodeIDValue(), "smtp", d.logger)
+	mta.EnableSafetyNet(d.spool, d.cfg.NodeIDValue(), d.logger)
 	mta.EnableSieve(d.dir, d.logger)
 
 	if mErr := mta.MigrateLegacySharedFiles(d.dir, d.cfg.DataDir, d.logger); mErr != nil {
@@ -707,13 +708,14 @@ func (d *mtaDaemon) relayLoop(srv *smtp.Server) lifecycle.Component {
 		// When the worker abandons an external recipient, return a non-delivery
 		// report to the (local, authenticated) sender through the local delivery
 		// path, so a failed send is reported rather than lost silently.
-		OnGiveUp:     d.onRelayGiveUp,
-		OnDelivered:  d.onRelayDelivered,
-		OnDelayed:    d.onRelayDelayed,
-		OnRelayed:    d.onRelayRelayed,
-		DeliverLocal: d.deliverLocalFutureRelease,
-		OnAttempt:    mta.RecordRelayTraceEvent,
-		EgressQuota:  directoryEgressQuota{dir: dir},
+		OnGiveUp:           d.onRelayGiveUp,
+		OnDelivered:        d.onRelayDelivered,
+		OnDelayed:          d.onRelayDelayed,
+		OnRelayed:          d.onRelayRelayed,
+		DeliverLocal:       d.deliverLocalFutureRelease,
+		OnSafetyNetCapture: mta.CaptureRelaySafetyNet,
+		OnAttempt:          mta.RecordRelayTraceEvent,
+		EgressQuota:        directoryEgressQuota{dir: dir},
 	}
 	// Outbound delivery retry policy (base backoff and max attempts): read at startup
 	// and re-read every minute so an admin's change applies without a restart.
@@ -851,6 +853,43 @@ func (d *mtaDaemon) deliverLocalFutureRelease(it relay.Item, now time.Time) erro
 		return mta.EmitDSNReportWithPriority(d.dir, d.spool, it.From, report, now, it.MTPriority)
 	}
 	return nil
+}
+
+func (d *mtaDaemon) safetyNetPurgeLoop() lifecycle.Component {
+	const pollEvery = 15 * time.Minute
+	guard := d.lockPass(directory.LockSafetyNetPurge)
+	return lifecycle.Loop(func(ctx context.Context) {
+		runSafetyNetPurgeOnce(d, guard)
+		t := time.NewTicker(pollEvery)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				runSafetyNetPurgeOnce(d, guard)
+			}
+		}
+	})
+}
+
+func runSafetyNetPurgeOnce(d *mtaDaemon, guard func() (func(), bool)) {
+	if d.spool == nil {
+		return
+	}
+	release, ok := guard()
+	if !ok {
+		return
+	}
+	defer release()
+	n, err := d.spool.PurgeExpiredSafetyNet(time.Now())
+	if err != nil {
+		d.logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.MTA, Name: "safety_net.purge_failed", Err: err.Error()})
+		return
+	}
+	if n > 0 {
+		d.logger.Emit(logging.Event{Level: logging.LevelInfo, Subsystem: logging.MTA, Name: "safety_net.purged", Fields: logging.Fields{"deleted": n}})
+	}
 }
 
 // moderationExpireLoop expires timed-out pending moderation queue entries under
@@ -1318,6 +1357,12 @@ func applyRelaySettings(dir *directory.SQLDirectory, logger *logging.Logger, w *
 		BulkWeight:   s.LaneBulkWeight,
 		HighBackoff:  time.Duration(s.HighBackoffSeconds) * time.Second,
 		BulkBackoff:  time.Duration(s.BulkBackoffSeconds) * time.Second,
+	})
+	mta.UpdateSafetyNetPolicy(mta.SafetyNetPolicy{
+		Enabled:         s.IsSafetyNetEnabled(),
+		Retention:       time.Duration(s.SafetyNetRetentionHours) * time.Hour,
+		MaxMessageBytes: int64(s.SafetyNetMaxMessageMB) * 1024 * 1024,
+		MaxStorageBytes: int64(s.SafetyNetMaxStorageMB) * 1024 * 1024,
 	})
 	mta.SetFutureReleaseQuotas(s.FutureReleaseUserQuota, s.FutureReleaseSystemQuota)
 	if srv != nil {

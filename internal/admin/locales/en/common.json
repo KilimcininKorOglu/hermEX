@@ -67,6 +67,7 @@
     "federation": "Free/Busy Federation",
     "mailFlow": "Mail flow",
     "mailq": "Mail queue",
+    "safetyNet": "Safety Net",
     "messageTrace": "Message trace",
     "mailflowSim": "Mail flow simulator",
     "egressPools": "Egress IP pools",

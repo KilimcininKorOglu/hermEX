@@ -644,6 +644,7 @@ func runServe(c *cmdContext) {
 	backupExec := newAdminBackupExecutor(dir, db, cfg, router, bridge, mbStore)
 	srv.SetBackupExecutor(backupExec)
 	srv.SetExecutiveBriefSender(newExecutiveBriefMailSender(dir, cfg))
+	srv.SetSafetyNetReplayer(newSafetyNetReplayer(dir, cfg))
 	srv.SetExpiringGrantSender(newExpiringGrantMailSender(dir, cfg), expiringGrantFromAddr(cfg))
 	srv.SetPhishingSimDeliverer(newPhishingSimDeliverer(dir))
 	podHandler := buildPodHandler(dir, cfg, router, logger)

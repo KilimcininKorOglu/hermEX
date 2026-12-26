@@ -67,6 +67,7 @@
     "federation": "Free/Busy Federasyonu",
     "mailFlow": "Posta akışı",
     "mailq": "Posta kuyruğu",
+    "safetyNet": "Güvenlik Ağı",
     "messageTrace": "Mesaj izleme",
     "mailflowSim": "Mail akışı simülatörü",
     "egressPools": "Giden IP havuzları",
