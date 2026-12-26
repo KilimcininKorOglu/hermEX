@@ -40,6 +40,17 @@
     "cancelled": "Onay talebi iptal edildi.",
     "actionFailed": "Onay işlemi başarısız oldu.",
     "actionForbidden": "Bu talebi onaylama veya reddetme yetkiniz yok.",
-    "none": "Onay talebi bulunamadı."
+    "none": "Onay talebi bulunamadı.",
+    "aliasReqTitle": "Self-Service Alias Talepleri",
+    "aliasReqDesc": "Webmail kullanıcılarının DomainAdmin veya SystemAdmin onayıyla kalıcı veya geçici alias talep etmesine izin ver.",
+    "aliasReqEnabled": "Webmail alias taleplerini etkinleştir",
+    "aliasReqAllowTemp": "Geçici süreli alias taleplerine izin ver",
+    "aliasReqMaxPending": "Kullanıcı başına en fazla bekleyen talep (1..50)",
+    "aliasReqMaxDays": "En fazla geçici süre (gün, 1..3650)",
+    "aliasReqTTLHours": "Talep geçerlilik süresi (saat, 1..720)",
+    "aliasReqSave": "Alias politikasını kaydet",
+    "aliasReqSaved": "Alias talep politikası kaydedildi.",
+    "aliasReqSaveFailed": "Alias talep politikası kaydedilemedi.",
+    "aliasReqLoadFailed": "Alias talep politikası yüklenemedi."
   }
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"time"
 )
 
 // ApprovalSysAdminPayload encodes a queued SystemAdmin grant, role change, or direct JIT grant.
@@ -68,6 +69,8 @@ func (d *SQLDirectory) ExecuteApprovalPayload(req ApprovalRequest) (string, erro
 		return d.execApprovalArchivePurge(req.PayloadJSON)
 	case ApprovalActionLitigationHoldRemove:
 		return d.execApprovalHoldRemove(req.PayloadJSON)
+	case ApprovalActionAliasCreate:
+		return d.execApprovalAliasCreate(req.PayloadJSON)
 	default:
 		return "", fmt.Errorf("%w: unsupported action %q", ErrInvalidApprovalRequest, req.Action)
 	}
@@ -254,4 +257,22 @@ func holdExecErr(ok bool, err error) error {
 		return errors.New("directory: hold not found")
 	}
 	return nil
+}
+
+func (d *SQLDirectory) execApprovalAliasCreate(raw string) (string, error) {
+	var in ApprovalAliasCreatePayload
+	if err := json.Unmarshal([]byte(raw), &in); err != nil {
+		return "", err
+	}
+	if in.Alias == "" || in.Main == "" {
+		return "", ErrInvalidAliasRequest
+	}
+	expiresAt := in.ExpiresAt
+	if expiresAt == 0 && in.DurationDays > 0 {
+		expiresAt = time.Now().Add(time.Duration(in.DurationDays) * 24 * time.Hour).Unix()
+	}
+	if err := d.CreateAliasWithExpiry(in.Alias, in.Main, expiresAt); err != nil {
+		return "", err
+	}
+	return marshalResult(map[string]any{"alias": in.Alias, "main": in.Main, "expires_at": expiresAt})
 }

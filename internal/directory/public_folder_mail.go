@@ -293,7 +293,7 @@ SELECT 'an account' FROM users WHERE username = ?
 UNION
 SELECT 'an alternative name' FROM altnames WHERE altname = ?
 UNION
-SELECT 'an alias' FROM aliases WHERE aliasname = ?
+SELECT 'an alias' FROM aliases WHERE aliasname = ? AND (expires_at = 0 OR expires_at > ?)
 UNION
 SELECT 'a masked email' FROM masked_emails WHERE email = ?
 UNION
@@ -303,7 +303,7 @@ SELECT 'a public folder address' FROM public_folder_mail_configs WHERE primary_e
 UNION
 SELECT 'a public folder alias' FROM public_folder_mail_aliases WHERE address = ? AND config_id <> ?
 LIMIT 1`,
-		addr, addr, addr, addr, addr, addr, excludeCfgID, addr, excludeCfgID).Scan(&kind)
+		addr, addr, addr, time.Now().Unix(), addr, addr, addr, excludeCfgID, addr, excludeCfgID).Scan(&kind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}

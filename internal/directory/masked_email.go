@@ -409,12 +409,12 @@ func checkMaskedAddressFree(q rowQuerier, addr string) (bool, error) {
 		 UNION
 		 SELECT 1 FROM altnames WHERE altname = ?
 		 UNION
-		 SELECT 1 FROM aliases WHERE aliasname = ?
+		 SELECT 1 FROM aliases WHERE aliasname = ? AND (expires_at = 0 OR expires_at > ?)
 		 UNION
 		 SELECT 1 FROM mlists WHERE listname = ?
 		 UNION
 		 SELECT 1 FROM masked_emails WHERE email = ?
-		 LIMIT 1`, addr, addr, addr, addr, addr,
+		 LIMIT 1`, addr, addr, addr, time.Now().Unix(), addr, addr,
 	).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return true, nil

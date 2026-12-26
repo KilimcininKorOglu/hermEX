@@ -28,6 +28,19 @@
 <div class="full"><button type="submit">{{t "approvals.saveSettings"}}</button></div>
 </form>
 </section>
+<section class="card">
+{{template "card-head" (dict "Icon" "at-sign" "Title" "approvals.aliasReqTitle" "Desc" "approvals.aliasReqDesc")}}
+{{if .AliasReqError}}<p class="error">{{t .AliasReqError}}</p>{{end}}
+<form class="form-grid" hx-post="/admin/ui/approvals/alias-requests" hx-target="#approvals-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label class="check"><input type="checkbox" name="alias_req_enabled" value="1"{{if .AliasReqSettings.Enabled}} checked{{end}}> {{t "approvals.aliasReqEnabled"}}</label>
+<label class="check"><input type="checkbox" name="alias_req_allow_temporary" value="1"{{if .AliasReqSettings.AllowTemporary}} checked{{end}}> {{t "approvals.aliasReqAllowTemp"}}</label>
+<label>{{t "approvals.aliasReqMaxPending"}} <input type="number" name="alias_req_max_pending" min="1" max="50" value="{{.AliasReqSettings.MaxPendingPerUser}}" required></label>
+<label>{{t "approvals.aliasReqMaxDays"}} <input type="number" name="alias_req_max_days" min="1" max="3650" value="{{.AliasReqSettings.MaxTemporaryDays}}" required></label>
+<label>{{t "approvals.aliasReqTTLHours"}} <input type="number" name="alias_req_ttl_hours" min="1" max="720" value="{{.AliasReqSettings.RequestTTLHours}}" required></label>
+<div class="full"><button type="submit">{{t "approvals.aliasReqSave"}}</button></div>
+</form>
+</section>
 {{end}}
 
 <section class="card">

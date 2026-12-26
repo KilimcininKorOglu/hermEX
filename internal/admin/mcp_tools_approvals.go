@@ -31,6 +31,14 @@ type mcpApprovalSettingsIn struct {
 	RequiredActions []string `json:"required_actions,omitempty"`
 }
 
+type mcpAliasRequestSettingsIn struct {
+	Enabled           *bool `json:"enabled,omitempty"`
+	AllowTemporary    *bool `json:"allow_temporary,omitempty"`
+	MaxPendingPerUser *int  `json:"max_pending_per_user,omitempty"`
+	MaxTemporaryDays  *int  `json:"max_temporary_days,omitempty"`
+	RequestTTLHours   *int  `json:"request_ttl_hours,omitempty"`
+}
+
 func (s *Server) registerApprovalMCPTools(srv *mcp.Server, sess mcpSession) {
 	apiCallTool(s, srv, sess, tierAnyAdmin, false, "show_approval_settings",
 		"Show global four-eyes dual-control approval policy settings",
@@ -80,5 +88,20 @@ func (s *Server) registerApprovalMCPTools(srv *mcp.Server, sess mcpSession) {
 		"Cancel a pending four-eyes approval request",
 		func(in mcpApprovalDecisionIn) (string, string, any, error) {
 			return http.MethodPost, "/admin/approvals/" + strconv.FormatInt(in.ID, 10) + "/cancel", map[string]string{"note": in.Note}, nil
+		})
+	apiCallTool(s, srv, sess, tierAnyAdmin, false, "show_alias_request_settings",
+		"Show Webmail self-service alias request policy settings",
+		func(mcpEmptyIn) (string, string, any, error) {
+			return http.MethodGet, "/admin/alias-requests/settings", nil, nil
+		})
+	apiCallTool(s, srv, sess, tierSystemWrite, true, "set_alias_request_settings",
+		"Update Webmail self-service alias request policy settings",
+		func(in mcpAliasRequestSettingsIn) (string, string, any, error) {
+			return http.MethodPut, "/admin/alias-requests/settings", in, nil
+		})
+	apiCallTool(s, srv, sess, tierSystemWrite, true, "sweep_expired_aliases",
+		"Delete expired temporary aliases immediately",
+		func(mcpEmptyIn) (string, string, any, error) {
+			return http.MethodPost, "/admin/alias-requests/sweep", map[string]any{}, nil
 		})
 }

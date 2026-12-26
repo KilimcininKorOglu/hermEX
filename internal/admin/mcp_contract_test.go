@@ -3433,6 +3433,13 @@ func (e *contractEnv) runApprovalToolContracts() {
 	}
 	e.callOK("approve_request", map[string]any{"id": rApprove.ID, "note": "contract approve"})
 	callMustFail(e.t, e.sess, "set_approval_settings", map[string]any{"ttl_hours": 9999})
+	e.callOK("show_alias_request_settings", nil)
+	callMustFail(e.t, e.sess, "set_alias_request_settings", map[string]any{"max_pending_per_user": 0})
+	e.callOK("set_alias_request_settings", map[string]any{
+		"enabled": true, "allow_temporary": true, "max_pending_per_user": 5, "max_temporary_days": 90, "request_ttl_hours": 72,
+	})
+	e.callOK("sweep_expired_aliases", nil)
+	e.callOK("set_alias_request_settings", map[string]any{"enabled": false})
 }
 
 func (e *contractEnv) runOffboardingToolContracts() {

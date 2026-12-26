@@ -40,6 +40,17 @@
     "cancelled": "Approval request cancelled.",
     "actionFailed": "Approval action failed.",
     "actionForbidden": "You cannot approve or deny this request.",
-    "none": "No approval requests found."
+    "none": "No approval requests found.",
+    "aliasReqTitle": "Self-Service Alias Requests",
+    "aliasReqDesc": "Allow Webmail users to request permanent or temporary aliases reviewed by DomainAdmin or SystemAdmin.",
+    "aliasReqEnabled": "Enable Webmail alias requests",
+    "aliasReqAllowTemp": "Allow temporary expiring aliases",
+    "aliasReqMaxPending": "Max pending per user (1..50)",
+    "aliasReqMaxDays": "Max temporary days (1..3650)",
+    "aliasReqTTLHours": "Request expiration (hours, 1..720)",
+    "aliasReqSave": "Save alias policy",
+    "aliasReqSaved": "Alias request policy saved.",
+    "aliasReqSaveFailed": "Failed to save alias request policy.",
+    "aliasReqLoadFailed": "Failed to load alias request policy."
   }
 }

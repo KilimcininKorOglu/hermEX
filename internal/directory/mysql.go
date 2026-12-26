@@ -187,9 +187,9 @@ UNION
 SELECT u.id, u.password, u.maildir, u.address_status, u.display_type, d.domain_status, u.externid, u.domain_id, d.org_id, u.homeserver, u.must_change_password, u.nt_hash
   FROM users u JOIN domains d ON u.domain_id = d.id
   JOIN aliases al ON al.mainname = u.username
- WHERE al.aliasname = ?
+ WHERE al.aliasname = ? AND (al.expires_at = 0 OR al.expires_at > ?)
  LIMIT 2`
-	rows, err := d.db.Query(q, addr, addr, addr)
+	rows, err := d.db.Query(q, addr, addr, addr, time.Now().Unix())
 	if err != nil {
 		return loginRow{}, false, err
 	}
@@ -487,10 +487,10 @@ func (d *SQLDirectory) lookupIdentityOwner(login string) (int64, string, bool, e
 	err := d.db.QueryRow(`
 SELECT u.id, u.username FROM users u WHERE u.username = ?
 UNION
-SELECT u.id, u.username FROM users u JOIN aliases al ON al.mainname = u.username WHERE al.aliasname = ?
+SELECT u.id, u.username FROM users u JOIN aliases al ON al.mainname = u.username WHERE al.aliasname = ? AND (al.expires_at = 0 OR al.expires_at > ?)
 UNION
 SELECT u.id, u.username FROM users u JOIN altnames a ON a.user_id = u.id WHERE a.altname = ?
-LIMIT 1`, login, login, login).Scan(&id, &username)
+LIMIT 1`, login, login, time.Now().Unix(), login).Scan(&id, &username)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, "", false, nil
 	}
@@ -518,13 +518,14 @@ func (d *SQLDirectory) directIdentities(id int64, username string) (out []string
 	rows, err := d.db.Query(`
 SELECT aliasname FROM aliases
  WHERE mainname = ?
+   AND (expires_at = 0 OR expires_at > ?)
    AND (LOCATE('@', aliasname) = 0
         OR SUBSTRING_INDEX(aliasname, '@', -1) IN (SELECT domainname FROM domains))
 UNION
 SELECT altname FROM altnames
  WHERE user_id = ?
    AND (LOCATE('@', altname) = 0
-        OR SUBSTRING_INDEX(altname, '@', -1) IN (SELECT domainname FROM domains))`, username, id)
+        OR SUBSTRING_INDEX(altname, '@', -1) IN (SELECT domainname FROM domains))`, username, time.Now().Unix(), id)
 	if err != nil {
 		return nil, err
 	}
@@ -2072,8 +2073,8 @@ func (d *SQLDirectory) SetAltnames(username string, altnames []string) (existed 
 // whose mainname is the user), ordered, for the admin detail view.
 func (d *SQLDirectory) ListAliasesFor(username string) (out []string, err error) {
 	rows, err := d.db.Query(
-		`SELECT aliasname FROM aliases WHERE mainname = ? ORDER BY aliasname`,
-		strings.ToLower(strings.TrimSpace(username)))
+		`SELECT aliasname FROM aliases WHERE mainname = ? AND (expires_at = 0 OR expires_at > ?) ORDER BY aliasname`,
+		strings.ToLower(strings.TrimSpace(username)), time.Now().Unix())
 	if err != nil {
 		return nil, err
 	}
@@ -2185,8 +2186,8 @@ SELECT f.forward_type, f.destination, f.expires_at, f.note, f.created_by, f.upda
  WHERE f.username = (
    SELECT u.username FROM users u WHERE u.username = ?
    UNION SELECT u.username FROM users u JOIN altnames a ON a.user_id = u.id WHERE a.altname = ?
-   UNION SELECT u.username FROM users u JOIN aliases al ON al.mainname = u.username WHERE al.aliasname = ?
-   LIMIT 1)`, addr, addr, addr).Scan(&fi.Type, &fi.Destination, &fi.ExpiresAt, &fi.Note, &fi.CreatedBy, &fi.UpdatedAt)
+   UNION SELECT u.username FROM users u JOIN aliases al ON al.mainname = u.username WHERE al.aliasname = ? AND (al.expires_at = 0 OR al.expires_at > ?)
+   LIMIT 1)`, addr, addr, addr, time.Now().Unix()).Scan(&fi.Type, &fi.Destination, &fi.ExpiresAt, &fi.Note, &fi.CreatedBy, &fi.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		if rewritten, ok, rErr := d.rewriteDomainAlias(addr); rErr == nil && ok {
 			return d.GetForward(rewritten)
@@ -2311,15 +2312,7 @@ func writeUserProperties(tx *sql.Tx, id int64, props map[uint32]string) error {
 // checkAlias rejects: the row is both an inbound route and a send-as identity, so
 // an unusable one is never merely inert.
 func (d *SQLDirectory) CreateAlias(aliasname, mainname string) error {
-	alias := strings.ToLower(strings.TrimSpace(aliasname))
-	main := strings.ToLower(strings.TrimSpace(mainname))
-	if err := checkAlias(d.db, alias, main); err != nil {
-		return err
-	}
-	if res, err := d.db.Exec(`INSERT INTO aliases (aliasname, mainname) VALUES (?, ?)`, alias, main); err != nil || res == nil {
-		return err
-	}
-	return nil
+	return d.CreateAliasWithExpiry(aliasname, mainname, 0)
 }
 
 // DeleteAlias removes an alias mapping by its alias address.
@@ -2336,23 +2329,25 @@ func (d *SQLDirectory) DeleteAlias(aliasname string) (bool, error) {
 	return n > 0, nil
 }
 
-// AliasInfo is an alias address and the primary address it forwards to.
+// AliasInfo is an alias address, the primary address it forwards to, and its optional Unix expiry.
 type AliasInfo struct {
-	ID    int64
-	Alias string
-	Main  string
+	ID        int64
+	Alias     string
+	Main      string
+	ExpiresAt int64
 }
 
-// ListAliases returns every alias, ordered by alias address, for the admin API.
+// ListAliases returns every active alias, ordered by alias address, for the admin API.
 func (d *SQLDirectory) ListAliases() (out []AliasInfo, err error) {
-	rows, err := d.db.Query(`SELECT id, aliasname, mainname FROM aliases ORDER BY aliasname`)
+	out = []AliasInfo{}
+	rows, err := d.db.Query(`SELECT id, aliasname, mainname, expires_at FROM aliases WHERE expires_at = 0 OR expires_at > ? ORDER BY aliasname`, time.Now().Unix())
 	if err != nil {
 		return nil, err
 	}
 	defer closeRows(rows, &err)
 	for rows.Next() {
 		var ai AliasInfo
-		if err := rows.Scan(&ai.ID, &ai.Alias, &ai.Main); err != nil {
+		if err := rows.Scan(&ai.ID, &ai.Alias, &ai.Main, &ai.ExpiresAt); err != nil {
 			return nil, err
 		}
 		out = append(out, ai)

@@ -614,9 +614,10 @@ SELECT a.mainname, a.aliasname
   JOIN users u ON a.mainname = u.username
   JOIN domains d ON u.domain_id = d.id
  WHERE d.domain_status = 0
+   AND (a.expires_at = 0 OR a.expires_at > ?)
    AND ` + scopeSQL + `
  ORDER BY a.aliasname`
-	rows, err := d.db.Query(q, scopeArg)
+	rows, err := d.db.Query(q, time.Now().Unix(), scopeArg)
 	if err != nil {
 		return err
 	}

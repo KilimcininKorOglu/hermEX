@@ -313,6 +313,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/v1/masked-emails/{id}", s.handleUpdateMaskedEmail)
 	mux.HandleFunc("DELETE /api/v1/masked-emails/{id}", s.handleDeleteMaskedEmail)
 
+	// Self-service alias requests routed through DomainAdmin/SystemAdmin approval.
+	mux.HandleFunc("GET /api/v1/alias-requests", s.handleListAliasRequests)
+	mux.HandleFunc("POST /api/v1/alias-requests", s.handleCreateAliasRequest)
+	mux.HandleFunc("DELETE /api/v1/alias-requests/{id}", s.handleCancelAliasRequest)
+
 	// Central signatures preview and Mail Merge batch jobs.
 	mux.HandleFunc("GET /api/v1/signatures/central-preview", s.handleCentralSignaturePreview)
 	mux.HandleFunc("GET /api/v1/mail-merge/settings", s.handleMailMergeSettings)

@@ -269,7 +269,7 @@ func (d *SQLDirectory) IsMailboxUnderLitigationHold(addressOrUsername string, no
 
 func (d *SQLDirectory) resolveAliasMainname(address string) (string, bool, error) {
 	var mainname string
-	err := d.db.QueryRow(`SELECT mainname FROM aliases WHERE aliasname = ?`, address).Scan(&mainname)
+	err := d.db.QueryRow(`SELECT mainname FROM aliases WHERE aliasname = ? AND (expires_at = 0 OR expires_at > ?)`, address, time.Now().Unix()).Scan(&mainname)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}

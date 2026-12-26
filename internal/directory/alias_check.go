@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // An alias is not merely a second inbound route. resolve() matches an address
@@ -104,13 +105,14 @@ func checkAltnameInOrg(q rowQuerier, altname, main string) error {
 // existing address silently makes BOTH unreachable. The account stops receiving
 // mail and stops being able to sign in, with nothing to point at as the cause.
 func checkAliasFree(q rowQuerier, alias string) error {
+	now := time.Now().Unix()
 	var kind string
 	err := q.QueryRow(`
 SELECT 'an account' FROM users WHERE username = ?
 UNION
 SELECT 'an alternative name' FROM altnames WHERE altname = ?
 UNION
-SELECT 'another alias' FROM aliases WHERE aliasname = ?
+SELECT 'another alias' FROM aliases WHERE aliasname = ? AND (expires_at = 0 OR expires_at > ?)
 UNION
 SELECT 'a masked email' FROM masked_emails WHERE email = ?
 UNION
@@ -119,7 +121,7 @@ UNION
 SELECT 'a public folder address' FROM public_folder_mail_configs WHERE primary_email = ?
 UNION
 SELECT 'a public folder alias' FROM public_folder_mail_aliases WHERE address = ?
-LIMIT 1`, alias, alias, alias, alias, alias, alias, alias).Scan(&kind)
+LIMIT 1`, alias, alias, alias, now, alias, alias, alias, alias).Scan(&kind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -135,11 +137,12 @@ LIMIT 1`, alias, alias, alias, alias, alias, alias, alias).Scan(&kind)
 // Two account rows are kept apart by the username UNIQUE key, so that case keeps
 // its own duplicate-key error.
 func checkAddressUnclaimed(q rowQuerier, addr string) error {
+	now := time.Now().Unix()
 	var kind string
 	err := q.QueryRow(`
 SELECT 'an alternative name' FROM altnames WHERE altname = ?
 UNION
-SELECT 'an alias' FROM aliases WHERE aliasname = ?
+SELECT 'an alias' FROM aliases WHERE aliasname = ? AND (expires_at = 0 OR expires_at > ?)
 UNION
 SELECT 'a masked email' FROM masked_emails WHERE email = ?
 UNION
@@ -148,7 +151,7 @@ UNION
 SELECT 'a public folder address' FROM public_folder_mail_configs WHERE primary_email = ?
 UNION
 SELECT 'a public folder alias' FROM public_folder_mail_aliases WHERE address = ?
-LIMIT 1`, addr, addr, addr, addr, addr, addr).Scan(&kind)
+LIMIT 1`, addr, addr, now, addr, addr, addr, addr).Scan(&kind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}

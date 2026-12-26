@@ -92,6 +92,9 @@ func runExpiringGrantsTick(ctx context.Context, srv *admin.Server, dir *director
 	defer release()
 	if err := lifecycle.Contain(func() error {
 		_, sErr := srv.RunExpiringGrantsSweep(ctx, now, 200)
+		if _, aErr := dir.SweepExpiredAliases(now); aErr != nil && logger != nil {
+			logger.Warn(logging.Admin, "alias_requests.sweep_failed", logging.Fields{"err": aErr.Error()})
+		}
 		return sErr
 	}); err != nil && logger != nil {
 		logger.Warn(logging.Admin, "expiring_grants.sweep_failed", logging.Fields{"err": err.Error()})

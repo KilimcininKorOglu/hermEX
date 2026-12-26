@@ -173,6 +173,8 @@ func (s *Server) canApproveRequestRole(userID int64, req directory.ApprovalReque
 		return s.hasNamedPerm(userID, directory.PermComplianceAdmin)
 	case directory.ApprovalActionLitigationHoldRemove:
 		return s.canApproveHoldRemoval(userID, req)
+	case directory.ApprovalActionAliasCreate:
+		return s.canApproveAliasCreate(userID, req)
 	default:
 		return false
 	}

@@ -590,6 +590,41 @@ export interface MaskedEmailsResponse {
   items: MaskedEmailItem[]
 }
 
+export interface AliasItem {
+  id: number
+  alias: string
+  expiresAt: number
+}
+
+export interface AliasRequestItem {
+  id: number
+  alias: string
+  reason: string
+  status: string
+  durationDays: number
+  decisionNote: string
+  errorText: string
+  createdAt: number
+  expiresAt: number
+  decidedAt: number
+}
+
+export interface AliasRequestsResponse {
+  enabled: boolean
+  allowTemporary: boolean
+  maxPendingPerUser: number
+  maxTemporaryDays: number
+  domains: string[]
+  aliases: AliasItem[]
+  requests: AliasRequestItem[]
+}
+
+export interface AliasRequestCreateInput {
+  alias: string
+  reason: string
+  durationDays: number
+}
+
 export interface MaskedEmailCreateInput {
   domain?: string
   prefix?: string
@@ -3832,6 +3867,19 @@ class API {
 
   async deleteMaskedEmail(id: string): Promise<MaskedEmailItem> {
     return this.delete<MaskedEmailItem>(`/masked-emails/${encodeURIComponent(id)}`)
+  }
+
+  // Self-service Alias Requests
+  async getAliasRequests(): Promise<AliasRequestsResponse> {
+    return this.get<AliasRequestsResponse>('/alias-requests')
+  }
+
+  async createAliasRequest(req: AliasRequestCreateInput): Promise<AliasRequestItem> {
+    return this.post<AliasRequestItem>('/alias-requests', req)
+  }
+
+  async cancelAliasRequest(id: number): Promise<AliasRequestItem> {
+    return this.delete<AliasRequestItem>(`/alias-requests/${encodeURIComponent(String(id))}`)
   }
 
   // Central signatures preview & Mail Merge

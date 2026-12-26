@@ -124,7 +124,7 @@ func ApprovalSettingKey(action string) string {
 	return norm
 }
 
-// ValidApprovalAction reports whether action is one of the supported dual-control actions.
+// ValidApprovalAction reports whether action is one of the supported approval actions.
 func ValidApprovalAction(action string) bool {
 	switch strings.ToLower(strings.TrimSpace(action)) {
 	case ApprovalActionEDiscoveryExport,
@@ -132,7 +132,8 @@ func ValidApprovalAction(action string) bool {
 		ApprovalActionSystemAdminGrant,
 		ApprovalActionDomainDelete,
 		ApprovalActionArchivePurge,
-		ApprovalActionLitigationHoldRemove:
+		ApprovalActionLitigationHoldRemove,
+		ApprovalActionAliasCreate:
 		return true
 	default:
 		return false

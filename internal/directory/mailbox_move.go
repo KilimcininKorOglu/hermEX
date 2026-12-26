@@ -104,11 +104,11 @@ func (d *SQLDirectory) isAddressLockedAt(addr string, now int64) (bool, error) {
 		  WHERE l.locked_until > ?
 		    AND (
 		      l.username = ?
-		      OR EXISTS (SELECT 1 FROM aliases al WHERE LOWER(al.aliasname) = ? AND LOWER(al.mainname) = l.username)
+		      OR EXISTS (SELECT 1 FROM aliases al WHERE LOWER(al.aliasname) = ? AND LOWER(al.mainname) = l.username AND (al.expires_at = 0 OR al.expires_at > ?))
 		      OR EXISTS (SELECT 1 FROM altnames an JOIN users u ON u.id = an.user_id WHERE LOWER(an.altname) = ? AND LOWER(u.username) = l.username)
 		    )
 		  LIMIT 1`,
-		now, addr, addr, addr,
+		now, addr, addr, now, addr,
 	).Scan(&hit)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil

@@ -66,6 +66,7 @@ func (s *Server) approvalsPageData(r *http.Request, cl claims, notice panelNotic
 	}
 	data["Settings"] = cfg
 	data["Actions"] = buildApprovalActionChecks(cfg.RequiredActions)
+	s.fillAliasRequestSettingsData(data)
 	items, err := st.ListApprovalRequests(directory.ApprovalFilter{Limit: 200})
 	if err != nil {
 		data["RequestsError"] = "approvals.loadFailed"
