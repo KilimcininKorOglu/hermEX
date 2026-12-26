@@ -127,12 +127,21 @@ def admin_req(
         return exc.code, exc.read()
 
 
-def make_opener(insecure: bool) -> urllib.request.OpenerDirector:
+def make_opener(insecure: bool) -> tuple[urllib.request.OpenerDirector, http.cookiejar.CookieJar]:
     ctx = ssl._create_unverified_context() if insecure else ssl.create_default_context()
-    return urllib.request.build_opener(
-        urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
+    jar = http.cookiejar.CookieJar()
+    op = urllib.request.build_opener(
+        urllib.request.HTTPCookieProcessor(jar),
         urllib.request.HTTPSHandler(context=ctx),
     )
+    return op, jar
+
+
+def cookie_val(jar: http.cookiejar.CookieJar, name: str) -> str:
+    for c in jar:
+        if c.name == name:
+            return c.value
+    return ""
 
 
 def search_req(msg_id: int, base_dn: str, scope: int) -> bytes:
@@ -221,13 +230,13 @@ def main() -> int:
     ap.add_argument("--insecure", action="store_true")
     args = ap.parse_args()
 
-    op = make_opener(args.insecure)
-    st, raw = admin_req(op, args.admin_base, "/admin/login", "POST", {"user": args.admin_user, "password": args.admin_pass})
-    tok = json.loads(raw).get("token", "") if st == 200 else ""
-    record("admin_login", st == 200 and bool(tok), f"HTTP {st}")
-    if not tok:
+    op, jar = make_opener(args.insecure)
+    st, raw = admin_req(op, args.admin_base, "/admin/login", "POST", {"login": args.admin_user, "password": args.admin_pass})
+    csrf = cookie_val(jar, "hermex_admin_csrf") if st == 200 else ""
+    record("admin_login", st == 200 and bool(csrf), f"HTTP {st}")
+    if not csrf:
         return 1
-    hdrs = {"Authorization": f"Bearer {tok}"}
+    hdrs = {"X-CSRF-Token": csrf}
 
     st, orig_raw = admin_req(op, args.admin_base, "/admin/ldap-server/settings", hdrs=hdrs)
     orig = json.loads(orig_raw) if st == 200 else {}
