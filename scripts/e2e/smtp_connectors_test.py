@@ -68,6 +68,10 @@ def http_json(
 def check_forged_sender_refused(smtp_host: str, domain: str) -> None:
     try:
         with smtplib.SMTP(smtp_host, 25, timeout=10) as client:
+            ehlo_code, _ = client.ehlo("e2e-check.example")
+            if ehlo_code != 250:
+                record("smtp_forged_hosted_sender_refused", False, f"ehlo={ehlo_code}")
+                return
             code, _ = client.mail(f"spoof@{domain}")
             record("smtp_forged_hosted_sender_refused", code == 550, f"code={code}")
     except Exception as exc:
