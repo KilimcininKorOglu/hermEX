@@ -57,16 +57,66 @@ def req_json(
         return exc.code, {k.lower(): v for k, v in exc.headers.items()}, parsed
 
 
+def req_raw(
+    op: urllib.request.OpenerDirector,
+    base: str,
+    path: str,
+    method: str = "GET",
+    body: dict[str, Any] | None = None,
+    hdrs: dict[str, str] | None = None,
+) -> tuple[int, dict[str, str], bytes]:
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    req = urllib.request.Request(base.rstrip("/") + path, data=data, method=method)
+    if data is not None:
+        req.add_header("Content-Type", "application/json")
+    for k, v in (hdrs or {}).items():
+        req.add_header(k, v)
+    try:
+        with op.open(req, timeout=20) as resp:
+            return resp.status, {k.lower(): v for k, v in resp.headers.items()}, resp.read()
+    except urllib.error.HTTPError as exc:
+        return exc.code, {k.lower(): v for k, v in exc.headers.items()}, exc.read()
+
+
+def parse_sse_or_json(raw: bytes) -> Any:
+    text = raw.decode("utf-8", errors="replace").strip()
+    if not text:
+        return None
+    if text.startswith("{") or text.startswith("["):
+        return json.loads(text)
+    for line in text.splitlines():
+        if line.startswith("data:"):
+            part = line[5:].strip()
+            if part.startswith("{"):
+                return json.loads(part)
+    return text
+
+
 def mcp_call(op: urllib.request.OpenerDirector, base: str, token: str, req_id: int, name: str, args: dict[str, Any]) -> tuple[bool, Any]:
+    hdrs = {"Authorization": f"Bearer {token}", "Accept": "application/json, text/event-stream"}
+    init_payload = {
+        "jsonrpc": "2.0",
+        "id": 0,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-03-26",
+            "capabilities": {},
+            "clientInfo": {"name": "hermex-safety-net-e2e", "version": "1.0"},
+        },
+    }
+    st_i, rh_i, _ = req_raw(op, base, "/admin/mcp", "POST", init_payload, hdrs)
+    if st_i == 200 and rh_i.get("mcp-session-id"):
+        hdrs["Mcp-Session-Id"] = rh_i["mcp-session-id"]
     payload = {
         "jsonrpc": "2.0",
         "id": req_id,
         "method": "tools/call",
         "params": {"name": name, "arguments": args},
     }
-    st, _, obj = req_json(op, base, "/admin/mcp", "POST", payload, {"Authorization": f"Bearer {token}", "Accept": "application/json, text/event-stream"})
+    st, _, raw = req_raw(op, base, "/admin/mcp", "POST", payload, hdrs)
+    obj = parse_sse_or_json(raw) if st == 200 else None
     if st != 200 or not isinstance(obj, dict):
-        return False, obj
+        return False, {"status": st, "body": obj}
     res = obj.get("result") or {}
     if res.get("isError"):
         return False, res
@@ -98,6 +148,8 @@ def main() -> int:
     ap.add_argument("--admin-password", required=True)
     ap.add_argument("--recipient", required=True)
     ap.add_argument("--sender", default="safetynet-e2e@example.com")
+    ap.add_argument("--smtp-user", default="")
+    ap.add_argument("--smtp-password", default="")
     ap.add_argument("--insecure", action="store_true")
     args = ap.parse_args()
 
@@ -119,10 +171,10 @@ def main() -> int:
     tok_id = 0
     entry_id = 0
     try:
-        st_tok, _, tok_obj = req_json(op, args.admin_url, "/admin/mcp-tokens", "POST", {"name": f"e2e-sn-{uuid.uuid4().hex[:6]}", "scope": "read_write"}, hdrs)
+        st_tok, _, tok_obj = req_json(op, args.admin_url, "/admin/mcp-tokens", "POST", {"name": f"e2e-sn-{uuid.uuid4().hex[:6]}", "scope": "read_write", "expires_days": 1}, hdrs)
         tok = str((tok_obj or {}).get("token", ""))
-        tok_id = int((tok_obj or {}).get("id", 0) or 0)
-        record("SafetyNet_mcp_token", st_tok == 201 and bool(tok), f"id={tok_id}")
+        tok_id = int(((tok_obj or {}).get("info") or {}).get("id", 0) or (tok_obj or {}).get("id", 0) or 0)
+        record("SafetyNet_mcp_token", st_tok in (200, 201) and bool(tok) and tok_id > 0, f"status={st_tok} id={tok_id}")
 
         marker = uuid.uuid4().hex[:10]
         msg_id = f"<sn-{marker}@hermex.e2e>"
@@ -136,8 +188,11 @@ def main() -> int:
         )
         with smtplib.SMTP(args.smtp_host, args.smtp_port, timeout=15) as smtp:
             smtp.ehlo("e2e.hermesdns.com")
-            if args.smtp_port == 25 and smtp.has_extn("STARTTLS"):
+            if smtp.has_extn("STARTTLS"):
                 smtp.starttls(context=ctx)
+                smtp.ehlo("e2e.hermesdns.com")
+            if args.smtp_user and args.smtp_password:
+                smtp.login(args.smtp_user, args.smtp_password)
             smtp.sendmail(args.sender, [args.recipient], raw_msg)
         record("SafetyNet_smtp_delivered", True, msg_id)
 

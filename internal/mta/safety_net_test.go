@@ -62,3 +62,13 @@ func TestSafetyNetCaptureAndReplayDedup(t *testing.T) {
 		t.Fatalf("expected disabled capture to be skipped, got %d", len(store.records))
 	}
 }
+
+func TestEnableSafetyNetRejectsTypedNilSpool(t *testing.T) {
+	var nilSpool *relay.Spool
+	EnableSafetyNet(nilSpool, 0, nil)
+	t.Cleanup(DisableSafetyNet)
+	if safetyNetRT.Load() != nil {
+		t.Fatal("expected typed-nil *relay.Spool to leave safetyNetRT nil")
+	}
+	CaptureLocalSafetyNet("a@one.test", "b@one.test", []byte("From: a@one.test\r\n\r\nhi\r\n"), time.Now().UTC())
+}

@@ -195,7 +195,6 @@ func (d *mtaDaemon) wireDelivery() {
 	mta.EnableAntiBEC(d.dir, d.logger)
 	mta.EnablePriorityLanes(d.dir, d.logger)
 	mta.EnableMessageTrace(d.dir, d.cfg.NodeIDValue(), "smtp", d.logger)
-	mta.EnableSafetyNet(d.spool, d.cfg.NodeIDValue(), d.logger)
 	mta.EnableSieve(d.dir, d.logger)
 
 	if mErr := mta.MigrateLegacySharedFiles(d.dir, d.cfg.DataDir, d.logger); mErr != nil {
@@ -219,6 +218,7 @@ func (d *mtaDaemon) wireDelivery() {
 	// drains it, so its maintenance failures are recorded here.
 	spool.Logger = d.logger
 	d.spool = spool
+	mta.EnableSafetyNet(d.spool, d.cfg.NodeIDValue(), d.logger)
 	mta.SetVERPDelivery(d.dir, d.spool)
 	mta.EnableSMIMELifecycle(d.dir, d.dir, []byte(d.cfg.WebmailSecret), d.logger)
 	fwd, err := newForwarding(d.cfg, d.dir, d.logger)

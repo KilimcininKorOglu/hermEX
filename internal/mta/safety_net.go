@@ -1,6 +1,7 @@
 package mta
 
 import (
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -46,9 +47,17 @@ func DefaultSafetyNetPolicy() SafetyNetPolicy {
 	}
 }
 
+func isNilSafetyNetStore(store SafetyNetStore) bool {
+	if store == nil {
+		return true
+	}
+	v := reflect.ValueOf(store)
+	return (v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface) && v.IsNil()
+}
+
 // EnableSafetyNet installs the shared Safety Net store for local and relay captures.
 func EnableSafetyNet(store SafetyNetStore, nodeID int, logger *logging.Logger) {
-	if store == nil {
+	if isNilSafetyNetStore(store) {
 		safetyNetRT.Store(nil)
 		return
 	}
