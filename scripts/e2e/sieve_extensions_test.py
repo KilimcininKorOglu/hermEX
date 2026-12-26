@@ -82,6 +82,8 @@ def check_managesieve(host: str, port: int, user: str, password: str, insecure: 
             return
         with ctx.wrap_socket(raw_sock, server_hostname=host) as tls_sock:
             tf = tls_sock.makefile("rwb")
+            post_tls_banner = read_ms_response(tf)
+            record("ManageSieve_post_TLS_banner", bool(post_tls_banner and post_tls_banner[-1].startswith("OK")), str(post_tls_banner[-1:] if post_tls_banner else []))
             auth_b64 = base64.b64encode(f"\x00{user}\x00{password}".encode("utf-8")).decode("ascii")
             tf.write(f'AUTHENTICATE "PLAIN" "{auth_b64}"\r\n'.encode("ascii"))
             tf.flush()
