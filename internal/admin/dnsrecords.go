@@ -17,6 +17,7 @@ type DomainDNSOptions struct {
 	WKDEnabled          bool
 	HKPEnabled          bool
 	DANEEnabled         bool
+	LDAPSRVEnabled      bool
 	TLSAValue           string
 	EgressIPs           []directory.EgressIP
 	ACMEChallengeTarget string
@@ -203,6 +204,18 @@ func appendOptionalFeatureDNS(recs []PrescribedRecord, domain, hostname string, 
 			Label: "OpenPGP HKP SRV", Name: "_hkp._tcp." + domain, Type: "SRV", Value: "0 1 443 " + hostname,
 			Note: "Advertises the read-only OpenPGP HTTP Keyserver Protocol (HKP) endpoint at /pks/lookup and /.well-known/pks/lookup (draft-shaw-openpgp-hkp-00 §7).",
 		})
+	}
+	if opts.LDAPSRVEnabled {
+		recs = append(recs,
+			PrescribedRecord{
+				Label: "LDAP SRV", Name: "_ldap._tcp." + domain, Type: "SRV", Value: "0 0 389 " + hostname,
+				Note: "Lets PBX, IP phones, and printers discover the read-only LDAPv3 (StartTLS) directory server for this domain (RFC 2782).",
+			},
+			PrescribedRecord{
+				Label: "LDAPS SRV", Name: "_ldaps._tcp." + domain, Type: "SRV", Value: "0 0 636 " + hostname,
+				Note: "Lets clients discover the read-only LDAPS (implicit TLS) directory server for this domain (RFC 2782).",
+			},
+		)
 	}
 	if opts.DANEEnabled {
 		recs = append(recs, prescribeDANERecords(hostname, opts.TLSAValue)...)

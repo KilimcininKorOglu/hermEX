@@ -33,11 +33,11 @@ var ErrInvalidConditionalAccessPolicy = errors.New("directory: invalid condition
 var ErrTooManyConditionalAccessPolicies = errors.New("directory: too many conditional access policies")
 
 var allCAProtocols = []string{
-	"webmail", "admin", "imap", "pop3", "smtp", "eas", "ews", "mapi", "dav", "jmap", "sieve",
+	"webmail", "admin", "imap", "pop3", "smtp", "eas", "ews", "mapi", "dav", "jmap", "sieve", "ldap",
 }
 
 var clientCAProtocols = []string{
-	"imap", "pop3", "smtp", "eas", "ews", "mapi", "dav", "jmap", "sieve",
+	"imap", "pop3", "smtp", "eas", "ews", "mapi", "dav", "jmap", "sieve", "ldap",
 }
 
 // ConditionalAccessPolicy defines one org-, domain-, or group-scoped access rule.

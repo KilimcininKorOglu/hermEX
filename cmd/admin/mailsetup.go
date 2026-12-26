@@ -269,6 +269,19 @@ func domainDANEEnabled(d mailSetupDir, domain string) bool {
 	return false
 }
 
+func domainLDAPSRVEnabled(d mailSetupDir, domain string) bool {
+	domains, listErr := d.ListDomains()
+	if listErr != nil {
+		return false
+	}
+	for idx := range domains {
+		if strings.EqualFold(domains[idx].Name, domain) {
+			return domains[idx].LDAPSRVEnabled
+		}
+	}
+	return false
+}
+
 func dkimRecordPair(d mailSetupDir, domain string) (string, string, error) {
 	info, found, err := d.GetDKIMKeyInfo(domain)
 	if err != nil {
@@ -316,6 +329,7 @@ func writeDNSRecordsWithCert(w io.Writer, d mailSetupDir, domain, hostname, tlsC
 			WKDEnabled:          domainWKDEnabled,
 			HKPEnabled:          domainHKPEnabled(d, domain),
 			DANEEnabled:         domainDANEEnabled(d, domain),
+			LDAPSRVEnabled:      domainLDAPSRVEnabled(d, domain),
 			TLSAValue:           admin.ComputeServerTLSA(d, hostname, tlsCertFile),
 			EgressIPs:           resolveCLIDomainEgressIPs(d, domain),
 			ACMEChallengeTarget: resolveCLIACMEChallengeTarget(d, domain),

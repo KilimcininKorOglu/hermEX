@@ -206,7 +206,7 @@ func (s *Server) handleUIDomainDetail(w http.ResponseWriter, r *http.Request) {
 	maps.Copy(data, s.dkimData(dd.Name))
 	s.addDomainGateway(data, failed, dd.Name)
 	s.addDomainEgress(data, failed, dd)
-	s.addDomainDNSRecords(data, dd.Name, dd.MTASTSEnabled, dd.WKDEnabled, dd.HKPEnabled, dd.DANEEnabled)
+	s.addDomainDNSRecords(data, dd.Name, dd.MTASTSEnabled, dd.WKDEnabled, dd.HKPEnabled, dd.DANEEnabled, dd.LDAPSRVEnabled)
 	s.addDomainAliasesData(data, id)
 	s.render(w, r, "domain_detail.html", data)
 }
@@ -311,7 +311,7 @@ func (s *Server) addDomainPolicies(data map[string]any, failed readFailures, dd 
 // the MTA-STS/TLSRPT records when publishing is enabled globally and for this domain.
 // When either input could not be read no list is built, because it would tell the
 // owner to generate a key that may exist, or leave out the MTA-STS records the domain needs.
-func (s *Server) addDomainDNSRecords(data map[string]any, domain string, domainSTSEnabled, domainWKDEnabled, domainHKPEnabled, domainDANEEnabled bool) {
+func (s *Server) addDomainDNSRecords(data map[string]any, domain string, domainSTSEnabled, domainWKDEnabled, domainHKPEnabled, domainDANEEnabled, domainLDAPSRVEnabled bool) {
 	sts, stsFound, err := s.dir.GetMTASTSSettings()
 	if !stsFound {
 		sts = directory.MTASTSSettings{}
@@ -339,6 +339,7 @@ func (s *Server) addDomainDNSRecords(data map[string]any, domain string, domainS
 			WKDEnabled:          domainWKDEnabled,
 			HKPEnabled:          domainHKPEnabled,
 			DANEEnabled:         domainDANEEnabled,
+			LDAPSRVEnabled:      domainLDAPSRVEnabled,
 			TLSAValue:           ComputeServerTLSA(s.dir, s.paths.ServerHostname(), ""),
 			EgressIPs:           s.domainEgressIPs(domain),
 			ACMEChallengeTarget: s.acmeChallengeTargetForDomain(domain),
@@ -425,6 +426,7 @@ func domainFormHomeserver(current int, sysAdmin bool, r *http.Request) int {
 
 func buildUIDomainUpdate(r *http.Request, hs int, sieveMode string, defaultPrio *int) directory.DomainUpdate {
 	mcEnabled := formChecked(r, "mobileconfigEnabled")
+	ldapSRV := formChecked(r, "ldapSrvEnabled")
 	return directory.DomainUpdate{
 		Status:               formInt(r, "status"),
 		Homeserver:           hs,
@@ -439,6 +441,7 @@ func buildUIDomainUpdate(r *http.Request, hs int, sieveMode string, defaultPrio 
 		AutocryptEnabled:     formChecked(r, "autocryptEnabled"),
 		HKPEnabled:           formChecked(r, "hkpEnabled"),
 		DANEEnabled:          formChecked(r, "daneEnabled"),
+		LDAPSRVEnabled:       &ldapSRV,
 		MobileConfigEnabled:  &mcEnabled,
 		SieveRuleMode:        sieveMode,
 		DefaultRelayPriority: defaultPrio,

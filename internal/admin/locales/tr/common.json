@@ -225,6 +225,8 @@
     "ldapConnections": "Dizin bağlantıları",
     "ldapConnection": "Dizin bağlantısı",
     "ldapBindings": "Bağlı alan adları",
+    "ldapServerSettings": "LDAP sunucu ayarları",
+    "ldapServiceBinds": "LDAP servis bind hesapları",
     "oauthProviders": "OAuth2 sağlayıcıları",
     "oauthProvider": "OAuth2 sağlayıcısı",
     "oauthBindings": "Alan adı OAuth2 bağlantıları",

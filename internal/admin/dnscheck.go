@@ -32,6 +32,7 @@ type DomainCheckOptions struct {
 	WKDEnabled          bool
 	HKPEnabled          bool
 	DANEEnabled         bool
+	LDAPSRVEnabled      bool
 	ExpectedTLSA        string
 	EgressIPs           []directory.EgressIP
 	DNSBLStatuses       map[string]directory.DNSBLIPStatus
@@ -105,6 +106,7 @@ func checkDomainDNSWithOptions(ctx context.Context, r dnsResolver, domain, hostn
 	c.checkMTASTS(opts.MTASTSEnabled)
 	c.checkWKD(opts.WKDEnabled)
 	c.checkHKP(opts.HKPEnabled)
+	c.checkLDAPSRV(opts.LDAPSRVEnabled)
 	c.checkDANE(hostname, opts.ExpectedTLSA, opts.DANEEnabled)
 	c.checkEgress(opts.EgressIPs, opts.DNSBLStatuses)
 	c.checkACMEDNS01(opts.ACMEChallengeTarget)
@@ -279,6 +281,14 @@ func (c *dnsChecker) checkHKP(enabled bool) {
 		return
 	}
 	c.srv("OpenPGP HKP SRV", "hkp", "_hkp._tcp → ", "no _hkp._tcp SRV record")
+}
+
+func (c *dnsChecker) checkLDAPSRV(enabled bool) {
+	if !enabled {
+		return
+	}
+	c.srv("LDAP SRV", "ldap", "_ldap._tcp → ", "no _ldap._tcp SRV record")
+	c.srv("LDAPS SRV", "ldaps", "_ldaps._tcp → ", "no _ldaps._tcp SRV record")
 }
 
 func (c *dnsChecker) checkDANE(hostname, expectedTLSA string, enabled bool) {
@@ -539,51 +549,40 @@ func findTXT(records []string, prefix string) string {
 
 // resolveDomainName maps the route's domain id to its name, writing the matching
 // error response and returning ok=false when the id is bad or unknown.
-func (s *Server) resolveDomainDetail(w http.ResponseWriter, r *http.Request) (domainName string, wkdEnabled, hkpEnabled, daneEnabled bool, ok bool) {
+func (s *Server) resolveDomainDetail(w http.ResponseWriter, r *http.Request) (directory.DomainDetail, bool) {
 	id, err := strconv.ParseInt(r.PathValue("domainID"), 10, 64)
 	if err != nil {
 		http.Error(w, "invalid domain id", http.StatusBadRequest)
-		return "", false, false, false, false
+		return directory.DomainDetail{}, false
 	}
 	dd, found, err := s.dir.GetDomain(id)
 	if err != nil {
 		s.fail(w, "server error", err, http.StatusInternalServerError)
-		return "", false, false, false, false
+		return directory.DomainDetail{}, false
 	}
 	if !found {
 		http.Error(w, "no such domain", http.StatusNotFound)
-		return "", false, false, false, false
+		return directory.DomainDetail{}, false
 	}
-	return dd.Name, dd.WKDEnabled, dd.HKPEnabled, dd.DANEEnabled, true
+	return dd, true
 }
 
 // handleGetDomainDNS runs the DNS health check for a domain and returns the report
 // as JSON (system administrators only).
 func (s *Server) handleGetDomainDNS(w http.ResponseWriter, r *http.Request) {
-	name, wkdEnabled, hkpEnabled, daneEnabled, ok := s.resolveDomainDetail(w, r)
+	dd, ok := s.resolveDomainDetail(w, r)
 	if !ok {
 		return
 	}
-	selector, err := s.dkimSelectorOf(name)
+	selector, err := s.dkimSelectorOf(dd.Name)
 	if err != nil {
 		s.fail(w, "could not read the DKIM key", err, http.StatusInternalServerError)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	opts := DomainCheckOptions{
-		MTASTSEnabled:       s.mtaSTSEnabled(),
-		WKDEnabled:          wkdEnabled,
-		HKPEnabled:          hkpEnabled,
-		DANEEnabled:         daneEnabled,
-		ExpectedTLSA:        ComputeServerTLSA(s.dir, s.paths.ServerHostname(), ""),
-		EgressIPs:           s.domainEgressIPs(name),
-		DNSBLStatuses:       s.dnsblStatusMap(),
-		ACMEChallengeTarget: s.acmeChallengeTargetForDomain(name),
-		ExtraDKIMKeys:       s.extraDKIMKeys(name),
-		WildcardSubdomainMX: s.wildcardSubdomainMXEnabled(name),
-	}
-	writeJSON(w, checkDomainDNSWithOptions(ctx, s.resolver, name, s.paths.ServerHostname(), selector, opts))
+	opts := s.buildDomainCheckOpts(dd)
+	writeJSON(w, checkDomainDNSWithOptions(ctx, s.resolver, dd.Name, s.paths.ServerHostname(), selector, opts))
 }
 
 // handleUIDomainDNS runs the DNS health check and returns the report partial for
@@ -592,30 +591,35 @@ func (s *Server) handleUIDomainDNS(w http.ResponseWriter, r *http.Request) {
 	if !s.uiRequireSystemPage(w, r) {
 		return
 	}
-	name, wkdEnabled, hkpEnabled, daneEnabled, ok := s.resolveDomainDetail(w, r)
+	dd, ok := s.resolveDomainDetail(w, r)
 	if !ok {
 		return
 	}
-	selector, err := s.dkimSelectorOf(name)
+	selector, err := s.dkimSelectorOf(dd.Name)
 	if err != nil {
 		s.render(w, r, "notice", s.failNotice("dnsReport.dkimUnread", err))
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	opts := DomainCheckOptions{
+	opts := s.buildDomainCheckOpts(dd)
+	s.render(w, r, "dns-report", checkDomainDNSWithOptions(ctx, s.resolver, dd.Name, s.paths.ServerHostname(), selector, opts))
+}
+
+func (s *Server) buildDomainCheckOpts(dd directory.DomainDetail) DomainCheckOptions {
+	return DomainCheckOptions{
 		MTASTSEnabled:       s.mtaSTSEnabled(),
-		WKDEnabled:          wkdEnabled,
-		HKPEnabled:          hkpEnabled,
-		DANEEnabled:         daneEnabled,
+		WKDEnabled:          dd.WKDEnabled,
+		HKPEnabled:          dd.HKPEnabled,
+		DANEEnabled:         dd.DANEEnabled,
+		LDAPSRVEnabled:      dd.LDAPSRVEnabled,
 		ExpectedTLSA:        ComputeServerTLSA(s.dir, s.paths.ServerHostname(), ""),
-		EgressIPs:           s.domainEgressIPs(name),
+		EgressIPs:           s.domainEgressIPs(dd.Name),
 		DNSBLStatuses:       s.dnsblStatusMap(),
-		ACMEChallengeTarget: s.acmeChallengeTargetForDomain(name),
-		ExtraDKIMKeys:       s.extraDKIMKeys(name),
-		WildcardSubdomainMX: s.wildcardSubdomainMXEnabled(name),
+		ACMEChallengeTarget: s.acmeChallengeTargetForDomain(dd.Name),
+		ExtraDKIMKeys:       s.extraDKIMKeys(dd.Name),
+		WildcardSubdomainMX: s.wildcardSubdomainMXEnabled(dd.Name),
 	}
-	s.render(w, r, "dns-report", checkDomainDNSWithOptions(ctx, s.resolver, name, s.paths.ServerHostname(), selector, opts))
 }
 
 func (s *Server) extraDKIMKeys(domain string) []directory.DKIMKeyInfo {

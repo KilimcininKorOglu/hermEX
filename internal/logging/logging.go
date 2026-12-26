@@ -70,6 +70,7 @@ const (
 	ActiveSync Subsystem = "activesync"
 	Sieve      Subsystem = "sieve"
 	JMAP       Subsystem = "jmap"
+	LDAP       Subsystem = "ldap"
 	NSPI       Subsystem = "nspi"
 	ROP        Subsystem = "rop"
 	ICS        Subsystem = "ics"

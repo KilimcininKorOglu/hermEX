@@ -618,6 +618,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runIPDefenseToolContracts()
 	env.runSensitivityLabelToolContracts()
 	env.runVERPToolContracts()
+	env.runLDAPServerToolContracts()
 
 	for i := range listRes.Tools {
 		tl := listRes.Tools[i]
@@ -4633,4 +4634,47 @@ func (e *contractEnv) runSieveExtListContracts() {
 		"domain_id": 0, "name": "contract-vip", "members": []string{"vip2@contract.test"},
 	})
 	e.callOK("delete_sieve_ext_list", map[string]any{"domain_id": 0, "name": "contract-vip"})
+}
+
+func (e *contractEnv) runLDAPServerToolContracts() {
+	e.t.Helper()
+	if raw := e.callOK("show_ldap_server_settings", nil); !strings.Contains(raw, `"require_tls":true`) {
+		e.t.Fatalf("show_ldap_server_settings unexpected: %s", raw)
+	}
+	callMustFail(e.t, e.sess, "set_ldap_server_settings", map[string]any{
+		"enabled": true, "require_tls": true, "max_results": 99999, "max_search_seconds": 15,
+	})
+	e.callOK("set_ldap_server_settings", map[string]any{
+		"enabled": true, "require_tls": true, "allow_user_bind": false,
+		"allow_anonymous": false, "max_results": 250, "max_search_seconds": 15,
+	})
+	if raw := e.callOK("list_ldap_server_binds", map[string]any{}); !strings.Contains(raw, `"binds":[]`) {
+		e.t.Fatalf("list_ldap_server_binds empty unexpected: %s", raw)
+	}
+	callMustFail(e.t, e.sess, "create_ldap_server_bind", map[string]any{
+		"name": "bad/name", "domain_id": 0, "enabled": true,
+	})
+	createdRaw := e.callOK("create_ldap_server_bind", map[string]any{
+		"name": "contract-pbx", "domain_id": 0, "description": "PBX",
+		"enabled": true, "include_contacts": true, "include_rooms": true, "include_groups": true,
+	})
+	var created struct {
+		Bind struct {
+			ID int64 `json:"id"`
+		} `json:"bind"`
+		Password string `json:"password"`
+	}
+	if err := json.Unmarshal([]byte(createdRaw), &created); err != nil || created.Bind.ID <= 0 || created.Password == "" {
+		e.t.Fatalf("create_ldap_server_bind decode: raw=%s err=%v", createdRaw, err)
+	}
+	e.callOK("update_ldap_server_bind", map[string]any{
+		"id": created.Bind.ID, "description": "Updated PBX", "enabled": false,
+		"include_contacts": false, "include_rooms": true, "include_groups": true,
+	})
+	e.callOK("rotate_ldap_server_bind", map[string]any{"id": created.Bind.ID})
+	e.callOK("delete_ldap_server_bind", map[string]any{"id": created.Bind.ID})
+	e.callOK("set_ldap_server_settings", map[string]any{
+		"enabled": false, "require_tls": true, "allow_user_bind": false,
+		"allow_anonymous": false, "max_results": 500, "max_search_seconds": 15,
+	})
 }

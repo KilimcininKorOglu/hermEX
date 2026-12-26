@@ -420,6 +420,7 @@ func (s *Server) buildDesiredDNSRecords(dd directory.DomainDetail) ([]dnssync.De
 		WKDEnabled:          dd.WKDEnabled,
 		HKPEnabled:          dd.HKPEnabled,
 		DANEEnabled:         dd.DANEEnabled,
+		LDAPSRVEnabled:      dd.LDAPSRVEnabled,
 		TLSAValue:           ComputeServerTLSA(s.dir, s.paths.ServerHostname(), ""),
 		EgressIPs:           s.domainEgressIPs(dd.Name),
 		ACMEChallengeTarget: s.acmeChallengeTargetForDomain(dd.Name),

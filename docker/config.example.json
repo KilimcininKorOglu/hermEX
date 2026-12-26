@@ -10,6 +10,8 @@
   "dav_addr": ":8080",
   "sieve_addr": ":4190",
   "jmap_addr": ":8080",
+  "ldap_addr": ":389",
+  "ldaps_addr": ":636",
   "gateway_addr": ":8080",
   "gateway_backend_mapi": "http://mapi:8080",
   "gateway_backend_ews": "http://ews:8080",

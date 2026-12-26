@@ -470,6 +470,38 @@ services:
       start_period: 20s
     restart: unless-stopped
 
+  ldap:
+    container_name: hermex-ldap
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    user: "${HERMEX_UID:-65532}:${HERMEX_GID:-65532}"
+    sysctls:
+      - net.ipv4.ip_unprivileged_port_start=0
+    image: hermex-daemon:local
+    build: *hermex-build
+    command: ["/usr/local/bin/hermex-ldap", "-config", "/config/config.json"]
+    volumes:
+      - ./docker-data/mailboxes:/data/mailboxes:ro
+      - ./docker-data/config.json:/config/config.json:ro
+      - ./docker-data/spill/ldap:/data/logspill
+    ports:
+      - "127.0.0.1:8453:389"
+      - "127.0.0.1:8454:636"
+    depends_on:
+      db:
+        condition: service_healthy
+    mem_limit: 256m
+    cpus: "1.0"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/hermex-healthcheck", "http://127.0.0.1:8090/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
+
   # Central push-notification relay. Internal-only: the writer daemons publish
   # mailbox-change wakes here (relayed cross-node via MariaDB notify_events) and
   # the long-poll consumers subscribe over SSE, so no host port is exposed.

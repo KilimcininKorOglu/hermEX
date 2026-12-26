@@ -164,6 +164,10 @@ type fakeDir struct {
 	sieveFound              bool
 	sieveGlobalScripts      []directory.SieveGlobalScript
 	sieveExtLists           []directory.SieveExtList
+	ldapServerSettings      directory.LDAPServerSettings
+	ldapServerSet           bool
+	ldapServiceBinds        []directory.LDAPServiceBind
+	ldapServiceBindSeq      int64
 	jmapSettings            directory.JMAPSettings
 	jmapFound               bool
 	irmSettings             directory.IRMSettings
@@ -1443,6 +1447,100 @@ func (f *fakeDir) DeleteSieveGlobalScript(domainID int64, name string) (bool, er
 	}
 	return false, nil
 }
+func (f *fakeDir) GetLDAPServerSettings() (directory.LDAPServerSettings, bool, error) {
+	if err := f.readErrs["GetLDAPServerSettings"]; err != nil {
+		return directory.LDAPServerSettings{}, false, err
+	}
+	if !f.ldapServerSet {
+		return directory.DefaultLDAPServerSettings(), false, nil
+	}
+	return f.ldapServerSettings, true, nil
+}
+func (f *fakeDir) SetLDAPServerSettings(s directory.LDAPServerSettings) error {
+	if err := directory.ValidateLDAPServerSettings(s); err != nil {
+		return err
+	}
+	f.ldapServerSettings = s
+	f.ldapServerSet = true
+	return nil
+}
+func (f *fakeDir) ListLDAPServiceBinds(orgID, domainID *int64) ([]directory.LDAPServiceBind, error) {
+	if err := f.readErrs["ListLDAPServiceBinds"]; err != nil {
+		return nil, err
+	}
+	out := []directory.LDAPServiceBind{}
+	for _, b := range f.ldapServiceBinds {
+		if orgID != nil && b.OrgID != *orgID {
+			continue
+		}
+		if domainID != nil && b.DomainID != *domainID {
+			continue
+		}
+		out = append(out, b)
+	}
+	return out, nil
+}
+func (f *fakeDir) GetLDAPServiceBind(id int64) (directory.LDAPServiceBind, bool, error) {
+	for _, b := range f.ldapServiceBinds {
+		if b.ID == id {
+			return b, true, nil
+		}
+	}
+	return directory.LDAPServiceBind{}, false, nil
+}
+func (f *fakeDir) CreateLDAPServiceBind(in directory.LDAPServiceBindInput) (directory.LDAPServiceBind, string, error) {
+	if err := directory.ValidateLDAPBindName(in.Name); err != nil {
+		return directory.LDAPServiceBind{}, "", err
+	}
+	f.ldapServiceBindSeq++
+	b := directory.LDAPServiceBind{
+		ID: f.ldapServiceBindSeq, Name: strings.ToLower(strings.TrimSpace(in.Name)),
+		OrgID: in.OrgID, DomainID: in.DomainID,
+		BindDN:      "cn=" + strings.ToLower(strings.TrimSpace(in.Name)) + ",ou=services,dc=hermex",
+		Description: in.Description, Enabled: in.Enabled,
+		IncludeContacts: in.IncludeContacts, IncludeRooms: in.IncludeRooms, IncludeGroups: in.IncludeGroups,
+	}
+	f.ldapServiceBinds = append(f.ldapServiceBinds, b)
+	pw := in.Password
+	if pw == "" {
+		pw = "generated-test-secret"
+	}
+	return b, pw, nil
+}
+func (f *fakeDir) UpdateLDAPServiceBind(id int64, in directory.LDAPServiceBindInput) (directory.LDAPServiceBind, bool, error) {
+	for i := range f.ldapServiceBinds {
+		if f.ldapServiceBinds[i].ID == id {
+			f.ldapServiceBinds[i].Description = in.Description
+			f.ldapServiceBinds[i].Enabled = in.Enabled
+			f.ldapServiceBinds[i].IncludeContacts = in.IncludeContacts
+			f.ldapServiceBinds[i].IncludeRooms = in.IncludeRooms
+			f.ldapServiceBinds[i].IncludeGroups = in.IncludeGroups
+			return f.ldapServiceBinds[i], true, nil
+		}
+	}
+	return directory.LDAPServiceBind{}, false, nil
+}
+func (f *fakeDir) RotateLDAPServiceBindPassword(id int64, newPassword string) (string, bool, error) {
+	for _, b := range f.ldapServiceBinds {
+		if b.ID == id {
+			if newPassword == "" {
+				return "rotated-test-secret", true, nil
+			}
+			return newPassword, true, nil
+		}
+	}
+	return "", false, nil
+}
+func (f *fakeDir) DeleteLDAPServiceBind(id int64) (bool, error) {
+	for i := range f.ldapServiceBinds {
+		if f.ldapServiceBinds[i].ID == id {
+			f.ldapServiceBinds = append(f.ldapServiceBinds[:i], f.ldapServiceBinds[i+1:]...)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (f *fakeDir) ListSieveExtLists(domainID *int64) ([]directory.SieveExtList, error) {
 	if err := f.readErrs["ListSieveExtLists"]; err != nil {
 		return nil, err

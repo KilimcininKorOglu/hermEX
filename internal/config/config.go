@@ -34,6 +34,8 @@ type Config struct {
 	MapiAddr       string   `json:"mapi_addr"`       // MAPI/HTTP (native Outlook) HTTP listen address (default ":8080")
 	SieveAddr      string   `json:"sieve_addr"`      // ManageSieve listen address (default ":4190")
 	JMAPAddr       string   `json:"jmap_addr"`       // JMAP HTTP listen address (default ":8080")
+	LDAPAddr       string   `json:"ldap_addr"`       // Read-only LDAPv3 listen address (default ":389")
+	LDAPSAddr      string   `json:"ldaps_addr"`      // Read-only LDAPS implicit-TLS listen address (e.g. ":636"); empty disables
 	AdminAddr      string   `json:"admin_addr"`      // admin API HTTP listen address (default ":8081")
 	AdminSecret    string   `json:"admin_secret"`    // signing key for admin session tokens; required to serve the admin API
 	KeySecret      string   `json:"key_secret"`      // at-rest wrapping secret for the DKIM and TLS private keys the directory stores; empty falls back to admin_secret, and with neither set those keys are stored unencrypted

@@ -15,6 +15,7 @@
 </section>
 {{end}}
 {{template "ldap-connections-panel" .}}
+{{template "ldap-server-panel" .}}
 </div>
 </main>
 </div>
@@ -61,3 +62,47 @@
 </div>{{end}}
 
 {{define "ldap-status"}}<div id="ldap-status">{{template "notice" .Notice}}</div>{{end}}
+
+{{define "ldap-server-panel"}}<div id="ldap-server-panel" class="stack">
+{{with .LDAPServerNotice}}{{template "notice" .}}{{end}}
+{{if .LDAPCreatedPassword}}<div class="ok"><strong>{{t "ldap.bindSecretOnce"}}</strong> <code>{{.LDAPCreatedBindDN}}</code> / <code>{{.LDAPCreatedPassword}}</code></div>{{end}}
+{{if .System}}
+<section class="card">
+{{template "card-head" (dict "Icon" "server" "Title" "ldap.serverTitle" "Desc" "ldap.serverDesc")}}
+{{if .LDAPServerError}}<p class="error">{{t .LDAPServerError}}</p>{{else}}
+<form class="form-grid" hx-post="/admin/ui/ldap-server/settings" hx-target="#ldap-server-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label class="check"><input type="checkbox" name="ldap_srv_enabled" value="1"{{if .LDAPServer.Enabled}} checked{{end}}> {{t "ldap.serverEnabled"}}</label>
+<label class="check"><input type="checkbox" name="ldap_srv_require_tls" value="1"{{if .LDAPServer.RequireTLS}} checked{{end}}> {{t "ldap.serverRequireTLS"}}</label>
+<label class="check"><input type="checkbox" name="ldap_srv_allow_user_bind" value="1"{{if .LDAPServer.AllowUserBind}} checked{{end}}> {{t "ldap.serverAllowUserBind"}}</label>
+<label class="check"><input type="checkbox" name="ldap_srv_allow_anonymous" value="1"{{if .LDAPServer.AllowAnonymous}} checked{{end}}> {{t "ldap.serverAllowAnonymous"}}</label>
+<label>{{t "ldap.serverMaxResults"}} <input type="number" name="ldap_srv_max_results" value="{{.LDAPServer.MaxResults}}" min="1" max="5000"></label>
+<label>{{t "ldap.serverMaxSeconds"}} <input type="number" name="ldap_srv_max_search_seconds" value="{{.LDAPServer.MaxSearchSeconds}}" min="1" max="120"></label>
+{{if .CanWrite}}<button type="submit">{{t "ldap.serverSave"}}</button>{{end}}
+</form>
+{{end}}
+</section>
+{{end}}
+<section class="card">
+{{template "card-head" (dict "Icon" "shield" "Title" "ldap.bindsTitle" "Desc" "ldap.bindsDesc")}}
+<form class="form-grid" hx-post="/admin/ui/ldap-server/binds" hx-target="#ldap-server-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "ldap.bindName"}} <input type="text" name="bind_name" maxlength="64" required></label>
+<label>{{t "ldap.bindDesc"}} <input type="text" name="bind_description" maxlength="255"></label>
+<label>{{t "ldap.colDomain"}} <select name="bind_domain_id"><option value="0">{{t "ldap.bindScopeAll"}}</option>{{range .LDAPServerDomains}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label>
+<label>{{t "ldap.bindOrg"}} <select name="bind_org_id"><option value="0">{{t "ldap.bindScopeAll"}}</option>{{range .LDAPServerOrgs}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label>
+<label>{{t "ldap.bindPassword"}} <input type="password" name="bind_password" placeholder="{{t "ldap.bindAutoPass"}}" autocomplete="new-password"></label>
+<label class="check"><input type="checkbox" name="bind_enabled" value="1" checked> {{t "ldap.bindEnabled"}}</label>
+<label class="check"><input type="checkbox" name="bind_contacts" value="1" checked> {{t "ldap.bindContacts"}}</label>
+<label class="check"><input type="checkbox" name="bind_rooms" value="1" checked> {{t "ldap.bindRooms"}}</label>
+<label class="check"><input type="checkbox" name="bind_groups" value="1" checked> {{t "ldap.bindGroups"}}</label>
+<button type="submit">{{t "ldap.bindCreate"}}</button>
+</form>
+<table class="grid">
+<thead><tr><th>{{t "ldap.bindName"}}</th><th>{{t "ldap.bindDN"}}</th><th>{{t "ldap.bindEnabled"}}</th><th></th></tr></thead>
+<tbody>
+{{range .LDAPServerBinds}}<tr><td>{{.Name}}</td><td><code>{{.BindDN}}</code></td><td>{{.Enabled}}</td><td><button type="button" hx-post="/admin/ui/ldap-server/binds/{{.ID}}/delete" hx-target="#ldap-server-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>{{t "ldap.bindDelete"}}</button></td></tr>
+{{else}}<tr><td colspan="4" class="empty">{{t (or .LDAPServerBindsError "ldap.noServerBinds")}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+</div>{{end}}

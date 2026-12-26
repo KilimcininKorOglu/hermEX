@@ -73,6 +73,9 @@ func diffDomains(p *Plan, cur, des []DomainSpec) {
 		if desDom.MobileConfigEnabled == nil {
 			desDom.MobileConfigEnabled = c.MobileConfigEnabled
 		}
+		if desDom.LDAPSRVEnabled == nil {
+			desDom.LDAPSRVEnabled = c.LDAPSRVEnabled
+		}
 		if fields := compareStructFields(c, desDom); len(fields) > 0 {
 			recordChange(p, Change{Section: "domains", Key: k, Action: ActionUpdate, Fields: fields})
 		}

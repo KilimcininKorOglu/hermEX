@@ -63,6 +63,7 @@ readonly DAEMONS=(
 	"fetchmail|hermex-fetchmail|||8712"
 	"sieve|hermex-sieve|||8713"
 	"jmap|hermex-jmap|||8714"
+	"ldap|hermex-ldap||bind|8715"
 )
 
 OS_FAMILY="" OS_ID="" OS_CODENAME="" ARCH="" WORK=""
@@ -304,6 +305,8 @@ write_config() {
   "imap_addr": ":143",
   "imaps_addr": ":993",
   "sieve_addr": ":4190",
+  "ldap_addr": ":389",
+  "ldaps_addr": ":636",
   "gateway_addr": ":443",
   "gateway_http_addr": ":80",
   "webmail_addr": "127.0.0.1:8601",
@@ -533,6 +536,17 @@ ensure_sieve_firewall_port() {
 		firewall-cmd -q --reload
 	elif command -v ufw >/dev/null && ufw status | grep -q '^Status: active'; then
 		ufw allow 4190/tcp >/dev/null
+	fi
+}
+
+ensure_ldap_firewall_ports() {
+	if systemctl is-active --quiet firewalld; then
+		firewall-cmd -q --permanent --add-port=389/tcp
+		firewall-cmd -q --permanent --add-port=636/tcp
+		firewall-cmd -q --reload
+	elif command -v ufw >/dev/null && ufw status | grep -q '^Status: active'; then
+		ufw allow 389/tcp >/dev/null
+		ufw allow 636/tcp >/dev/null
 	fi
 }
 
@@ -785,6 +799,8 @@ changed = False
 defaults = {
     "sieve_addr": ":4190",
     "jmap_addr": "127.0.0.1:8609",
+    "ldap_addr": ":389",
+    "ldaps_addr": ":636",
     "gateway_backend_jmap": "https://127.0.0.1:8609",
     "log_database_dsn": "",
     "relay_database_dsn": "",
@@ -798,7 +814,7 @@ for legacy_k in ("mongo_uri", "log_database"):
         cfg.pop(legacy_k, None)
         changed = True
 ha = cfg.setdefault("health_addrs", {})
-for name, addr in (("sieve", "127.0.0.1:8713"), ("jmap", "127.0.0.1:8714")):
+for name, addr in (("sieve", "127.0.0.1:8713"), ("jmap", "127.0.0.1:8714"), ("ldap", "127.0.0.1:8715")):
     if name not in ha:
         ha[name] = addr
         changed = True
@@ -812,6 +828,7 @@ if changed:
 	chmod 0750 "$STATE/backup"
 	write_units
 	ensure_sieve_firewall_port
+	ensure_ldap_firewall_ports
 	# An install made before the journal was kept on disk gets it on its next update.
 	persistent_journal
 	if [[ "$ARG_DRAIN" == "yes" ]]; then

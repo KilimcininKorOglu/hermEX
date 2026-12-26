@@ -1,0 +1,274 @@
+#!/usr/bin/env python3
+"""Live E2E verification for read-only RFC 4511 LDAPv3 / LDAPS GAL export server."""
+
+from __future__ import annotations
+
+import argparse
+import http.cookiejar
+import json
+import socket
+import ssl
+import sys
+import urllib.error
+import urllib.request
+import uuid
+from typing import Any
+
+PASSED = 0
+FAILED = 0
+
+
+def record(name: str, ok: bool, detail: str = "") -> None:
+    global PASSED, FAILED
+    tag = "PASS" if ok else "FAIL"
+    if ok:
+        PASSED += 1
+    else:
+        FAILED += 1
+    print(f"[{tag}] {name}" + (f" -> {detail}" if detail else ""))
+
+
+def ber_len(n: int) -> bytes:
+    if n < 0x80:
+        return bytes([n])
+    raw = n.to_bytes((n.bit_length() + 7) // 8, "big")
+    return bytes([0x80 | len(raw)]) + raw
+
+
+def ber_tlv(tag: int, body: bytes) -> bytes:
+    return bytes([tag]) + ber_len(len(body)) + body
+
+
+def ber_int(val: int) -> bytes:
+    return ber_tlv(0x02, val.to_bytes(max(1, (val.bit_length() + 8) // 8), "big", signed=True))
+
+
+def ber_enum(val: int) -> bytes:
+    return ber_tlv(0x0A, bytes([val]))
+
+
+def ber_str(val: str) -> bytes:
+    return ber_tlv(0x04, val.encode("utf-8"))
+
+
+def ber_msg(msg_id: int, body: bytes) -> bytes:
+    return ber_tlv(0x30, ber_int(msg_id) + body)
+
+
+def read_ber(sock: socket.socket) -> tuple[int, bytes]:
+    tag_b = sock.recv(1)
+    if not tag_b:
+        raise RuntimeError("EOF reading BER tag")
+    first = sock.recv(1)
+    if not first:
+        raise RuntimeError("EOF reading BER len")
+    ln = first[0]
+    if ln & 0x80:
+        n = ln & 0x7F
+        ln_bytes = b""
+        while len(ln_bytes) < n:
+            chunk = sock.recv(n - len(ln_bytes))
+            if not chunk:
+                raise RuntimeError("EOF reading BER long len")
+            ln_bytes += chunk
+        ln = int.from_bytes(ln_bytes, "big")
+    body = b""
+    while len(body) < ln:
+        chunk = sock.recv(ln - len(body))
+        if not chunk:
+            raise RuntimeError("EOF reading BER body")
+        body += chunk
+    return tag_b[0], body
+
+
+def parse_tlv_seq(data: bytes) -> list[tuple[int, bytes]]:
+    out: list[tuple[int, bytes]] = []
+    pos = 0
+    while pos < len(data):
+        tag = data[pos]
+        pos += 1
+        first = data[pos]
+        pos += 1
+        if first & 0x80:
+            n = first & 0x7F
+            ln = int.from_bytes(data[pos : pos + n], "big")
+            pos += n
+        else:
+            ln = first
+        out.append((tag, data[pos : pos + ln]))
+        pos += ln
+    return out
+
+
+def ldap_result_code(body: bytes) -> int:
+    items = parse_tlv_seq(body)
+    op_items = parse_tlv_seq(items[1][1])
+    return int.from_bytes(op_items[0][1], "big", signed=True)
+
+
+def admin_req(
+    op: urllib.request.OpenerDirector,
+    base: str,
+    path: str,
+    method: str = "GET",
+    body: dict[str, Any] | None = None,
+    hdrs: dict[str, str] | None = None,
+) -> tuple[int, bytes]:
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    req = urllib.request.Request(base.rstrip("/") + path, data=data, method=method)
+    if data is not None:
+        req.add_header("Content-Type", "application/json")
+    for k, v in (hdrs or {}).items():
+        req.add_header(k, v)
+    try:
+        with op.open(req, timeout=20) as resp:
+            return resp.status, resp.read()
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read()
+
+
+def make_opener(insecure: bool) -> urllib.request.OpenerDirector:
+    ctx = ssl._create_unverified_context() if insecure else ssl.create_default_context()
+    return urllib.request.build_opener(
+        urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
+        urllib.request.HTTPSHandler(context=ctx),
+    )
+
+
+def search_req(msg_id: int, base_dn: str, scope: int) -> bytes:
+    present = ber_tlv(0x87, b"objectClass")
+    inner = (
+        ber_str(base_dn)
+        + ber_enum(scope)
+        + ber_enum(0)
+        + ber_int(50)
+        + ber_int(10)
+        + ber_tlv(0x01, b"\x00")
+        + present
+        + ber_tlv(0x30, b"")
+    )
+    return ber_msg(msg_id, ber_tlv(0x63, inner))
+
+
+def test_ldap_wire(host: str, bind_dn: str, password: str, insecure: bool) -> None:
+    ctx = ssl._create_unverified_context() if insecure else ssl.create_default_context()
+    with socket.create_connection((host, 389), timeout=10) as raw:
+        raw.sendall(search_req(1, "", 0))
+        entries = 0
+        while True:
+            _, body = read_ber(raw)
+            op_tag = parse_tlv_seq(body)[1][0]
+            if op_tag == 0x64:
+                entries += 1
+            elif op_tag == 0x65:
+                rc = ldap_result_code(body)
+                record("rootdse_anonymous", rc == 0 and entries == 1, f"rc={rc} entries={entries}")
+                break
+
+        raw.sendall(ber_msg(2, ber_tlv(0x60, ber_int(3) + ber_str(bind_dn) + ber_tlv(0x80, password.encode()))))
+        _, body = read_ber(raw)
+        rc = ldap_result_code(body)
+        record("plaintext_bind_refused", rc == 13, f"rc={rc}")
+
+        raw.sendall(ber_msg(3, ber_tlv(0x77, ber_tlv(0x80, b"1.3.6.1.4.1.1466.20037"))))
+        _, body = read_ber(raw)
+        rc = ldap_result_code(body)
+        record("starttls_negotiated", rc == 0, f"rc={rc}")
+        with ctx.wrap_socket(raw, server_hostname=host) as tls_sock:
+            tls_sock.sendall(ber_msg(4, ber_tlv(0x60, ber_int(3) + ber_str(bind_dn) + ber_tlv(0x80, password.encode()))))
+            _, body = read_ber(tls_sock)
+            rc = ldap_result_code(body)
+            record("starttls_service_bind", rc == 0, f"rc={rc}")
+
+            tls_sock.sendall(search_req(5, "dc=hermesdns,dc=com", 2))
+            seen_alice = False
+            seen_other = False
+            while True:
+                _, body = read_ber(tls_sock)
+                op_tag = parse_tlv_seq(body)[1][0]
+                if op_tag == 0x64:
+                    text = body.decode("utf-8", "ignore").lower()
+                    if "alice@hermesdns.com" in text:
+                        seen_alice = True
+                    if "sanalofis.com.tr" in text:
+                        seen_other = True
+                elif op_tag == 0x65:
+                    rc = ldap_result_code(body)
+                    record("starttls_scoped_search", rc == 0 and seen_alice and not seen_other, f"rc={rc} alice={seen_alice} leak={seen_other}")
+                    break
+
+            add_body = ber_tlv(0x68, ber_str("uid=bad,dc=hermesdns,dc=com") + ber_tlv(0x30, b""))
+            tls_sock.sendall(ber_msg(6, add_body))
+            _, body = read_ber(tls_sock)
+            rc = ldap_result_code(body)
+            record("write_refused_unwilling", rc == 53, f"rc={rc}")
+
+    with socket.create_connection((host, 636), timeout=10) as raw636:
+        with ctx.wrap_socket(raw636, server_hostname=host) as ldaps_sock:
+            ldaps_sock.sendall(ber_msg(1, ber_tlv(0x60, ber_int(3) + ber_str(bind_dn) + ber_tlv(0x80, password.encode()))))
+            _, body = read_ber(ldaps_sock)
+            rc = ldap_result_code(body)
+            record("ldaps_636_bind", rc == 0, f"rc={rc}")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--admin-base", required=True)
+    ap.add_argument("--ldap-host", required=True)
+    ap.add_argument("--admin-user", required=True)
+    ap.add_argument("--admin-pass", required=True)
+    ap.add_argument("--domain-id", type=int, default=1)
+    ap.add_argument("--insecure", action="store_true")
+    args = ap.parse_args()
+
+    op = make_opener(args.insecure)
+    st, raw = admin_req(op, args.admin_base, "/admin/login", "POST", {"user": args.admin_user, "password": args.admin_pass})
+    tok = json.loads(raw).get("token", "") if st == 200 else ""
+    record("admin_login", st == 200 and bool(tok), f"HTTP {st}")
+    if not tok:
+        return 1
+    hdrs = {"Authorization": f"Bearer {tok}"}
+
+    st, orig_raw = admin_req(op, args.admin_base, "/admin/ldap-server/settings", hdrs=hdrs)
+    orig = json.loads(orig_raw) if st == 200 else {}
+    record("get_orig_settings", st == 200, f"HTTP {st}")
+
+    st, list_raw = admin_req(op, args.admin_base, "/admin/ldap-server/binds", hdrs=hdrs)
+    binds_ok = st == 200 and isinstance(json.loads(list_raw).get("binds"), list)
+    record("list_binds_non_null", binds_ok, f"HTTP {st}")
+
+    bind_id = 0
+    try:
+        st, _ = admin_req(op, args.admin_base, "/admin/ldap-server/settings", "PUT", {
+            "enabled": True, "require_tls": True, "allow_user_bind": False,
+            "allow_anonymous": False, "max_results": 200, "max_search_seconds": 15,
+        }, hdrs=hdrs)
+        record("enable_ldap_server", st == 200, f"HTTP {st}")
+
+        name = f"e2e-{uuid.uuid4().hex[:8]}"
+        st, c_raw = admin_req(op, args.admin_base, "/admin/ldap-server/binds", "POST", {
+            "name": name, "domain_id": args.domain_id, "enabled": True,
+            "include_contacts": True, "include_rooms": True, "include_groups": True,
+        }, hdrs=hdrs)
+        created = json.loads(c_raw) if st == 200 else {}
+        bind_info = created.get("bind", {})
+        bind_id = int(bind_info.get("id", 0) or 0)
+        bind_dn = str(bind_info.get("bind_dn", ""))
+        secret = str(created.get("password", ""))
+        record("create_service_bind", st == 200 and bind_id > 0 and bool(secret), f"HTTP {st} dn={bind_dn}")
+        if bind_id > 0 and secret:
+            test_ldap_wire(args.ldap_host, bind_dn, secret, args.insecure)
+    finally:
+        if bind_id > 0:
+            st, _ = admin_req(op, args.admin_base, f"/admin/ldap-server/binds/{bind_id}", "DELETE", hdrs=hdrs)
+            record("cleanup_bind", st == 204, f"HTTP {st}")
+        if orig:
+            st, _ = admin_req(op, args.admin_base, "/admin/ldap-server/settings", "PUT", orig, hdrs=hdrs)
+            record("restore_settings", st == 200, f"HTTP {st}")
+
+    print(f"Summary: {PASSED} passed, {FAILED} failed")
+    return 0 if FAILED == 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

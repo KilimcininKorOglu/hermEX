@@ -42,6 +42,7 @@ type mcpUpdateDomainIn struct {
 	AutocryptEnabled          *bool   `json:"autocrypt_enabled,omitempty"`
 	HKPEnabled                *bool   `json:"hkp_enabled,omitempty"`
 	DANEEnabled               *bool   `json:"dane_enabled,omitempty"`
+	LDAPSRVEnabled            *bool   `json:"ldap_srv_enabled,omitempty"`
 	MobileConfigEnabled       *bool   `json:"mobileconfig_enabled,omitempty"`
 	SieveRuleMode             *string `json:"sieve_rule_mode,omitempty" jsonschema:"domain sieve order: empty to inherit, sieve_first, sieve_only, or rules_first"`
 	DefaultRelayPriority      *int    `json:"default_relay_priority,omitempty" jsonschema:"default RFC 6710 MT-PRIORITY (-9 to 9) for outbound mail from this domain"`
@@ -596,6 +597,7 @@ func (s *Server) mcpDNSRecords(sess mcpSession, in mcpDomainIn) (*mcp.CallToolRe
 		WKDEnabled:          dd.WKDEnabled,
 		HKPEnabled:          dd.HKPEnabled,
 		DANEEnabled:         dd.DANEEnabled,
+		LDAPSRVEnabled:      dd.LDAPSRVEnabled,
 		TLSAValue:           ComputeServerTLSA(s.dir, s.paths.ServerHostname(), ""),
 		EgressIPs:           s.domainEgressIPs(dd.Name),
 		ACMEChallengeTarget: s.acmeChallengeTargetForDomain(dd.Name),
@@ -635,6 +637,7 @@ func (s *Server) mcpCheckDNS(ctx context.Context, sess mcpSession, in mcpDomainI
 		WKDEnabled:          dd.WKDEnabled,
 		HKPEnabled:          dd.HKPEnabled,
 		DANEEnabled:         dd.DANEEnabled,
+		LDAPSRVEnabled:      dd.LDAPSRVEnabled,
 		ExpectedTLSA:        ComputeServerTLSA(s.dir, s.paths.ServerHostname(), ""),
 		EgressIPs:           s.domainEgressIPs(dd.Name),
 		DNSBLStatuses:       s.dnsblStatusMap(),
@@ -672,6 +675,7 @@ func (s *Server) mcpUpdateDomain(sess mcpSession, in mcpUpdateDomainIn) (*mcp.Ca
 		AutocryptEnabled:     orKeep(in.AutocryptEnabled, dd.AutocryptEnabled),
 		HKPEnabled:           orKeep(in.HKPEnabled, dd.HKPEnabled),
 		DANEEnabled:          orKeep(in.DANEEnabled, dd.DANEEnabled),
+		LDAPSRVEnabled:       in.LDAPSRVEnabled,
 		MobileConfigEnabled:  in.MobileConfigEnabled,
 		SieveRuleMode:        sieveMode,
 		DefaultRelayPriority: defaultPrio,

@@ -965,6 +965,7 @@ func (s *Server) registerLDAPTools(srv *mcp.Server, sess mcpSession) {
 		func(in mcpIDIn) (string, string, any, error) {
 			return http.MethodPost, fmt.Sprintf("/admin/ldap/bindings/%d/sync", in.ID), nil, nil
 		})
+	s.registerLDAPServerTools(srv, sess)
 }
 
 func ldapConnPayload(name, uri string, startTLS bool, bindDN, bindPassword, baseDN, usernameAttr string) map[string]any {

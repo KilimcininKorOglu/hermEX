@@ -37,7 +37,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
  && go build -trimpath -ldflags "$LDFLAGS" -o /out/ \
     ./cmd/mta ./cmd/pop3 ./cmd/imap ./cmd/webmail ./cmd/dav ./cmd/admin \
     ./cmd/activesync ./cmd/ews ./cmd/mapihttp ./cmd/gateway ./cmd/notify \
-    ./cmd/fetchmail ./cmd/sieve ./cmd/jmap ./cmd/healthcheck \
+    ./cmd/fetchmail ./cmd/sieve ./cmd/jmap ./cmd/ldap ./cmd/healthcheck \
  && for b in /out/*; do mv "$b" "/out/hermex-${b##*/}"; done \
  && mv /out/hermex-mapihttp /out/hermex-mapi
 

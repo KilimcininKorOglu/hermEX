@@ -95,6 +95,7 @@ func (s *Server) ldapOverviewData(r *http.Request, cl claims, errMsg string) map
 		all, err = s.readableBindings(cl.UserID, all)
 	}
 	data["Bindings"], data["BindingsError"] = bindingRows(all, names), s.listFailure("what.ldapBindings", err)
+	s.fillLDAPServerData(cl, data)
 	return data
 }
 

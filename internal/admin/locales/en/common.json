@@ -225,6 +225,8 @@
     "ldapConnections": "the directory connections",
     "ldapConnection": "the directory connection",
     "ldapBindings": "the bound domains",
+    "ldapServerSettings": "the LDAP server settings",
+    "ldapServiceBinds": "the LDAP service bind accounts",
     "oauthProviders": "the OAuth2 providers",
     "oauthProvider": "the OAuth2 provider",
     "oauthBindings": "the domain OAuth2 bindings",
