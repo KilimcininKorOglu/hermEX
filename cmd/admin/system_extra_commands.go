@@ -1298,6 +1298,9 @@ func runListSieveGlobalScripts(c *cmdContext) {
 	if err != nil {
 		log.Fatalf("hermex-admin: list-sieve-global-scripts: %v", err)
 	}
+	if items == nil {
+		items = []directory.SieveGlobalScript{}
+	}
 	printJSONCLI("list-sieve-global-scripts", items)
 }
 

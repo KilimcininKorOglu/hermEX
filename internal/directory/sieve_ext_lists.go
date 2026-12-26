@@ -61,6 +61,7 @@ func normalizeExtListMember(raw string) (string, error) {
 
 // ListSieveExtLists returns centralized RFC 6134 lists optionally filtered by domainID.
 func (d *SQLDirectory) ListSieveExtLists(domainID *int64) (out []SieveExtList, err error) {
+	out = []SieveExtList{}
 	query := `SELECT l.id, l.domain_id, COALESCE(d.domainname, ''), l.name, l.description, l.enabled, l.updated_at,
 	                 (SELECT COUNT(*) FROM sieve_ext_list_members m WHERE m.list_id = l.id)
 	            FROM sieve_ext_lists l
@@ -124,6 +125,7 @@ func (d *SQLDirectory) GetSieveExtList(domainID int64, name string) (SieveExtLis
 }
 
 func (d *SQLDirectory) listSieveExtListMembers(listID int64) (out []string, err error) {
+	out = []string{}
 	rows, err := d.db.Query(
 		`SELECT value FROM sieve_ext_list_members WHERE list_id = ? ORDER BY value ASC`,
 		listID,

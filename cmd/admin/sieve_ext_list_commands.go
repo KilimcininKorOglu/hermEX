@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"log"
 	"strings"
+
+	"hermex/internal/directory"
 )
 
 var sieveExtListCommands = []command{
@@ -121,6 +123,9 @@ func runListSieveExtLists(c *cmdContext) {
 	items, err := c.dir.ListSieveExtLists(resolveOptionalGlobalDomainCLI(c, domain))
 	if err != nil {
 		log.Fatalf("hermex-admin: list-sieve-ext-lists: %v", err)
+	}
+	if items == nil {
+		items = []directory.SieveExtList{}
 	}
 	printJSONCLI("list-sieve-ext-lists", items)
 }

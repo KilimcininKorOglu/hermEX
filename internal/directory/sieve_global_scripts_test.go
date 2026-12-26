@@ -1,15 +1,37 @@
 package directory
 
 import (
+	"encoding/json"
 	"slices"
 	"testing"
 )
+
+func assertEmptySieveGlobalScriptsJSON(t *testing.T, d *SQLDirectory, missingDomainID int64) {
+	t.Helper()
+	assertGlobalScriptSliceEmptyJSON(t, "unfiltered", d, nil)
+	assertGlobalScriptSliceEmptyJSON(t, "filtered", d, &missingDomainID)
+}
+
+func assertGlobalScriptSliceEmptyJSON(t *testing.T, label string, d *SQLDirectory, domainID *int64) {
+	t.Helper()
+	items, err := d.ListSieveGlobalScripts(domainID)
+	mustNoErr(t, "list empty global scripts "+label, err)
+	if items == nil || len(items) != 0 {
+		t.Fatalf("%s empty ListSieveGlobalScripts = %#v, want non-nil empty slice", label, items)
+	}
+	raw, err := json.Marshal(items)
+	mustNoErr(t, "marshal empty global scripts "+label, err)
+	if string(raw) != "[]" {
+		t.Fatalf("%s empty ListSieveGlobalScripts JSON = %s, want []", label, raw)
+	}
+}
 
 func TestSieveGlobalScriptsCRUDAndScope(t *testing.T) {
 	d := freshSQL(t)
 	root := t.TempDir()
 	domA := mustCreateDomain(t, d, root, "alpha.test")
 	domB := mustCreateDomain(t, d, root, "beta.test")
+	assertEmptySieveGlobalScriptsJSON(t, d, domA)
 
 	for _, bad := range []string{"", " ", "../evil", "a/b", `a\b`, "bad\x00name"} {
 		wantErr(t, "invalid global script name "+bad, d.UpsertSieveGlobalScript(0, bad, "keep;"))

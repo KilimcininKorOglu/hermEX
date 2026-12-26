@@ -58,6 +58,7 @@ func isForbiddenGlobalSieveRune(r rune) bool {
 // ListSieveGlobalScripts lists global Sieve scripts, optionally filtered by
 // domainID (0 selects system-wide scripts; nil returns all scripts).
 func (d *SQLDirectory) ListSieveGlobalScripts(domainID *int64) (out []SieveGlobalScript, err error) {
+	out = []SieveGlobalScript{}
 	query := `SELECT g.id, g.domain_id, COALESCE(d.domainname, ''), g.name, g.script, g.updated_at
 	            FROM sieve_global_scripts g
 	       LEFT JOIN domains d ON d.id = g.domain_id`

@@ -1,9 +1,47 @@
 package directory
 
 import (
+	"encoding/json"
 	"reflect"
 	"testing"
 )
+
+func assertEmptySieveExtListsJSON(t *testing.T, d *SQLDirectory, missingDomainID int64) {
+	t.Helper()
+	assertExtListSliceEmptyJSON(t, "unfiltered", d, nil)
+	assertExtListSliceEmptyJSON(t, "filtered", d, &missingDomainID)
+}
+
+func assertExtListSliceEmptyJSON(t *testing.T, label string, d *SQLDirectory, domainID *int64) {
+	t.Helper()
+	items, err := d.ListSieveExtLists(domainID)
+	mustNoErr(t, "list empty extlists "+label, err)
+	if items == nil || len(items) != 0 {
+		t.Fatalf("%s empty ListSieveExtLists = %#v, want non-nil empty slice", label, items)
+	}
+	raw, err := json.Marshal(items)
+	mustNoErr(t, "marshal empty extlists "+label, err)
+	if string(raw) != "[]" {
+		t.Fatalf("%s empty ListSieveExtLists JSON = %s, want []", label, raw)
+	}
+}
+
+func assertEmptyExtListMembersJSON(t *testing.T, d *SQLDirectory, domainID int64) {
+	t.Helper()
+	got, found, err := d.GetSieveExtList(domainID, "vip")
+	mustNoErr(t, "get extlist with no members", err)
+	if !found {
+		t.Fatal("expected vip extlist to exist")
+	}
+	if got.Members == nil || len(got.Members) != 0 {
+		t.Fatalf("empty extlist Members = %#v, want non-nil empty slice", got.Members)
+	}
+	raw, err := json.Marshal(got.Members)
+	mustNoErr(t, "marshal empty extlist members", err)
+	if string(raw) != "[]" {
+		t.Fatalf("empty extlist Members JSON = %s, want []", raw)
+	}
+}
 
 func assertSieveENotifySettingsRoundTrip(t *testing.T, d *SQLDirectory) {
 	t.Helper()
@@ -47,6 +85,7 @@ func assertSieveExtListValidationAndScope(t *testing.T, d *SQLDirectory, domA, d
 	}
 	sysList, err := d.UpsertSieveExtList(0, "VIP", "system vip", true)
 	mustNoErr(t, "upsert sys list", err)
+	assertEmptyExtListMembersJSON(t, d, 0)
 	count, err := d.SetSieveExtListMembers(0, "vip", []string{"One@Example.COM", "one@example.com", "two@example.com"})
 	mustNoErr(t, "set sys members", err)
 	wantEq(t, "deduped member count", count, 2)
@@ -63,6 +102,7 @@ func TestSieveExtListsCRUDScopeAndSettings(t *testing.T) {
 	root := t.TempDir()
 	domA := mustCreateDomain(t, d, root, "ext-a.test")
 	domB := mustCreateDomain(t, d, root, "ext-b.test")
+	assertEmptySieveExtListsJSON(t, d, domA)
 
 	assertSieveExtListValidationAndScope(t, d, domA, domB)
 

@@ -1,10 +1,37 @@
 package main
 
 import (
+	"bytes"
+	"strings"
 	"testing"
 
 	"hermex/internal/directory"
 )
+
+func TestListSieveEmptyJSONOutputs(t *testing.T) {
+	env := newCLITestEnv(t)
+	cases := []struct {
+		name string
+		run  func(*cmdContext)
+	}{
+		{name: "list-sieve-ext-lists", run: runListSieveExtLists},
+		{name: "list-sieve-global-scripts", run: runListSieveGlobalScripts},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var out, errOut bytes.Buffer
+			useStreams(t, &reportWriter{w: &out}, &reportWriter{w: &errOut})
+			tc.run(&cmdContext{dir: env.dir, cfg: env.cfg, args: []string{tc.name}})
+			if err := outputErr(); err != nil {
+				t.Fatalf("outputErr: %v", err)
+			}
+			got := strings.TrimSpace(out.String())
+			if got != "[]" {
+				t.Fatalf("%s stdout = %q, want []", tc.name, got)
+			}
+		})
+	}
+}
 
 func TestParseSieveExtListCLIOpts(t *testing.T) {
 	opts, err := parseSieveExtListCLIOpts([]string{
