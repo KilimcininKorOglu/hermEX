@@ -1,0 +1,72 @@
+{{define "smtp_connectors.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head"><div><h1>{{t "smtpConnectors.title"}}</h1><p class="page-desc">{{t "smtpConnectors.desc"}}</p></div></header>
+<div class="stack">
+{{template "smtp-connectors-panel" .}}
+</div>
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "smtp-connectors-panel"}}<div id="smtp-connectors-panel" class="stack">
+{{template "notice" .Notice}}
+{{if .Error}}<p class="error">{{t .Error}}</p>{{end}}
+{{if .System}}
+<section class="card">
+{{template "card-head" (dict "Icon" "server" "Title" "smtpConnectors.addTitle" "Desc" "smtpConnectors.addDesc")}}
+<form class="form-grid" hx-post="/admin/ui/smtp-connectors" hx-target="#smtp-connectors-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "smtpConnectors.name"}} <input type="text" name="name" maxlength="128" required></label>
+<label>{{t "smtpConnectors.type"}} <select name="connector_type">
+<option value="outbound_partner">outbound_partner</option>
+<option value="inbound_partner">inbound_partner</option>
+<option value="direct_send">direct_send</option>
+</select></label>
+<label>{{t "smtpConnectors.priority"}} <input type="number" name="priority" min="0" max="10000" value="100"></label>
+<label>{{t "smtpConnectors.scopeDomain"}} <select name="domain_id"><option value="0">{{t "smtpConnectors.allDomains"}}</option>{{range .Domains}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label>
+<label>{{t "smtpConnectors.matchDomains"}} <input type="text" name="match_domains" placeholder="*.partner.example"></label>
+<label>{{t "smtpConnectors.sourceCIDRs"}} <input type="text" name="source_cidrs" placeholder="192.0.2.0/24"></label>
+<label>{{t "smtpConnectors.allowedSenders"}} <input type="text" name="allowed_senders" placeholder="@example.com"></label>
+<label>{{t "smtpConnectors.allowedRecipients"}} <input type="text" name="allowed_recipients" placeholder="partner.example"></label>
+<label>{{t "smtpConnectors.smarthostHost"}} <input type="text" name="smarthost_host" placeholder="relay.partner.example"></label>
+<label>{{t "smtpConnectors.smarthostPort"}} <input type="number" name="smarthost_port" min="0" max="65535" value="587"></label>
+<label>{{t "smtpConnectors.smarthostEnc"}} <select name="smarthost_encryption">
+<option value="starttls">starttls</option>
+<option value="tls">tls</option>
+<option value="none">none</option>
+</select></label>
+<label>{{t "smtpConnectors.smarthostUser"}} <input type="text" name="smarthost_username"></label>
+<label>{{t "smtpConnectors.smarthostPass"}} <input type="password" name="smarthost_password" autocomplete="new-password"></label>
+<label>{{t "smtpConnectors.hourlyQuota"}} <input type="number" name="hourly_quota" min="0" max="1000000" value="0"></label>
+<label class="full">{{t "smtpConnectors.certFingerprints"}} <input type="text" name="cert_fingerprints"></label>
+<label class="full">{{t "smtpConnectors.certSANs"}} <input type="text" name="cert_sans" placeholder="*.partner.example"></label>
+<label class="check"><input type="checkbox" name="enabled" value="1" checked> {{t "smtpConnectors.enabled"}}</label>
+<label class="check"><input type="checkbox" name="require_tls" value="1" checked> {{t "smtpConnectors.requireTLS"}}</label>
+<label class="check"><input type="checkbox" name="require_auth" value="1"> {{t "smtpConnectors.requireAuth"}}</label>
+<label class="check"><input type="checkbox" name="require_cert" value="1"> {{t "smtpConnectors.requireCert"}}</label>
+<label class="check"><input type="checkbox" name="allow_external_relay" value="1"> {{t "smtpConnectors.allowExternal"}}</label>
+<div class="full"><button type="submit">{{t "smtpConnectors.create"}}</button></div>
+</form>
+</section>
+{{end}}
+<section class="card">
+{{template "card-head" (dict "Icon" "shield" "Title" "smtpConnectors.listTitle" "Desc" "smtpConnectors.listDesc")}}
+<div class="table-wrap"><table class="grid">
+<thead><tr><th>{{t "smtpConnectors.name"}}</th><th>{{t "smtpConnectors.type"}}</th><th>{{t "smtpConnectors.priority"}}</th><th>{{t "smtpConnectors.match"}}</th><th>{{t "smtpConnectors.security"}}</th><th></th></tr></thead>
+<tbody>
+{{range .Connectors}}<tr>
+<td>{{.Name}}</td>
+<td><code>{{.ConnectorType}}</code></td>
+<td>{{.Priority}}</td>
+<td>{{if .SmarthostHost}}<code>{{.SmarthostHost}}:{{.SmarthostPort}}</code>{{else}}-{{end}}</td>
+<td>{{if .RequireTLS}}<span class="badge">TLS</span>{{end}} {{if .RequireCert}}<span class="badge">PIN</span>{{end}} {{if .RequireAuth}}<span class="badge">AUTH</span>{{end}}</td>
+<td>{{if $.System}}<form hx-post="/admin/ui/smtp-connectors/{{.ID}}/delete" hx-target="#smtp-connectors-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'><button type="submit" class="danger">{{t "smtpConnectors.delete"}}</button></form>{{end}}</td>
+</tr>
+{{else}}<tr><td colspan="6" class="empty">{{t "smtpConnectors.none"}}</td></tr>
+{{end}}
+</tbody>
+</table></div>
+</section>
+</div>{{end}}

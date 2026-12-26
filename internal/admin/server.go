@@ -1996,6 +1996,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerConditionalAccessRoutes(mux)
 	s.registerApprovalRoutes(mux)
 	s.registerAliasRequestRoutes(mux)
+	s.registerSMTPConnectorRoutes(mux)
 	s.registerDMARCSPFRoutes(mux)
 	s.registerZAPRoutes(mux)
 	s.registerAntiBECRoutes(mux)

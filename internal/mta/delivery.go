@@ -94,6 +94,7 @@ type Backend struct {
 	BIMIRootCAs     func() []*x509.Certificate
 	BIMIResolver    bimi.Resolver
 	BIMIHTTPClient  *http.Client
+	ConnectorQuota  ConnectorQuotaStore
 }
 
 // NewSession implements smtp.Backend.
@@ -101,7 +102,7 @@ func (b *Backend) NewSession(remoteAddr string) (smtp.Session, error) {
 	if rt := clusterHook.Load(); rt != nil && rt.router != nil && rt.router.IsLocalMaintenance() {
 		return nil, &smtp.TempError{Message: "4.3.2 server in maintenance mode"}
 	}
-	return &session{accounts: b.Accounts, spool: b.Spool, logger: b.Logger, remoteAddr: remoteAddr, scorer: b.Scorer, history: b.History, greylist: b.Greylist, rateLimit: b.RateLimit, thresholds: b.Thresholds, recipAccess: b.RecipientAccess, outbound: b.Outbound, limiter: b.Limiter, reports: b.Reports, dmarc: b.DMARC, authservID: b.AuthServID, forwarding: b.Forwarding, bimiRoots: b.BIMIRootCAs, bimiResolver: b.BIMIResolver, bimiClient: b.BIMIHTTPClient}, nil
+	return &session{accounts: b.Accounts, spool: b.Spool, logger: b.Logger, remoteAddr: remoteAddr, scorer: b.Scorer, history: b.History, greylist: b.Greylist, rateLimit: b.RateLimit, thresholds: b.Thresholds, recipAccess: b.RecipientAccess, outbound: b.Outbound, limiter: b.Limiter, reports: b.Reports, dmarc: b.DMARC, authservID: b.AuthServID, forwarding: b.Forwarding, bimiRoots: b.BIMIRootCAs, bimiResolver: b.BIMIResolver, bimiClient: b.BIMIHTTPClient, connectorQuota: b.ConnectorQuota}, nil
 }
 
 // forwardGroup is the external recipients one local domain forwards a message
@@ -154,6 +155,10 @@ type session struct {
 	tlsVersion           string
 	tlsCipher            string
 	tlsCurve             string
+	tlsActive            bool
+	tlsPeerCerts         []*x509.Certificate
+	connectorQuota       ConnectorQuotaStore
+	directSendConnector  *directory.SMTPConnector
 	traceIDs             map[string]string
 	becOverrides         map[string]becDeliveryOverride
 	inboundVirtual       []string
@@ -389,6 +394,9 @@ func (s *session) checkFutureReleaseQuota(from string, releaseAt time.Time) erro
 }
 
 func (s *session) validateMailSender(from string) error {
+	if err := s.enforceInboundPartnerConnector(from); err != nil {
+		return err
+	}
 	if s.authUser != "" {
 		if !s.authorizedSender(from) {
 			return &smtp.PermError{Message: fmt.Sprintf("5.7.1 <%s> is not an address you may send as", from)}
@@ -400,6 +408,13 @@ func (s *session) validateMailSender(from string) error {
 	}
 	if err := s.checkSpamTrapBlockedIP(); err != nil {
 		return err
+	}
+	if conn, matched, err := s.matchDirectSendConnector(from); matched {
+		if err != nil {
+			return err
+		}
+		s.directSendConnector = &conn
+		return nil
 	}
 	return refuseHostedSender(s.accounts, from)
 }
@@ -605,6 +620,9 @@ func (s *session) routeUnmatchedRecipient(to, notify, orcpt string) error {
 	if handled, err := s.verpBounce(to); handled {
 		return err
 	}
+	if handled, err := s.routeDirectSendExternal(to, notify, orcpt); handled {
+		return err
+	}
 	if s.authUser == "" {
 		return &smtp.PermError{Message: fmt.Sprintf("relay denied for <%s>", to)}
 	}
@@ -645,6 +663,9 @@ func (s *session) routeLocal(to, path string) error {
 }
 
 func (s *session) routeTargetQuotaAndGreylist(t target) error {
+	if err := s.checkDirectSendLocalScope(t.addr); err != nil {
+		return err
+	}
 	if err := overReceiveQuotaFor(t); err != nil {
 		return err
 	}
@@ -831,6 +852,9 @@ func (s *session) Data(r io.Reader) error {
 		return err
 	}
 	received := time.Now()
+	if err := s.checkDirectSendQuota(received); err != nil {
+		return err
+	}
 	s.traceStart(raw, received)
 	if handled, trapErr := s.handleSpamTrapData(raw, received); handled {
 		return trapErr
@@ -1438,6 +1462,7 @@ func (s *session) Reset() {
 	s.ret = ""
 	s.envid = ""
 	s.requireTLS = false
+	s.directSendConnector = nil
 	s.mtPriority = 0
 	s.mtPrioritySet = false
 	s.futureReleaseRequest = ""

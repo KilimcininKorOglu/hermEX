@@ -138,6 +138,8 @@ func encodeTraceDetails(fields map[string]any) string {
 }
 
 func (s *session) SetTLSState(st tls.ConnectionState) {
+	s.tlsActive = st.Version != 0
+	s.tlsPeerCerts = st.PeerCertificates
 	s.tlsVersion = formatTraceTLSVersion(st.Version)
 	if st.CipherSuite != 0 {
 		s.tlsCipher = tls.CipherSuiteName(st.CipherSuite)

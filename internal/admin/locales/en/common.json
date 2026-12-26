@@ -83,6 +83,7 @@
     "sensitivityLabels": "Sensitivity labels",
     "verpBounce": "VERP bounce hygiene",
     "routingMatrix": "Routing matrix",
+    "smtpConnectors": "SMTP connectors",
     "spamHistory": "Spam History",
     "senderAccess": "Sender allow/block",
     "transportRules": "Transport rules",

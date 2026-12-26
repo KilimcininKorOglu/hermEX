@@ -196,6 +196,7 @@ type Worker struct {
 	OnAttempt func(AttemptTrace)
 
 	egress      atomic.Pointer[egressState]
+	connectors  atomic.Pointer[connectorList]
 	pqcDisabled atomic.Bool // false = hybrid X25519MLKEM768 enabled (default)
 }
 
@@ -927,6 +928,11 @@ func (w *Worker) deliverWithOutcome(it Item) (deliverOutcome, error) {
 	// and an outbound gateway would carry the mail outside the organization.
 	if handled, out, err := w.deliverSplitWithOutcome(domain, it); handled {
 		return out, err
+	}
+	// Outbound partner connectors match recipient domains and take precedence over
+	// sender-based global/per-domain gateways so pinned partner routes always apply.
+	if pc, ok := w.partnerConnectorFor(it.From, domain); ok {
+		return w.deliverViaPartnerConnector(pc, domain, it)
 	}
 	// An outbound gateway replaces the whole mail-exchanger path: the operator has
 	// decided every message leaves through this one server, so there is no MX to

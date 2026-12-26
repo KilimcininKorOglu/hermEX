@@ -83,6 +83,7 @@
     "sensitivityLabels": "Duyarlılık etiketleri",
     "verpBounce": "VERP bounce yönetimi",
     "routingMatrix": "Yönlendirme matrisi",
+    "smtpConnectors": "SMTP connector'ları",
     "spamHistory": "Spam geçmişi",
     "senderAccess": "Gönderen izin/engel",
     "transportRules": "Aktarım kuralları",

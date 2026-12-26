@@ -619,6 +619,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runSensitivityLabelToolContracts()
 	env.runVERPToolContracts()
 	env.runLDAPServerToolContracts()
+	env.runSMTPConnectorToolContracts()
 
 	for i := range listRes.Tools {
 		tl := listRes.Tools[i]
@@ -4684,4 +4685,34 @@ func (e *contractEnv) runLDAPServerToolContracts() {
 		"enabled": false, "require_tls": true, "allow_user_bind": false,
 		"allow_anonymous": false, "max_results": 500, "max_search_seconds": 15,
 	})
+}
+
+func (e *contractEnv) runSMTPConnectorToolContracts() {
+	e.t.Helper()
+	if raw := e.callOK("list_smtp_connectors", map[string]any{}); !strings.Contains(raw, `"connectors":[]`) {
+		e.t.Fatalf("list_smtp_connectors empty unexpected: %s", raw)
+	}
+	callMustFail(e.t, e.sess, "create_smtp_connector", map[string]any{
+		"name": "bad-cert", "connector_type": "outbound_partner", "match_domains": []string{"p.test"},
+		"enabled": true, "require_tls": true, "require_cert": true,
+	})
+	raw := e.callOK("create_smtp_connector", map[string]any{
+		"name": "contract-partner", "connector_type": "outbound_partner", "enabled": true, "priority": 25,
+		"match_domains": []string{"*.partner.test"}, "smarthost_host": "relay.partner.test", "smarthost_port": 587,
+		"smarthost_encryption": "starttls", "require_tls": true, "require_cert": true,
+		"cert_fingerprints": []string{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+	})
+	var created struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(raw), &created); err != nil || created.ID <= 0 {
+		e.t.Fatalf("create_smtp_connector decode: raw=%s err=%v", raw, err)
+	}
+	e.callOK("show_smtp_connector", map[string]any{"id": created.ID})
+	e.callOK("update_smtp_connector", map[string]any{
+		"id": created.ID, "name": "contract-partner", "connector_type": "outbound_partner", "enabled": false,
+		"priority": 30, "match_domains": []string{"*.partner.test"}, "require_tls": true, "require_cert": true,
+		"cert_fingerprints": []string{"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
+	})
+	e.callOK("delete_smtp_connector", map[string]any{"id": created.ID})
 }

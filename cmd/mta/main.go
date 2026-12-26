@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/tls"
 	"crypto/x509"
 	"database/sql"
 	"encoding/pem"
@@ -473,7 +474,7 @@ func (d *mtaDaemon) startServer(scorer *antispam.Scorer, lim limiters, addr stri
 	go runDigest(dir, cfg.NodeIDValue(), []byte(cfg.DigestSecret), cfg.Hostname, d.lockPass(directory.NodeLockName(directory.LockDigest, cfg.NodeIDValue())), logger)
 	go runQuotaWarnings(dir, d.spool, cfg.NodeIDValue(), cfg.Hostname, d.lockPass(directory.NodeLockName(directory.LockQuotaWarn, cfg.NodeIDValue())), logger)
 	bimiLoader := newBIMIRootCache(dir, logger)
-	srv := &smtp.Server{Backend: &mta.Backend{Accounts: dir, Spool: d.spool, Logger: logger, Scorer: scorer, History: dir, Greylist: lim.greylist, RateLimit: lim.rate, Thresholds: dir, RecipientAccess: dir, Outbound: lim.outbound, Limiter: lim.login, Reports: dir, DMARC: gatedDMARC{sw: d.dmarc, rec: d.spool}, AuthServID: cfg.Hostname, Forwarding: d.forward, BIMIRootCAs: bimiLoader.Roots}, Hostname: cfg.Hostname, Logger: logger}
+	srv := &smtp.Server{Backend: &mta.Backend{Accounts: dir, Spool: d.spool, Logger: logger, Scorer: scorer, History: dir, Greylist: lim.greylist, RateLimit: lim.rate, Thresholds: dir, RecipientAccess: dir, Outbound: lim.outbound, Limiter: lim.login, Reports: dir, DMARC: gatedDMARC{sw: d.dmarc, rec: d.spool}, AuthServID: cfg.Hostname, Forwarding: d.forward, BIMIRootCAs: bimiLoader.Roots, ConnectorQuota: dir}, Hostname: cfg.Hostname, Logger: logger}
 	// The built-in ceiling holds from the first accepted connection, so a settings
 	// read that fails at startup still leaves inbound DATA bounded.
 	srv.SetMaxSize(directory.DefaultMaxInboundBytes)
@@ -497,7 +498,9 @@ func (d *mtaDaemon) startServer(scorer *antispam.Scorer, lim limiters, addr stri
 		if err != nil {
 			log.Fatalf("hermex-mta: tls config: %v", err)
 		}
-		srv.TLSConfig = tc // enables STARTTLS on the plaintext listener
+		smtpTLS := tc.Clone()
+		smtpTLS.ClientAuth = tls.RequestClientCert
+		srv.TLSConfig = smtpTLS // enables STARTTLS with optional client certs for partner connectors
 		go provider.RunMaintenance()
 	}
 	// Inbound message size limit: the max bytes the SMTP server accepts and advertises
@@ -721,6 +724,7 @@ func (d *mtaDaemon) relayLoop(srv *smtp.Server) lifecycle.Component {
 	// and re-read every minute so an admin's change applies without a restart.
 	applyRelaySettings(dir, logger, relayWorker, srv)
 	applyGatewaySettings(dir, logger, relayWorker)
+	applySMTPConnectorSettings(dir, logger, relayWorker)
 	applyEgressSettings(dir, cfg.NodeIDValue(), logger, relayWorker)
 	applyTLSSettings(dir, logger, relayWorker)
 	go runRelayMaintenance(dir, cfg.NodeIDValue(), logger, relayWorker, srv)
@@ -1467,6 +1471,18 @@ func relayGateway(g directory.SMTPGateway) relay.Gateway {
 	}
 }
 
+// applySMTPConnectorSettings loads enabled SMTP connectors into both inbound MTA
+// and outbound relay worker dynamically without restart.
+func applySMTPConnectorSettings(dir *directory.SQLDirectory, logger *logging.Logger, w *relay.Worker) {
+	items, err := dir.ListActiveSMTPConnectors()
+	if err != nil {
+		logging.SettingsReadFailed(logger, daemonName, "smtp connectors", "leaving SMTP connectors unchanged", err)
+		return
+	}
+	mta.SetSMTPConnectors(items)
+	w.SetConnectors(items)
+}
+
 // runRelayMaintenance re-applies the outbound retry policy, gateway configuration,
 // and egress IP pool snapshot every minute so an admin change takes effect without a restart.
 func runRelayMaintenance(dir *directory.SQLDirectory, nodeID int, logger *logging.Logger, w *relay.Worker, srv *smtp.Server) {
@@ -1476,6 +1492,7 @@ func runRelayMaintenance(dir *directory.SQLDirectory, nodeID int, logger *loggin
 	for range tick.C {
 		applyRelaySettings(dir, logger, w, srv)
 		applyGatewaySettings(dir, logger, w)
+		applySMTPConnectorSettings(dir, logger, w)
 		applyEgressSettings(dir, nodeID, logger, w)
 		applyTLSSettings(dir, logger, w)
 		today := time.Now().UTC().Format("2006-01-02")
