@@ -137,7 +137,8 @@ def main() -> int:
         record("temp_alias_active_with_expiry", st == 200 and found, f"HTTP {st} found={found}")
     finally:
         if orig:
-            st, _ = http_json(sys_op, f"{args.admin_base}/admin/alias-requests/settings", "PUT", orig, sys_hdr)
+            restore = {k: orig[k] for k in ("enabled", "allow_temporary", "max_pending_per_user", "max_temporary_days", "request_ttl_hours") if k in orig}
+            st, _ = http_json(sys_op, f"{args.admin_base}/admin/alias-requests/settings", "PUT", restore, sys_hdr)
             record("restore_settings", st == 200, f"HTTP {st}")
 
     print(f"Summary: {PASSED} passed, {FAILED} failed")
