@@ -160,37 +160,48 @@ func (c *conn) evalOneIMAPSieveMessage(cause string, sc *sieve.Script, st *objec
 	if err != nil {
 		return
 	}
-	in := c.buildIMAPSieveInput(cause, st, mboxName, raw, ev.changedFlags)
+	in, cfg := c.buildIMAPSieveInput(cause, st, mboxName, raw, ev.changedFlags)
 	out := sieve.Evaluate(sc, in)
 	if out.RuntimeErr != nil {
 		c.event(logging.LevelWarn, "imapsieve.eval.fail", logging.Fields{"mailbox": mboxName, "uid": ev.uid, "err": out.RuntimeErr.Error()})
 		return
 	}
-	c.applyIMAPSieveOutcome(st, fid, info, raw, out)
+	c.applyIMAPSieveOutcome(st, fid, info, raw, out, cfg)
 }
 
-func (c *conn) buildIMAPSieveInput(cause string, st *objectstore.Store, mboxName string, raw []byte, changedFlags string) sieve.Input {
-	maxActions, maxRedirects := sieve.DefaultMaxActions, sieve.DefaultMaxRedirects
+func (c *conn) buildIMAPSieveInput(cause string, st *objectstore.Store, mboxName string, raw []byte, changedFlags string) (sieve.Input, directory.SieveSettings) {
+	cfg := directory.SieveSettings{
+		MaxActions:           sieve.DefaultMaxActions,
+		MaxRedirects:         sieve.DefaultMaxRedirects,
+		ENotifyMaxPerMessage: directory.DefaultENotifyMaxPerMessage,
+	}
 	if sr, ok := c.srv.SieveDir.(sieveSettingsReader); ok {
-		if cfg, okCfg, err := sr.GetSieveSettings(); err == nil && okCfg {
-			if cfg.MaxActions > 0 {
-				maxActions = cfg.MaxActions
+		if loaded, okCfg, err := sr.GetSieveSettings(); err == nil && okCfg {
+			if loaded.MaxActions > 0 {
+				cfg.MaxActions = loaded.MaxActions
 			}
-			if cfg.MaxRedirects > 0 {
-				maxRedirects = cfg.MaxRedirects
+			if loaded.MaxRedirects > 0 {
+				cfg.MaxRedirects = loaded.MaxRedirects
 			}
+			if loaded.ENotifyMaxPerMessage > 0 {
+				cfg.ENotifyMaxPerMessage = loaded.ENotifyMaxPerMessage
+			}
+			cfg.ENotifyWebhookEnabled = loaded.ENotifyWebhookEnabled
+			cfg.ENotifyWebhookAllowInternal = loaded.ENotifyWebhookAllowInternal
 		}
 	}
 	var srvMeta serverMetadataStore
 	if c.srv != nil {
 		srvMeta = c.srv.metadataDirectory()
 	}
-	return sieve.Input{
+	in := sieve.Input{
 		Raw:        raw,
 		OwnerAddrs: []string{c.user},
 		Now:        time.Now().UTC(),
 		Zone:       directory.UserZone(c.srv.Accounts, c.user),
 		Mailboxes:  imapMailboxLookup{st: st},
+		MailboxIDs: mta.NewSieveMailboxIDLookup(st),
+		ExtLists:   mta.NewSieveExtListLookup(st, c.srv.Accounts, c.user, domainOfAddr(c.user)),
 		Scripts:    imapScriptLookup{st: st, global: c.globalScriptResolver(), domain: domainOfAddr(c.user)},
 		Metadata:   imapMetadataLookup{st: st, srv: srvMeta},
 		IMAPSieve:  true,
@@ -208,17 +219,27 @@ func (c *conn) buildIMAPSieveInput(cause string, st *objectstore.Store, mboxName
 			"imap.changedflags": changedFlags,
 		},
 		Options: sieve.Options{
-			MaxActions:   maxActions,
-			MaxRedirects: maxRedirects,
+			MaxActions:            cfg.MaxActions,
+			MaxRedirects:          cfg.MaxRedirects,
+			MaxENotifyActions:     cfg.ENotifyMaxPerMessage,
+			ENotifyWebhookEnabled: cfg.ENotifyWebhookEnabled,
 		},
 	}
+	return in, cfg
 }
 
-func (c *conn) applyIMAPSieveOutcome(st *objectstore.Store, fid int64, info objectstore.MessageInfo, raw []byte, out sieve.Outcome) {
+func (c *conn) applyIMAPSieveOutcome(st *objectstore.Store, fid int64, info objectstore.MessageInfo, raw []byte, out sieve.Outcome, cfg directory.SieveSettings) {
 	now := time.Now().UTC()
 	c.runIMAPSieveFileIntos(st, out.FileInto, raw, now)
 	if len(out.Redirects) > 0 {
 		c.runIMAPSieveRedirects(out.Redirects, raw, now)
+	}
+	if len(out.Notifications) > 0 {
+		var msg *mail.Message
+		if parsed, merr := mail.ReadMessage(bytes.NewReader(raw)); merr == nil {
+			msg = parsed
+		}
+		mta.DispatchSieveNotifications(c.srv.Accounts, st, out.Notifications, msg, c.user, now, cfg.ENotifyWebhookEnabled, cfg.ENotifyWebhookAllowInternal)
 	}
 	newFlags := computeIMAPSieveFlags(info.Flags, out)
 	if newFlags == info.Flags {

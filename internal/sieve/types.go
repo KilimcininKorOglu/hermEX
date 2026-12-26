@@ -37,6 +37,15 @@ var Capabilities = []string{
 	"mboxmetadata",
 	"servermetadata",
 	"imapsieve",
+	"enotify",
+	"extlists",
+	"foreverypart",
+	"mime",
+	"replace",
+	"enclose",
+	"extracttext",
+	"mailboxid",
+	"fcc",
 }
 
 // Comparators enumerates the built-in collations supported by header/address/envelope/string/date tests.
@@ -60,6 +69,8 @@ const (
 	DefaultDuplicateSeconds   = 604800  // 7 days
 	MaxDuplicateSeconds       = 2592000 // 30 days
 	DefaultBodyScanLimit      = 4 << 20 // 4 MiB
+	DefaultMaxENotifyActions  = 5
+	DefaultMaxForEveryDepth   = 8
 )
 
 // CompileError describes a static syntax or semantic failure on a specific script line.
@@ -77,9 +88,11 @@ func (e *CompileError) Error() string {
 
 // Script holds a validated AST ready for execution.
 type Script struct {
-	Requires map[string]bool
-	Commands []Command
-	Warnings []string
+	Requires  map[string]bool
+	Commands  []Command
+	Warnings  []string
+	loopDepth int
+	loopNames []string
 }
 
 // Command represents one parsed Sieve control or action statement.
@@ -144,6 +157,24 @@ type MetadataLookup interface {
 	GetServerMetadata(entry string) (string, bool, error)
 }
 
+// MailboxIDLookup resolves RFC 8474 / RFC 9042 MAILBOXIDs within the user's
+// personal namespace so Sieve rules survive mailbox renames.
+type MailboxIDLookup interface {
+	MailboxByID(objectID string) (mailboxPath string, exists bool, err error)
+}
+
+// ExtListLookup resolves RFC 6134 externally stored lists.
+type ExtListLookup interface {
+	ValidExtList(listURI string) (bool, error)
+	ListContains(listURI, value string) (bool, error)
+	ListMembers(listURI string) ([]string, error)
+}
+
+// NotifyCapabilityLookup reports RFC 5435 notify_method_capability values.
+type NotifyCapabilityLookup interface {
+	NotifyMethodCapability(uri, capability string) (string, bool)
+}
+
 // SpamInfo supplies trusted server-side antispam evaluation for RFC 5235 spamtest.
 type SpamInfo struct {
 	Tested    bool
@@ -177,6 +208,8 @@ type Options struct {
 	MaxIncludeDepth         int
 	DefaultDuplicateSeconds int
 	MaxDuplicateSeconds     int
+	MaxENotifyActions       int
+	ENotifyWebhookEnabled   bool
 }
 
 // Input provides message content, SMTP envelope, and evaluation context.
@@ -188,6 +221,9 @@ type Input struct {
 	Now          time.Time
 	Zone         *time.Location
 	Mailboxes    MailboxLookup
+	MailboxIDs   MailboxIDLookup
+	ExtLists     ExtListLookup
+	NotifyCaps   NotifyCapabilityLookup
 	Scripts      ScriptLookup
 	Duplicates   DuplicateStore
 	Metadata     MetadataLookup
@@ -198,9 +234,20 @@ type Input struct {
 	Options      Options
 }
 
+// FCCAction records an RFC 8580 / RFC 9042 :fcc copy destination attached to a
+// generated message (vacation auto-reply or notify message).
+type FCCAction struct {
+	Mailbox    string
+	MailboxID  string
+	SpecialUse string
+	Create     bool
+	Flags      []string
+}
+
 // FileAction records a fileinto or keep delivery target and its flags snapshot.
 type FileAction struct {
 	Mailbox    string
+	MailboxID  string
 	SpecialUse string
 	Create     bool
 	Flags      []string
@@ -211,6 +258,17 @@ type FileAction struct {
 type RedirectAction struct {
 	Address string
 	IsCopy  bool
+}
+
+// NotifyAction records an RFC 5435 enotify notification emitted by a script.
+type NotifyAction struct {
+	Method     string
+	Scheme     string
+	From       string
+	Importance string
+	Options    []string
+	Message    string
+	FCC        *FCCAction
 }
 
 // VacationAction records an RFC 5230 / RFC 6131 auto-response to emit.
@@ -226,6 +284,7 @@ type VacationAction struct {
 	HandleKey  string
 	Addresses  []string
 	TemplateID string
+	FCC        *FCCAction
 }
 
 // Outcome captures every side effect produced by evaluating a Sieve script.
@@ -238,6 +297,7 @@ type Outcome struct {
 	Discard          bool
 	FileInto         []FileAction
 	Redirects        []RedirectAction
+	Notifications    []NotifyAction
 	Vacation         *VacationAction
 	Reject           string
 	IsEreject        bool

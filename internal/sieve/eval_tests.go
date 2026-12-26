@@ -8,28 +8,32 @@ import (
 )
 
 var testEvaluators = map[string]func(*evalState, Test) (bool, error){
-	"true":                 func(*evalState, Test) (bool, error) { return true, nil },
-	"false":                func(*evalState, Test) (bool, error) { return false, nil },
-	"size":                 func(st *evalState, t Test) (bool, error) { return evalSize(len(st.in.Raw), t.Args), nil },
-	"exists":               func(st *evalState, t Test) (bool, error) { return st.evalExists(t.Args) },
-	"header":               func(st *evalState, t Test) (bool, error) { return st.evalHeader(t.Args) },
-	"address":              (*evalState).evalAddrOrEnv,
-	"envelope":             (*evalState).evalAddrOrEnv,
-	"string":               func(st *evalState, t Test) (bool, error) { return st.evalStringTest(t.Args) },
-	"hasflag":              func(st *evalState, t Test) (bool, error) { return st.evalHasFlag(t.Args) },
-	"date":                 (*evalState).evalDateTest,
-	"currentdate":          (*evalState).evalDateTest,
-	"mailboxexists":        func(st *evalState, t Test) (bool, error) { return st.evalMailboxExists(t.Args) },
-	"specialuse_exists":    func(st *evalState, t Test) (bool, error) { return st.evalSpecialUseExists(t.Args) },
-	"body":                 func(st *evalState, t Test) (bool, error) { return st.evalBody(t.Args) },
-	"duplicate":            func(st *evalState, t Test) (bool, error) { return st.evalDuplicateTest(t.Args) },
-	"spamtest":             func(st *evalState, t Test) (bool, error) { return st.evalSpamTest(t.Args) },
-	"virustest":            func(st *evalState, t Test) (bool, error) { return st.evalVirusTest(t.Args) },
-	"environment":          func(st *evalState, t Test) (bool, error) { return st.evalEnvironmentTest(t.Args) },
-	"metadata":             func(st *evalState, t Test) (bool, error) { return st.evalMetadataTest(t.Args) },
-	"metadataexists":       func(st *evalState, t Test) (bool, error) { return st.evalMetadataExistsTest(t.Args) },
-	"servermetadata":       func(st *evalState, t Test) (bool, error) { return st.evalServerMetadataTest(t.Args) },
-	"servermetadataexists": func(st *evalState, t Test) (bool, error) { return st.evalServerMetadataExistsTest(t.Args) },
+	"true":                     func(*evalState, Test) (bool, error) { return true, nil },
+	"false":                    func(*evalState, Test) (bool, error) { return false, nil },
+	"size":                     func(st *evalState, t Test) (bool, error) { return evalSize(len(st.in.Raw), t.Args), nil },
+	"exists":                   func(st *evalState, t Test) (bool, error) { return st.evalExists(t.Args) },
+	"header":                   func(st *evalState, t Test) (bool, error) { return st.evalHeader(t.Args) },
+	"address":                  (*evalState).evalAddrOrEnv,
+	"envelope":                 (*evalState).evalAddrOrEnv,
+	"string":                   func(st *evalState, t Test) (bool, error) { return st.evalStringTest(t.Args) },
+	"hasflag":                  func(st *evalState, t Test) (bool, error) { return st.evalHasFlag(t.Args) },
+	"date":                     (*evalState).evalDateTest,
+	"currentdate":              (*evalState).evalDateTest,
+	"mailboxexists":            func(st *evalState, t Test) (bool, error) { return st.evalMailboxExists(t.Args) },
+	"specialuse_exists":        func(st *evalState, t Test) (bool, error) { return st.evalSpecialUseExists(t.Args) },
+	"body":                     func(st *evalState, t Test) (bool, error) { return st.evalBody(t.Args) },
+	"duplicate":                func(st *evalState, t Test) (bool, error) { return st.evalDuplicateTest(t.Args) },
+	"spamtest":                 func(st *evalState, t Test) (bool, error) { return st.evalSpamTest(t.Args) },
+	"virustest":                func(st *evalState, t Test) (bool, error) { return st.evalVirusTest(t.Args) },
+	"environment":              func(st *evalState, t Test) (bool, error) { return st.evalEnvironmentTest(t.Args) },
+	"metadata":                 func(st *evalState, t Test) (bool, error) { return st.evalMetadataTest(t.Args) },
+	"metadataexists":           func(st *evalState, t Test) (bool, error) { return st.evalMetadataExistsTest(t.Args) },
+	"servermetadata":           func(st *evalState, t Test) (bool, error) { return st.evalServerMetadataTest(t.Args) },
+	"servermetadataexists":     func(st *evalState, t Test) (bool, error) { return st.evalServerMetadataExistsTest(t.Args) },
+	"valid_notify_method":      func(st *evalState, t Test) (bool, error) { return st.evalValidNotifyMethod(t.Args) },
+	"notify_method_capability": func(st *evalState, t Test) (bool, error) { return st.evalNotifyMethodCapability(t.Args) },
+	"valid_ext_list":           func(st *evalState, t Test) (bool, error) { return st.evalValidExtList(t.Args) },
+	"mailboxidexists":          func(st *evalState, t Test) (bool, error) { return st.evalMailboxIDExists(t.Args) },
 }
 
 func (st *evalState) evalTest(t Test) (bool, error) {
@@ -78,21 +82,12 @@ func evalSize(msgBytes int, args []Arg) bool {
 }
 
 func (st *evalState) evalExists(args []Arg) (bool, error) {
-	names, err := st.expandList(argStrings(args[0]))
-	if err != nil {
-		return false, err
-	}
-	for _, name := range names {
-		if len(st.msg.matchingHeaders([]string{name}, 0, false)) == 0 {
-			return false, nil
-		}
-	}
-	return true, nil
+	return st.evalMIMEExists(args)
 }
 
 func (st *evalState) applyMatchTag(spec *matchSpec, args []Arg, i int) (int, error) {
 	switch args[i].Text {
-	case "is", "contains", "matches", "regex":
+	case "is", "contains", "matches", "regex", "list":
 		spec.matchType = args[i].Text
 		return 1, nil
 	case "value", "count":
@@ -110,15 +105,9 @@ func (st *evalState) applyMatchTag(spec *matchSpec, args []Arg, i int) (int, err
 }
 
 func (st *evalState) evalHeader(args []Arg) (bool, error) {
-	spec := matchSpec{comparator: "i;ascii-casemap", matchType: "is"}
-	idx, fromLast := 0, false
-	i := 0
-	for i < len(args) && args[i].Kind == ArgTag {
-		step, err := st.applyTestTag(&spec, &idx, &fromLast, nil, args, i)
-		if err != nil {
-			return false, err
-		}
-		i += step
+	opts, i, err := st.parseMIMETestRuntime(args)
+	if err != nil {
+		return false, err
 	}
 	names, err := st.expandList(argStrings(args[i]))
 	if err != nil {
@@ -128,23 +117,22 @@ func (st *evalState) evalHeader(args []Arg) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	vals := st.msg.matchingHeaders(names, idx, fromLast)
-	return st.matchValues(spec, vals, keys)
+	var vals []string
+	if opts.useMIME {
+		vals = collectMIMEHeaderValues(st.targetMIMENodes(true, opts.anyChild), names, opts)
+	} else {
+		vals = st.msg.matchingHeaders(names, opts.idx, opts.fromLast)
+	}
+	return st.matchValues(opts.spec, vals, keys)
 }
 
 func (st *evalState) evalAddrOrEnv(t Test) (bool, error) {
 	if t.Name == "envelope" && st.in.IMAPSieve {
 		return false, fmt.Errorf("envelope test is not allowed in imapsieve")
 	}
-	spec := matchSpec{comparator: "i;ascii-casemap", matchType: "is"}
-	idx, fromLast, addrPart := 0, false, "all"
-	i := 0
-	for i < len(t.Args) && t.Args[i].Kind == ArgTag {
-		step, err := st.applyTestTag(&spec, &idx, &fromLast, &addrPart, t.Args, i)
-		if err != nil {
-			return false, err
-		}
-		i += step
+	opts, i, err := st.parseMIMETestRuntime(t.Args)
+	if err != nil {
+		return false, err
 	}
 	fields, err := st.expandList(argStrings(t.Args[i]))
 	if err != nil {
@@ -154,11 +142,19 @@ func (st *evalState) evalAddrOrEnv(t Test) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	vals, err := st.collectAddressValues(t.Name == "envelope", fields, idx, fromLast, addrPart)
+	vals, err := st.resolveAddrOrEnvVals(t.Name == "envelope", opts, fields)
 	if err != nil {
 		return false, err
 	}
-	return st.matchValues(spec, vals, keys)
+	return st.matchValues(opts.spec, vals, keys)
+}
+
+func (st *evalState) resolveAddrOrEnvVals(isEnv bool, opts mimeTestOpts, fields []string) ([]string, error) {
+	if !isEnv && opts.useMIME {
+		nodes := st.targetMIMENodes(true, opts.anyChild)
+		return extractMIMEAddressValues(nodes, fields, opts.idx, opts.fromLast, opts.addrPart, st.in.Options.PlusAddressing), nil
+	}
+	return st.collectAddressValues(isEnv, fields, opts.idx, opts.fromLast, opts.addrPart)
 }
 
 func (st *evalState) collectAddressValues(isEnv bool, fields []string, idx int, fromLast bool, addrPart string) ([]string, error) {
@@ -452,6 +448,9 @@ func (st *evalState) applyTestTag(spec *matchSpec, idx *int, fromLast *bool, add
 }
 
 func (st *evalState) matchValues(spec matchSpec, vals, keys []string) (bool, error) {
+	if spec.matchType == "list" {
+		return st.matchExtListValues(vals, keys)
+	}
 	if spec.matchType == "count" {
 		return st.matchCountValue(spec, len(vals), keys)
 	}

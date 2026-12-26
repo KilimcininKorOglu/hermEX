@@ -85,6 +85,7 @@ func (s *Server) addLimitSettings(data map[string]any, failed readFailures) {
 	s.fillSizeLimits(data, failed)
 	s.fillSieveSettings(data, failed)
 	s.fillSieveGlobalScripts(data, failed)
+	s.fillSieveExtLists(data, failed)
 	s.fillJMAPSettings(data, failed)
 	s.fillHTTPRateLimit(data, failed)
 	s.fillConnLimit(data, failed)

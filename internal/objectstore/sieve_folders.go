@@ -107,6 +107,25 @@ func deriveFolderPath(f FolderInfo, byID map[int64]FolderInfo) string {
 	return strings.Join(parts, "/")
 }
 
+// ResolveMailboxByObjectID maps an RFC 8474 / RFC 9042 MAILBOXID back to its
+// current folder ID and hierarchy path inside this store, surviving renames.
+func (s *Store) ResolveMailboxByObjectID(objectID string) (int64, string, bool, error) {
+	want := strings.TrimSpace(objectID)
+	if want == "" {
+		return 0, "", false, nil
+	}
+	paths, err := s.FolderPaths()
+	if err != nil {
+		return 0, "", false, err
+	}
+	for i := range paths {
+		if s.MailboxObjectID(paths[i].ID) == want {
+			return paths[i].ID, paths[i].Path, true, nil
+		}
+	}
+	return 0, "", false, nil
+}
+
 // ResolveFolderPath looks up a mailbox folder by its slash-delimited hierarchy
 // path. "INBOX" matches case-insensitively.
 func (s *Store) ResolveFolderPath(path string) (int64, bool, error) {

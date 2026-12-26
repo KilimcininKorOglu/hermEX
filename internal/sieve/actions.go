@@ -50,6 +50,7 @@ func (st *evalState) extractFlagOverride(args []Arg) ([]string, error) {
 type fileIntoOpts struct {
 	isCopy     bool
 	create     bool
+	mailboxID  string
 	specialUse string
 	flags      []string
 	hasFlags   bool
@@ -67,9 +68,15 @@ func (st *evalState) execFileInto(cmd Command) error {
 	if err != nil {
 		return err
 	}
-	resolved, err := st.resolveSpecialUseTarget(mailbox, opts.specialUse)
+	resolved, matchedID, err := st.resolveMailboxIDTarget(mailbox, opts.mailboxID)
 	if err != nil {
 		return err
+	}
+	if !matchedID {
+		resolved, err = st.resolveSpecialUseTarget(mailbox, opts.specialUse)
+		if err != nil {
+			return err
+		}
 	}
 	flags := parseFlagList(st.flags)
 	if opts.hasFlags {
@@ -81,8 +88,9 @@ func (st *evalState) execFileInto(cmd Command) error {
 	}
 	st.appendOrUpdateFileInto(FileAction{
 		Mailbox:    resolved,
+		MailboxID:  opts.mailboxID,
 		SpecialUse: opts.specialUse,
-		Create:     opts.create,
+		Create:     opts.create && !matchedID,
 		Flags:      flags,
 		IsCopy:     opts.isCopy,
 	})
@@ -131,6 +139,14 @@ func (st *evalState) parseFileIntoArgTag(opts *fileIntoOpts, args []Arg, i int, 
 		opts.specialUse = su
 		return 2, nil
 	}
+	if tag == "mailboxid" {
+		id, err := st.expand(args[i+1].Text)
+		if err != nil {
+			return 0, err
+		}
+		opts.mailboxID = id
+		return 2, nil
+	}
 	return 1, nil
 }
 
@@ -160,16 +176,34 @@ func (st *evalState) appendOrUpdateFileInto(fa FileAction) {
 	st.out.FileInto = append(st.out.FileInto, fa)
 }
 
+func parseRedirectArgs(args []Arg) (int, bool, bool) {
+	isCopy, isList := false, false
+	i := 0
+	for i < len(args) && args[i].Kind == ArgTag {
+		switch args[i].Text {
+		case "copy":
+			isCopy = true
+		case "list":
+			isList = true
+		}
+		i++
+	}
+	return i, isCopy, isList
+}
+
 func (st *evalState) execRedirect(cmd Command) error {
 	if err := st.countAction(); err != nil {
 		return err
+	}
+	i, isCopy, isList := parseRedirectArgs(cmd.Args)
+	rawAddr := cmd.Args[i].Text
+	if isList {
+		return st.execRedirectList(isCopy, rawAddr)
 	}
 	st.redirects++
 	if st.redirects > st.maxRedirects {
 		return fmt.Errorf("redirect limit %d exceeded", st.maxRedirects)
 	}
-	isCopy := len(cmd.Args) == 2 && cmd.Args[0].Kind == ArgTag && cmd.Args[0].Text == "copy"
-	rawAddr := cmd.Args[len(cmd.Args)-1].Text
 	addr, err := st.expand(rawAddr)
 	if err != nil {
 		return err
@@ -311,23 +345,45 @@ func (st *evalState) execVacation(cmd Command) error {
 
 func (st *evalState) buildVacationAction(args []Arg) (VacationAction, error) {
 	va := VacationAction{Days: DefaultVacationDays, Seconds: DefaultVacationDays * 86400}
+	var fcc FCCAction
+	hasFCC := false
 	rawSigParts := []string{}
 	i := 0
 	for i < len(args) && args[i].Kind == ArgTag {
-		step, sigPart, err := st.applyVacationTag(&va, args, i)
+		step, sigPart, usedFCC, err := st.stepVacationArg(&va, &fcc, args, i)
 		if err != nil {
 			return VacationAction{}, err
+		}
+		if usedFCC {
+			hasFCC = true
 		}
 		if sigPart != "" {
 			rawSigParts = append(rawSigParts, sigPart)
 		}
 		i += step
 	}
-	rawReason := args[i].Text
+	if err := st.finalizeVacationReason(&va, args[i].Text, rawSigParts); err != nil {
+		return VacationAction{}, err
+	}
+	if hasFCC {
+		va.FCC = &fcc
+	}
+	return va, nil
+}
+
+func (st *evalState) stepVacationArg(va *VacationAction, fcc *FCCAction, args []Arg, i int) (int, string, bool, error) {
+	if step, matched, err := st.applyFCCTag(fcc, args, i); matched {
+		return step, "", args[i].Text == "fcc", err
+	}
+	step, sigPart, err := st.applyVacationTag(va, args, i)
+	return step, sigPart, false, err
+}
+
+func (st *evalState) finalizeVacationReason(va *VacationAction, rawReason string, rawSigParts []string) error {
 	rawSigParts = append(rawSigParts, "r:"+rawReason)
 	reason, err := st.expand(rawReason)
 	if err != nil {
-		return VacationAction{}, err
+		return err
 	}
 	va.Reason = reason
 	va.TemplateID = va.Handle
@@ -339,7 +395,7 @@ func (st *evalState) buildVacationAction(args []Arg) (VacationAction, error) {
 	if va.Handle != "" {
 		va.HandleKey = "h:" + hex.EncodeToString(sum[:16])
 	}
-	return va, nil
+	return nil
 }
 
 func (st *evalState) applyVacationTag(va *VacationAction, args []Arg, i int) (int, string, error) {
@@ -451,7 +507,7 @@ func (st *evalState) execDeleteHeader(cmd Command) error {
 	if !validHeaderFieldName(fieldName) {
 		return fmt.Errorf("invalid deleteheader field name %q", fieldName)
 	}
-	if strings.EqualFold(fieldName, "Received") || strings.EqualFold(fieldName, "Auto-Submitted") {
+	if isProtectedDeleteHeader(fieldName, st.protectedOrigHeaders) {
 		return nil
 	}
 	matches := collectHeaderPositions(st.msg.headers, fieldName)
@@ -466,6 +522,13 @@ func (st *evalState) execDeleteHeader(cmd Command) error {
 	}
 	st.msg.headers = kept
 	return nil
+}
+
+func isProtectedDeleteHeader(fieldName string, protectOrig bool) bool {
+	if strings.EqualFold(fieldName, "Received") || strings.EqualFold(fieldName, "Auto-Submitted") {
+		return true
+	}
+	return protectOrig && (strings.EqualFold(fieldName, "Original-Subject") || strings.EqualFold(fieldName, "Original-From"))
 }
 
 func (st *evalState) parseDeleteHeaderRuntime(args []Arg) (deleteHeaderOpts, string, error) {

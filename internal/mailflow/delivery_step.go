@@ -9,6 +9,7 @@ import (
 	"hermex/internal/directory"
 	"hermex/internal/dlp"
 	"hermex/internal/journal"
+	"hermex/internal/mta"
 	"hermex/internal/objectstore"
 	"hermex/internal/sieve"
 	"hermex/internal/signature"
@@ -484,14 +485,18 @@ func (s *simState) buildSimSieveInput(st *objectstore.Store, lt localTarget, thr
 		opts.MaxRedirects = cfg.MaxRedirects
 		opts.MinVacationSeconds = cfg.MinVacationSeconds
 		opts.MaxVacationSeconds = cfg.MaxVacationSeconds
+		opts.MaxENotifyActions = cfg.ENotifyMaxPerMessage
+		opts.ENotifyWebhookEnabled = cfg.ENotifyWebhookEnabled
 	}
 	return sieve.Input{
 		Raw: s.msg.Raw, EnvelopeFrom: s.msg.Sender, EnvelopeTo: lt.Address,
 		OwnerAddrs: []string{lt.Canon, lt.Address}, Now: s.now,
-		Mailboxes: simMailboxLookup{st: st},
-		Scripts:   simScriptLookup{st: st, dir: s.deps.Dir, domain: addrDomain(lt.Address)},
-		Spam:      sieve.SpamInfo{Tested: true, Score: s.resp.Antispam.Score, Threshold: thresh, Spam: spam},
-		Options:   opts,
+		Mailboxes:  simMailboxLookup{st: st},
+		MailboxIDs: mta.NewSieveMailboxIDLookup(st),
+		ExtLists:   mta.NewSieveExtListLookup(st, s.deps.Dir, lt.Address, addrDomain(lt.Address)),
+		Scripts:    simScriptLookup{st: st, dir: s.deps.Dir, domain: addrDomain(lt.Address)},
+		Spam:       sieve.SpamInfo{Tested: true, Score: s.resp.Antispam.Score, Threshold: thresh, Spam: spam},
+		Options:    opts,
 	}
 }
 
@@ -507,6 +512,9 @@ func summarizeSieveOutcome(res sieve.Outcome, out *RecipientOutcome) []string {
 	}
 	for i := range res.Redirects {
 		acts = append(acts, "redirect:"+res.Redirects[i].Address)
+	}
+	for i := range res.Notifications {
+		acts = append(acts, "notify:"+res.Notifications[i].Scheme)
 	}
 	if !res.ImplicitKeep && !res.ExplicitKeep && len(res.FileInto) == 0 && res.Reject == "" {
 		acts = append(acts, "discard")

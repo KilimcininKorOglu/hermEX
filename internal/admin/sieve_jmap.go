@@ -11,13 +11,16 @@ import (
 
 func defaultSieveSettings() directory.SieveSettings {
 	return directory.SieveSettings{
-		RuleMode:           directory.DefaultSieveRuleMode,
-		MaxScriptBytes:     directory.DefaultSieveMaxScriptBytes,
-		MaxScripts:         directory.DefaultSieveMaxScripts,
-		MaxActions:         directory.DefaultSieveMaxActions,
-		MaxRedirects:       directory.DefaultSieveMaxRedirects,
-		MinVacationSeconds: sieve.DefaultMinVacationSeconds,
-		MaxVacationSeconds: sieve.DefaultMaxVacationSeconds,
+		RuleMode:                    directory.DefaultSieveRuleMode,
+		MaxScriptBytes:              directory.DefaultSieveMaxScriptBytes,
+		MaxScripts:                  directory.DefaultSieveMaxScripts,
+		MaxActions:                  directory.DefaultSieveMaxActions,
+		MaxRedirects:                directory.DefaultSieveMaxRedirects,
+		MinVacationSeconds:          sieve.DefaultMinVacationSeconds,
+		MaxVacationSeconds:          sieve.DefaultMaxVacationSeconds,
+		ENotifyMaxPerMessage:        directory.DefaultENotifyMaxPerMessage,
+		ENotifyWebhookEnabled:       directory.DefaultENotifyWebhookEnabled,
+		ENotifyWebhookAllowInternal: directory.DefaultENotifyWebhookInternal,
 	}
 }
 
@@ -61,6 +64,9 @@ func resolvedSieveSettings(d Directory) (directory.SieveSettings, error) {
 		s.MinVacationSeconds = def.MinVacationSeconds
 		s.MaxVacationSeconds = def.MaxVacationSeconds
 	}
+	if s.ENotifyMaxPerMessage <= 0 {
+		s.ENotifyMaxPerMessage = def.ENotifyMaxPerMessage
+	}
 	return s, nil
 }
 
@@ -94,13 +100,16 @@ func validateSieveSettings(s directory.SieveSettings) bool {
 		}
 	}
 	return directory.ValidSieveRuleMode(s.RuleMode) &&
-		s.MaxScriptBytes > 0 &&
-		s.MaxScripts > 0 &&
-		s.MaxActions > 0 &&
-		s.MaxRedirects > 0 &&
-		s.MinVacationSeconds >= 0 &&
+		s.MaxScriptBytes > 0 && s.MaxScripts > 0 && s.MaxActions > 0 && s.MaxRedirects > 0 &&
+		validSieveVacationAndENotify(s)
+}
+
+func validSieveVacationAndENotify(s directory.SieveSettings) bool {
+	return s.MinVacationSeconds >= 0 &&
 		s.MaxVacationSeconds >= s.MinVacationSeconds &&
-		s.MaxVacationSeconds <= sieve.MaxAllowedVacationSeconds
+		s.MaxVacationSeconds <= sieve.MaxAllowedVacationSeconds &&
+		s.ENotifyMaxPerMessage >= 1 &&
+		s.ENotifyMaxPerMessage <= directory.MaxAllowedENotifyPerMessage
 }
 
 func validateJMAPSettings(s directory.JMAPSettings) bool {
@@ -130,14 +139,17 @@ func (s *Server) handleSetSieveSettings(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var req struct {
-		RuleMode               *string `json:"RuleMode"`
-		MaxScriptBytes         *int64  `json:"MaxScriptBytes"`
-		MaxScripts             *int    `json:"MaxScripts"`
-		MaxActions             *int    `json:"MaxActions"`
-		MaxRedirects           *int    `json:"MaxRedirects"`
-		MinVacationSeconds     *int    `json:"MinVacationSeconds"`
-		MaxVacationSeconds     *int    `json:"MaxVacationSeconds"`
-		DefaultIMAPSieveScript *string `json:"DefaultIMAPSieveScript"`
+		RuleMode                    *string `json:"RuleMode"`
+		MaxScriptBytes              *int64  `json:"MaxScriptBytes"`
+		MaxScripts                  *int    `json:"MaxScripts"`
+		MaxActions                  *int    `json:"MaxActions"`
+		MaxRedirects                *int    `json:"MaxRedirects"`
+		MinVacationSeconds          *int    `json:"MinVacationSeconds"`
+		MaxVacationSeconds          *int    `json:"MaxVacationSeconds"`
+		DefaultIMAPSieveScript      *string `json:"DefaultIMAPSieveScript"`
+		ENotifyMaxPerMessage        *int    `json:"ENotifyMaxPerMessage"`
+		ENotifyWebhookEnabled       *bool   `json:"ENotifyWebhookEnabled"`
+		ENotifyWebhookAllowInternal *bool   `json:"ENotifyWebhookAllowInternal"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid request", http.StatusBadRequest)
@@ -151,6 +163,9 @@ func (s *Server) handleSetSieveSettings(w http.ResponseWriter, r *http.Request) 
 	setIf(&cur.MinVacationSeconds, req.MinVacationSeconds)
 	setIf(&cur.MaxVacationSeconds, req.MaxVacationSeconds)
 	setIf(&cur.DefaultIMAPSieveScript, req.DefaultIMAPSieveScript)
+	setIf(&cur.ENotifyMaxPerMessage, req.ENotifyMaxPerMessage)
+	setIf(&cur.ENotifyWebhookEnabled, req.ENotifyWebhookEnabled)
+	setIf(&cur.ENotifyWebhookAllowInternal, req.ENotifyWebhookAllowInternal)
 	cur.DefaultIMAPSieveScript = strings.TrimSpace(cur.DefaultIMAPSieveScript)
 	if !validateSieveSettings(cur) {
 		http.Error(w, "invalid Sieve settings", http.StatusBadRequest)
@@ -228,6 +243,9 @@ func (s *Server) fillSieveSettings(data map[string]any, failed readFailures) {
 	data["SieveMinVacationSeconds"] = cfg.MinVacationSeconds
 	data["SieveMaxVacationSeconds"] = cfg.MaxVacationSeconds
 	data["SieveDefaultIMAPSieveScript"] = cfg.DefaultIMAPSieveScript
+	data["SieveENotifyMax"] = cfg.ENotifyMaxPerMessage
+	data["SieveENotifyWebhookEnabled"] = cfg.ENotifyWebhookEnabled
+	data["SieveENotifyWebhookInternal"] = cfg.ENotifyWebhookAllowInternal
 }
 
 func (s *Server) fillJMAPSettings(data map[string]any, failed readFailures) {
@@ -257,14 +275,17 @@ func (s *Server) handleUISaveSieveSettings(w http.ResponseWriter, r *http.Reques
 	}
 	kb := int64(formInt(r, "sieve_max_script_kb"))
 	cfg := directory.SieveSettings{
-		RuleMode:               strings.TrimSpace(r.PostFormValue("sieve_rule_mode")),
-		MaxScriptBytes:         kb << 10,
-		MaxScripts:             formInt(r, "sieve_max_scripts"),
-		MaxActions:             formInt(r, "sieve_max_actions"),
-		MaxRedirects:           formInt(r, "sieve_max_redirects"),
-		MinVacationSeconds:     formIntDefault(r, "sieve_min_vacation_seconds", cur.MinVacationSeconds),
-		MaxVacationSeconds:     formIntDefault(r, "sieve_max_vacation_seconds", cur.MaxVacationSeconds),
-		DefaultIMAPSieveScript: formStrDefault(r, "sieve_default_imapsieve_script", cur.DefaultIMAPSieveScript),
+		RuleMode:                    strings.TrimSpace(r.PostFormValue("sieve_rule_mode")),
+		MaxScriptBytes:              kb << 10,
+		MaxScripts:                  formInt(r, "sieve_max_scripts"),
+		MaxActions:                  formInt(r, "sieve_max_actions"),
+		MaxRedirects:                formInt(r, "sieve_max_redirects"),
+		MinVacationSeconds:          formIntDefault(r, "sieve_min_vacation_seconds", cur.MinVacationSeconds),
+		MaxVacationSeconds:          formIntDefault(r, "sieve_max_vacation_seconds", cur.MaxVacationSeconds),
+		DefaultIMAPSieveScript:      formStrDefault(r, "sieve_default_imapsieve_script", cur.DefaultIMAPSieveScript),
+		ENotifyMaxPerMessage:        formIntDefault(r, "sieve_enotify_max", cur.ENotifyMaxPerMessage),
+		ENotifyWebhookEnabled:       formBoolDefault(r, "sieve_enotify_webhook_enabled", cur.ENotifyWebhookEnabled),
+		ENotifyWebhookAllowInternal: formBoolDefault(r, "sieve_enotify_webhook_internal", cur.ENotifyWebhookAllowInternal),
 	}
 	if kb < 1 || !fitsInBytes(kb, 10) || !validateSieveSettings(cfg) {
 		s.render(w, r, "sieve-panel", s.limitsPageData(r, errorNotice("limits.sieveInvalid")))
@@ -289,6 +310,14 @@ func formStrDefault(r *http.Request, key, fallback string) string {
 		return fallback
 	}
 	return strings.TrimSpace(r.PostFormValue(key))
+}
+
+func formBoolDefault(r *http.Request, key string, fallback bool) bool {
+	if _, hasAny := r.PostForm["sieve_enotify_present"]; !hasAny {
+		return fallback
+	}
+	v := strings.TrimSpace(r.PostFormValue(key))
+	return v != "" && v != "0" && !strings.EqualFold(v, "false")
 }
 
 func parseJMAPSettingsForm(r *http.Request) (directory.JMAPSettings, int64, int64, int64) {

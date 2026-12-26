@@ -175,6 +175,7 @@
     "sizeLimits": "the size limits",
     "sieveSettings": "the Sieve settings",
     "sieveGlobal": "the global Sieve scripts",
+    "sieveExtLists": "the external Sieve lists",
     "jmapSettings": "the JMAP limits",
     "irmSettings": "the IRM settings",
     "itemVersionSettings": "the item versioning settings",

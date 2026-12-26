@@ -287,6 +287,8 @@ func buildSieveInput(accounts directory.Accounts, st *objectstore.Store, pol sie
 		Now:          received,
 		Zone:         directory.UserZone(accounts, rcptAddr),
 		Mailboxes:    storeMailboxLookup{st: st},
+		MailboxIDs:   NewSieveMailboxIDLookup(st),
+		ExtLists:     NewSieveExtListLookup(st, accounts, rcptAddr, domainPart(rcptAddr)),
 		Scripts:      combinedScriptLookup{st: st, global: globalRes, domain: domainPart(rcptAddr)},
 		Duplicates:   storeDuplicateLookup{st: st},
 		Metadata:     storeMetadataLookup{st: st, server: srvMeta},
@@ -294,12 +296,14 @@ func buildSieveInput(accounts directory.Accounts, st *objectstore.Store, pol sie
 		Virus:        meta.virus,
 		Env:          meta.env,
 		Options: sieve.Options{
-			MaxActions:           pol.cfg.MaxActions,
-			MaxRedirects:         pol.cfg.MaxRedirects,
-			PlusAddressing:       pol.plusAddr,
-			MinVacationSeconds:   pol.cfg.MinVacationSeconds,
-			MaxVacationSeconds:   pol.cfg.MaxVacationSeconds,
-			AllowZeroVacationSec: pol.hasExplicitMinZero,
+			MaxActions:            pol.cfg.MaxActions,
+			MaxRedirects:          pol.cfg.MaxRedirects,
+			PlusAddressing:        pol.plusAddr,
+			MinVacationSeconds:    pol.cfg.MinVacationSeconds,
+			MaxVacationSeconds:    pol.cfg.MaxVacationSeconds,
+			AllowZeroVacationSec:  pol.hasExplicitMinZero,
+			MaxENotifyActions:     pol.cfg.ENotifyMaxPerMessage,
+			ENotifyWebhookEnabled: pol.cfg.ENotifyWebhookEnabled,
 		},
 	}
 }
@@ -353,7 +357,7 @@ func deliverPreFilingSieveWithMeta(accounts directory.Accounts, st *objectstore.
 		return true, false, objectstore.MessageInfo{}, false
 	}
 	keepFallback := fileIntoTargets(st, out.FileInto, bytesToStore, received)
-	vacSent = runSieveSideEffectsWithGuard(accounts, st, out, scriptName, rcptAddr, from, raw, received, suppressAutoReply)
+	vacSent = runSieveSideEffectsWithGuard(accounts, st, pol, out, scriptName, rcptAddr, from, raw, received, suppressAutoReply)
 	if out.ImplicitKeep || out.ExplicitKeep || keepFallback {
 		var err error
 		info, err = st.AppendMessage(targetFID, bytesToStore, received, sieveFlagsToMask(out.KeepFlags))
@@ -401,7 +405,7 @@ func deliverPostRulesSieveWithMeta(accounts directory.Accounts, st *objectstore.
 		return false, false
 	}
 	keepFallback := fileIntoTargets(st, out.FileInto, bytesToStore, received)
-	vacSent = runSieveSideEffectsWithGuard(accounts, st, out, scriptName, rcptAddr, from, raw, received, suppressAutoReply)
+	vacSent = runSieveSideEffectsWithGuard(accounts, st, pol, out, scriptName, rcptAddr, from, raw, received, suppressAutoReply)
 	keepInbox := out.ImplicitKeep || out.ExplicitKeep || keepFallback
 	if !keepInbox {
 		discardRespectingHold(st, folder, info.UID, rcptAddr)
@@ -530,12 +534,13 @@ func sieveFlagsToMask(flags []string) int64 {
 	return mask
 }
 
-func runSieveSideEffectsWithGuard(accounts directory.Accounts, st *objectstore.Store, out sieve.Outcome, scriptName, rcptAddr, from string, raw []byte, received time.Time, suppressVacation bool) bool {
+func runSieveSideEffectsWithGuard(accounts directory.Accounts, st *objectstore.Store, pol sievePolicy, out sieve.Outcome, scriptName, rcptAddr, from string, raw []byte, received time.Time, suppressVacation bool) bool {
 	msg, perr := mail.ReadMessage(bytes.NewReader(raw))
 	if perr != nil || autoReplySuppressed(msg.Header, from, rcptAddr) {
 		return false
 	}
 	runSieveRedirects(out.Redirects, msg, rcptAddr, raw)
+	DispatchSieveNotifications(accounts, st, out.Notifications, msg, rcptAddr, received, pol.cfg.ENotifyWebhookEnabled, pol.cfg.ENotifyWebhookAllowInternal)
 	if suppressVacation || out.Vacation == nil {
 		return false
 	}
@@ -587,6 +592,7 @@ func runSieveVacation(accounts directory.Accounts, st *objectstore.Store, v *sie
 	if !claimSieveVacationWindow(st, v, scriptName, rcptAddr, to, received) {
 		return false
 	}
+	FileSieveFCC(st, v.FCC, reply, received, rcptAddr)
 	unresolved, err := Deliver(accounts, replyFrom, []string{to}, reply, received)
 	if err != nil {
 		logPassFailure("sieve.vacation.deliver", rcptAddr, nil, err)

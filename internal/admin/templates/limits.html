@@ -96,10 +96,14 @@
 <label>{{t "limits.sieveMinVacationSeconds"}} <input type="number" name="sieve_min_vacation_seconds" value="{{.SieveMinVacationSeconds}}" min="0"></label>
 <label>{{t "limits.sieveMaxVacationSeconds"}} <input type="number" name="sieve_max_vacation_seconds" value="{{.SieveMaxVacationSeconds}}" min="1"></label>
 <label>{{t "limits.sieveDefaultIMAPSieve"}} <input type="text" name="sieve_default_imapsieve_script" value="{{.SieveDefaultIMAPSieveScript}}"></label>
+<input type="hidden" name="sieve_enotify_present" value="1">
+<label>{{t "limits.sieveENotifyMax"}} <input type="number" name="sieve_enotify_max" value="{{.SieveENotifyMax}}" min="1" max="32"></label>
+<label class="check"><input type="checkbox" name="sieve_enotify_webhook_enabled" value="1"{{if .SieveENotifyWebhookEnabled}} checked{{end}}> {{t "limits.sieveENotifyWebhookEnabled"}}</label>
+<label class="check"><input type="checkbox" name="sieve_enotify_webhook_internal" value="1"{{if .SieveENotifyWebhookInternal}} checked{{end}}> {{t "limits.sieveENotifyWebhookInternal"}}</label>
 <button type="submit">{{t "limits.sieveSave"}}</button>
 </form>
 {{end}}
-</div>{{template "sieve-global-panel" .}}{{end}}
+</div>{{template "sieve-global-panel" .}}{{template "sieve-extlist-panel" .}}{{end}}
 
 {{define "sieve-global-panel"}}<div id="sieve-global-panel">
 <hr>
@@ -129,6 +133,48 @@
 <form method="post" hx-post="/admin/ui/limits/sieve-global/delete" hx-target="#sieve-global-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
 <input type="hidden" name="global_domain_id" value="{{.DomainID}}">
 <input type="hidden" name="global_name" value="{{.Name}}">
+<button type="submit">{{t "limits.sieveGlobalDelete"}}</button>
+</form>
+</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{end}}
+{{end}}
+</div>{{end}}
+
+{{define "sieve-extlist-panel"}}<div id="sieve-extlist-panel">
+<hr>
+<h3>{{t "limits.sieveExtListTitle"}}</h3>
+<p class="hint">{{t "limits.sieveExtListDesc"}}</p>
+{{template "notice" .Notice}}
+{{with index .ReadFailed "sieveExtLists"}}<p class="error">{{t .}}</p>{{else}}
+<form class="form-grid" hx-post="/admin/ui/limits/sieve-ext-lists" hx-target="#sieve-extlist-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "limits.sieveGlobalDomain"}}
+<select name="extlist_domain_id">
+<option value="0">{{t "limits.sieveGlobalSystem"}}</option>
+{{range .SieveExtListDomains}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+</select></label>
+<label>{{t "limits.sieveExtListName"}} <input type="text" name="extlist_name" required></label>
+<label>{{t "limits.sieveExtListDescription"}} <input type="text" name="extlist_description"></label>
+<label class="check"><input type="hidden" name="extlist_enabled" value="0"><input type="checkbox" name="extlist_enabled" value="1" checked> {{t "limits.sieveExtListEnabled"}}</label>
+<label class="full">{{t "limits.sieveExtListMembers"}} <textarea name="extlist_members" rows="3"></textarea></label>
+<button type="submit">{{t "limits.sieveExtListSave"}}</button>
+</form>
+{{if .SieveExtLists}}
+<table class="grid">
+<thead><tr><th>{{t "limits.sieveGlobalDomain"}}</th><th>{{t "limits.sieveExtListName"}}</th><th>{{t "limits.sieveExtListCount"}}</th><th>{{t "limits.sieveGlobalAction"}}</th></tr></thead>
+<tbody>
+{{range .SieveExtLists}}
+<tr>
+<td>{{if eq .DomainID 0}}{{t "limits.sieveGlobalSystem"}}{{else if .Domain}}{{.Domain}}{{else}}{{.DomainID}}{{end}}</td>
+<td><code>{{.Name}}</code></td>
+<td>{{.MemberCount}}</td>
+<td>
+<form method="post" hx-post="/admin/ui/limits/sieve-ext-lists/delete" hx-target="#sieve-extlist-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="extlist_domain_id" value="{{.DomainID}}">
+<input type="hidden" name="extlist_name" value="{{.Name}}">
 <button type="submit">{{t "limits.sieveGlobalDelete"}}</button>
 </form>
 </td>

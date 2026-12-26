@@ -1966,6 +1966,7 @@ func (e *contractEnv) runOpsToolContracts() {
 	e.callOK("delete_queue_item", map[string]any{"id": fmt.Sprintf("%d", qItems[1].RecipientID)})
 
 	e.runSafetyNetContracts()
+	e.runSieveExtListContracts()
 
 	e.callOK("status", nil)
 	e.callOK("list_all_devices", nil)
@@ -4618,4 +4619,18 @@ func (e *contractEnv) runSafetyNetContracts() {
 	e.callOK("replay_safety_net", map[string]any{"id": snID, "mode": "local", "dry_run": true})
 	e.callOK("delete_safety_net", map[string]any{"id": snID})
 	e.callOK("purge_safety_net", map[string]any{"all": false})
+}
+
+func (e *contractEnv) runSieveExtListContracts() {
+	e.t.Helper()
+	e.callOK("set_sieve_ext_list", map[string]any{
+		"domain_id": 0, "name": "contract-vip", "description": "contract test", "enabled": true,
+		"members": []string{"vip@contract.test"},
+	})
+	e.callOK("list_sieve_ext_lists", map[string]any{"domain_id": 0})
+	e.callOK("get_sieve_ext_list", map[string]any{"domain_id": 0, "name": "contract-vip"})
+	e.callOK("set_sieve_ext_list_members", map[string]any{
+		"domain_id": 0, "name": "contract-vip", "members": []string{"vip2@contract.test"},
+	})
+	e.callOK("delete_sieve_ext_list", map[string]any{"domain_id": 0, "name": "contract-vip"})
 }

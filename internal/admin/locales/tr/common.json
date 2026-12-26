@@ -175,6 +175,7 @@
     "sizeLimits": "Boyut sınırları",
     "sieveSettings": "Sieve ayarları",
     "sieveGlobal": "Global Sieve scriptleri",
+    "sieveExtLists": "Harici Sieve listeleri",
     "jmapSettings": "JMAP sınırları",
     "irmSettings": "IRM ayarları",
     "itemVersionSettings": "öğe sürümleme ayarları",

@@ -6,28 +6,32 @@ import (
 )
 
 var testValidators = map[string]func(*Script, Test) error{
-	"true":                 func(_ *Script, t Test) error { return expectNoTestArgs(t) },
-	"false":                func(_ *Script, t Test) error { return expectNoTestArgs(t) },
-	"size":                 func(_ *Script, t Test) error { return validateSizeTest(t) },
-	"exists":               func(_ *Script, t Test) error { return validateExistsTest(t) },
-	"header":               (*Script).validateHeaderTest,
-	"address":              (*Script).validateAddrOrEnvTest,
-	"envelope":             (*Script).validateAddrOrEnvTest,
-	"string":               (*Script).validateStringTest,
-	"hasflag":              (*Script).validateHasFlagTest,
-	"date":                 func(sc *Script, t Test) error { return sc.validateDateTest(t, false) },
-	"currentdate":          func(sc *Script, t Test) error { return sc.validateDateTest(t, true) },
-	"mailboxexists":        func(sc *Script, t Test) error { return sc.validateSingleListTest(t, "mailbox") },
-	"specialuse_exists":    (*Script).validateSpecialUseExistsTest,
-	"body":                 (*Script).validateBodyTest,
-	"duplicate":            (*Script).validateDuplicateTest,
-	"spamtest":             (*Script).validateSpamTest,
-	"virustest":            (*Script).validateVirusTest,
-	"environment":          (*Script).validateEnvironmentTest,
-	"metadata":             (*Script).validateMetadataTest,
-	"metadataexists":       (*Script).validateMetadataExistsTest,
-	"servermetadata":       (*Script).validateServerMetadataTest,
-	"servermetadataexists": (*Script).validateServerMetadataExistsTest,
+	"true":                     func(_ *Script, t Test) error { return expectNoTestArgs(t) },
+	"false":                    func(_ *Script, t Test) error { return expectNoTestArgs(t) },
+	"size":                     func(_ *Script, t Test) error { return validateSizeTest(t) },
+	"exists":                   (*Script).validateExistsTest,
+	"header":                   (*Script).validateHeaderTest,
+	"address":                  (*Script).validateAddrOrEnvTest,
+	"envelope":                 (*Script).validateAddrOrEnvTest,
+	"string":                   (*Script).validateStringTest,
+	"hasflag":                  (*Script).validateHasFlagTest,
+	"date":                     func(sc *Script, t Test) error { return sc.validateDateTest(t, false) },
+	"currentdate":              func(sc *Script, t Test) error { return sc.validateDateTest(t, true) },
+	"mailboxexists":            func(sc *Script, t Test) error { return sc.validateSingleListTest(t, "mailbox") },
+	"specialuse_exists":        (*Script).validateSpecialUseExistsTest,
+	"body":                     (*Script).validateBodyTest,
+	"duplicate":                (*Script).validateDuplicateTest,
+	"spamtest":                 (*Script).validateSpamTest,
+	"virustest":                (*Script).validateVirusTest,
+	"environment":              (*Script).validateEnvironmentTest,
+	"metadata":                 (*Script).validateMetadataTest,
+	"metadataexists":           (*Script).validateMetadataExistsTest,
+	"servermetadata":           (*Script).validateServerMetadataTest,
+	"servermetadataexists":     (*Script).validateServerMetadataExistsTest,
+	"valid_notify_method":      (*Script).validateValidNotifyMethod,
+	"notify_method_capability": (*Script).validateNotifyMethodCapability,
+	"valid_ext_list":           (*Script).validateValidExtList,
+	"mailboxidexists":          (*Script).validateMailboxIDExists,
 }
 
 func (sc *Script) validateTest(t Test) error {
@@ -86,15 +90,39 @@ func validateSizeTest(t Test) error {
 	return nil
 }
 
-func validateExistsTest(t Test) error {
-	if len(t.Args) != 1 || !isStrOrList(t.Args[0]) {
+func (sc *Script) validateExistsTest(t Test) error {
+	i := 0
+	hasMIME, hasAnyChild := false, false
+	for i < len(t.Args) && t.Args[i].Kind == ArgTag {
+		if err := sc.stepExistsTag(t, t.Args[i].Text, &hasMIME, &hasAnyChild); err != nil {
+			return err
+		}
+		i++
+	}
+	if hasAnyChild && !hasMIME {
+		return &CompileError{Line: t.Line, Message: ":anychild requires :mime"}
+	}
+	if i+1 != len(t.Args) || !isStrOrList(t.Args[i]) {
 		return &CompileError{Line: t.Line, Message: "exists expects <header-names>"}
 	}
 	return nil
 }
 
+func (sc *Script) stepExistsTag(t Test, tag string, hasMIME, hasAnyChild *bool) error {
+	switch tag {
+	case "mime":
+		*hasMIME = true
+		return sc.requireCap(t.Line, "mime")
+	case "anychild":
+		*hasAnyChild = true
+		return sc.requireCap(t.Line, "mime")
+	default:
+		return &CompileError{Line: t.Line, Message: fmt.Sprintf("exists: unknown tag :%s", tag)}
+	}
+}
+
 func (sc *Script) validateHeaderTest(t Test) error {
-	i, _, err := sc.scanCommonTestTags(t, true, false)
+	i, err := sc.validateMIMEHeaderTags(t, true, false)
 	if err != nil {
 		return err
 	}
@@ -105,18 +133,29 @@ func (sc *Script) validateHeaderTest(t Test) error {
 }
 
 func (sc *Script) validateAddrOrEnvTest(t Test) error {
-	isEnv := t.Name == "envelope"
-	if isEnv {
-		if err := sc.requireCap(t.Line, "envelope"); err != nil {
-			return err
-		}
+	if t.Name == "envelope" {
+		return sc.validateEnvelopeTest(t)
 	}
-	i, _, err := sc.scanCommonTestTags(t, !isEnv, true)
+	i, err := sc.validateMIMEHeaderTags(t, false, true)
 	if err != nil {
 		return err
 	}
 	if i+2 != len(t.Args) || !isStrOrList(t.Args[i]) || !isStrOrList(t.Args[i+1]) {
-		return &CompileError{Line: t.Line, Message: fmt.Sprintf("%s expects <fields> <keys>", t.Name)}
+		return &CompileError{Line: t.Line, Message: "address expects <fields> <keys>"}
+	}
+	return nil
+}
+
+func (sc *Script) validateEnvelopeTest(t Test) error {
+	if err := sc.requireCap(t.Line, "envelope"); err != nil {
+		return err
+	}
+	i, _, err := sc.scanCommonTestTags(t, false, true)
+	if err != nil {
+		return err
+	}
+	if i+2 != len(t.Args) || !isStrOrList(t.Args[i]) || !isStrOrList(t.Args[i+1]) {
+		return &CompileError{Line: t.Line, Message: "envelope expects <fields> <keys>"}
 	}
 	return nil
 }
@@ -258,6 +297,7 @@ func (sc *Script) validateSpecialUseExistsTest(t Test) error {
 type commonTagsState struct {
 	hasMatch bool
 	hasComp  bool
+	hasList  bool
 	hasAddr  bool
 	hasIdx   bool
 	hasLast  bool
@@ -277,6 +317,9 @@ func (sc *Script) scanCommonTestTags(t Test, allowIndex, allowAddrPart bool) (in
 	if st.hasLast && !st.hasIdx {
 		return 0, st, &CompileError{Line: t.Line, Message: ":last requires :index"}
 	}
+	if st.hasList && st.hasComp {
+		return 0, st, &CompileError{Line: t.Line, Message: ":list cannot be combined with :comparator"}
+	}
 	return i, st, nil
 }
 
@@ -285,16 +328,23 @@ func (sc *Script) processCommonTag(t Test, i int, tag string, allowIndex, allowA
 		return sc.handleIndexTag(t, i, tag, &st.hasIdx, &st.hasLast)
 	}
 	if allowAddrPart && isAddrPartTag(tag) {
-		if st.hasAddr {
-			return 0, &CompileError{Line: t.Line, Message: "duplicate address-part tag"}
-		}
-		if (tag == "user" || tag == "detail") && sc.requireCap(t.Line, "subaddress") != nil {
-			return 0, &CompileError{Line: t.Line, Message: `"subaddress" extension must be declared in require`}
-		}
-		st.hasAddr = true
-		return 1, nil
+		return sc.checkAddrPartTag(t.Line, tag, st)
+	}
+	if tag == "list" {
+		st.hasList = true
 	}
 	return sc.trackMatchAndComp(t.Args, i, tag, t.Line, &st.hasMatch, &st.hasComp)
+}
+
+func (sc *Script) checkAddrPartTag(line int, tag string, st *commonTagsState) (int, error) {
+	if st.hasAddr {
+		return 0, &CompileError{Line: line, Message: "duplicate address-part tag"}
+	}
+	if (tag == "user" || tag == "detail") && sc.requireCap(line, "subaddress") != nil {
+		return 0, &CompileError{Line: line, Message: `"subaddress" extension must be declared in require`}
+	}
+	st.hasAddr = true
+	return 1, nil
 }
 
 func (sc *Script) handleIndexTag(t Test, i int, tag string, seenIdx, seenLast *bool) (int, error) {

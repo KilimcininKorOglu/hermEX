@@ -128,6 +128,7 @@ func (c *conn) writeCapabilities(withOK bool) {
 	settings := c.srv.liveSettings()
 	writeCapLine(c.bw, &c.werr, "IMPLEMENTATION", "hermEX ManageSieve")
 	writeCapLine(c.bw, &c.werr, "SIEVE", strings.Join(sieve.Capabilities, " "))
+	writeCapLine(c.bw, &c.werr, "EXTLISTS", "urn tag")
 	if c.isTLS || c.srv.AllowInsecureAuth {
 		mechs := "PLAIN LOGIN"
 		if directory.OAuthAvailable(c.srv.Auth) {

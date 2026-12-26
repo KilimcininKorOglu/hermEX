@@ -26,6 +26,9 @@ func (sc *Script) validateCommand(cmd Command) error {
 	if cmd.Name == "else" {
 		return sc.validateBlock(cmd.Block)
 	}
+	if cmd.Name == "foreverypart" {
+		return sc.validateForEveryPart(cmd)
+	}
 	return sc.validateActionCommand(cmd)
 }
 
@@ -57,6 +60,11 @@ var actionValidators = map[string]func(*Script, Command) error{
 	"include":      (*Script).validateInclude,
 	"return":       (*Script).validateReturn,
 	"global":       (*Script).validateGlobal,
+	"notify":       (*Script).validateNotify,
+	"break":        (*Script).validateBreak,
+	"replace":      (*Script).validateReplace,
+	"enclose":      (*Script).validateEnclose,
+	"extracttext":  (*Script).validateExtractText,
 }
 
 func (sc *Script) validateActionCommand(cmd Command) error {
@@ -130,6 +138,9 @@ func (sc *Script) scanFileIntoTags(cmd Command) (int, error) {
 		}
 		i += step
 	}
+	if seen["mailboxid"] && seen["specialuse"] {
+		return 0, &CompileError{Line: cmd.Line, Message: "fileinto: :mailboxid and :specialuse cannot be combined"}
+	}
 	return i, nil
 }
 
@@ -139,6 +150,18 @@ func (sc *Script) checkFileIntoTag(cmd Command, i int, tag string) (int, error) 
 	}
 	if tag == "create" {
 		return 1, sc.requireCap(cmd.Line, "mailbox")
+	}
+	if tag == "mailboxid" {
+		if err := sc.requireCap(cmd.Line, "mailboxid"); err != nil {
+			return 0, err
+		}
+		if i+1 >= len(cmd.Args) || cmd.Args[i+1].Kind != ArgString {
+			return 0, &CompileError{Line: cmd.Line, Message: "fileinto :mailboxid requires objectid string"}
+		}
+		if cmd.Args[i+1].IsConst && !isValidMailboxObjectID(cmd.Args[i+1].Text) {
+			return 0, &CompileError{Line: cmd.Line, Message: fmt.Sprintf("fileinto: invalid :mailboxid %q", cmd.Args[i+1].Text)}
+		}
+		return 2, nil
 	}
 	return sc.checkFileIntoArgTag(cmd, i, tag)
 }
@@ -166,23 +189,53 @@ func (sc *Script) checkFileIntoArgTag(cmd Command, i int, tag string) (int, erro
 }
 
 func (sc *Script) validateRedirect(cmd Command) error {
-	i := 0
-	if i < len(cmd.Args) && cmd.Args[i].Kind == ArgTag {
-		if cmd.Args[i].Text != "copy" {
-			return &CompileError{Line: cmd.Line, Message: fmt.Sprintf("redirect: unknown tag :%s", cmd.Args[i].Text)}
-		}
-		if err := sc.requireCap(cmd.Line, "copy"); err != nil {
-			return err
-		}
-		i++
+	i, isList, err := sc.scanRedirectTags(cmd)
+	if err != nil {
+		return err
 	}
 	if i != len(cmd.Args)-1 || cmd.Args[i].Kind != ArgString {
 		return &CompileError{Line: cmd.Line, Message: "redirect requires one address string"}
+	}
+	if isList {
+		if cmd.Args[i].IsConst {
+			if _, ok := NormalizeExtListURI(cmd.Args[i].Text); !ok {
+				return &CompileError{Line: cmd.Line, Message: fmt.Sprintf("invalid redirect :list URI %q", cmd.Args[i].Text)}
+			}
+		}
+		return nil
 	}
 	if cmd.Args[i].IsConst && !validateSieveEmailAddr(cmd.Args[i].Text) {
 		return &CompileError{Line: cmd.Line, Message: fmt.Sprintf("invalid redirect address %q", cmd.Args[i].Text)}
 	}
 	return nil
+}
+
+func (sc *Script) scanRedirectTags(cmd Command) (int, bool, error) {
+	i := 0
+	isList := false
+	seen := map[string]bool{}
+	for i < len(cmd.Args) && cmd.Args[i].Kind == ArgTag {
+		tag := cmd.Args[i].Text
+		if seen[tag] {
+			return 0, false, &CompileError{Line: cmd.Line, Message: fmt.Sprintf("redirect: duplicate :%s tag", tag)}
+		}
+		seen[tag] = true
+		switch tag {
+		case "copy":
+			if err := sc.requireCap(cmd.Line, "copy"); err != nil {
+				return 0, false, err
+			}
+		case "list":
+			if err := sc.requireCap(cmd.Line, "extlists"); err != nil {
+				return 0, false, err
+			}
+			isList = true
+		default:
+			return 0, false, &CompileError{Line: cmd.Line, Message: fmt.Sprintf("redirect: unknown tag :%s", tag)}
+		}
+		i++
+	}
+	return i, isList, nil
 }
 
 func (sc *Script) validateReject(cmd Command) error {
@@ -203,10 +256,8 @@ func (sc *Script) validateSet(cmd Command) error {
 	if err != nil {
 		return err
 	}
-	if m.quoteRegex {
-		if err := sc.requireCap(cmd.Line, "regex"); err != nil {
-			return err
-		}
+	if err := sc.checkSetModifierCaps(cmd.Line, m); err != nil {
+		return err
 	}
 	if i+2 != len(cmd.Args) || cmd.Args[i].Kind != ArgString || cmd.Args[i+1].Kind != ArgString {
 		return &CompileError{Line: cmd.Line, Message: "set requires <name> and <value> strings"}
@@ -214,6 +265,18 @@ func (sc *Script) validateSet(cmd Command) error {
 	nameArg := cmd.Args[i]
 	if !nameArg.IsConst || !isValidSetTarget(nameArg.Text, sc.Requires["include"]) {
 		return &CompileError{Line: cmd.Line, Message: fmt.Sprintf("invalid set variable name %q", nameArg.Text)}
+	}
+	return nil
+}
+
+func (sc *Script) checkSetModifierCaps(line int, m setModifiers) error {
+	if m.quoteRegex {
+		if err := sc.requireCap(line, "regex"); err != nil {
+			return err
+		}
+	}
+	if m.encodeURL {
+		return sc.requireCap(line, "enotify")
 	}
 	return nil
 }
@@ -236,6 +299,12 @@ func applyModTag(m *setModifiers, tag string, line int) error {
 		return applyCaseModTag(m, tag, line)
 	case "quotewildcard", "quoteregex":
 		return applyQuoteModTag(m, tag, line)
+	case "encodeurl":
+		if m.encodeURL {
+			return &CompileError{Line: line, Message: "duplicate :encodeurl modifier"}
+		}
+		m.encodeURL = true
+		return nil
 	case "length":
 		if m.length {
 			return &CompileError{Line: line, Message: "duplicate :length modifier"}
@@ -309,6 +378,7 @@ func (sc *Script) validateVacation(cmd Command) error {
 
 func (sc *Script) scanVacationArgs(cmd Command) (int, error) {
 	seen := map[string]bool{}
+	var fcc fccTagState
 	i := 0
 	for i < len(cmd.Args) && cmd.Args[i].Kind == ArgTag {
 		tag := cmd.Args[i].Text
@@ -319,13 +389,20 @@ func (sc *Script) scanVacationArgs(cmd Command) (int, error) {
 			return 0, &CompileError{Line: cmd.Line, Message: "vacation: :days and :seconds are mutually exclusive"}
 		}
 		seen[tag] = true
-		step, err := sc.checkVacationTag(cmd, i, tag)
+		step, err := sc.stepVacationTag(cmd, i, tag, &fcc)
 		if err != nil {
 			return 0, err
 		}
 		i += step
 	}
-	return i, nil
+	return i, fcc.finalize(cmd.Line)
+}
+
+func (sc *Script) stepVacationTag(cmd Command, i int, tag string, fcc *fccTagState) (int, error) {
+	if step, handled, err := sc.checkFCCTag(cmd, i, tag, fcc); handled {
+		return step, err
+	}
+	return sc.checkVacationTag(cmd, i, tag)
 }
 
 func (sc *Script) checkVacationTag(cmd Command, i int, tag string) (int, error) {
@@ -467,6 +544,9 @@ func (sc *Script) checkMatchOrCompTag(args []Arg, i int, tag string, line int) (
 	}
 	if tag == "regex" {
 		return 1, sc.requireCap(line, "regex")
+	}
+	if tag == "list" {
+		return 1, sc.requireCap(line, "extlists")
 	}
 	if tag == "value" || tag == "count" {
 		return sc.checkRelationalTag(args, i, line)

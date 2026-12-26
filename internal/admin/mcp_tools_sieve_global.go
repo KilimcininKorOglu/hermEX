@@ -47,6 +47,7 @@ func (s *Server) registerSieveGlobalTools(srv *mcp.Server, sess mcpSession) {
 			return http.MethodDelete, "/admin/sieve-global-scripts?" + q.Encode(), nil, nil
 		})
 	s.registerSieveConverterTools(srv, sess)
+	s.registerSieveExtListTools(srv, sess)
 }
 
 type mcpConvertRulesToSieveIn struct {

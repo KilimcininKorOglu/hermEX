@@ -61,6 +61,49 @@ func (s *Store) contactIDForAddress(address string) (int64, bool, error) {
 	return 0, false, nil
 }
 
+// ContactEmails returns deduplicated, lowercased email addresses across the
+// mailbox's default Contacts folder (backing RFC 6134 :addrbook:default).
+func (s *Store) ContactEmails() ([]string, error) {
+	tags, err := s.contactEmailTags()
+	if err != nil || len(tags) == 0 {
+		return nil, err
+	}
+	objs, err := s.ListFolderObjects(int64(mapi.PrivateFIDContacts))
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, obj := range objs {
+		pv, pErr := s.GetMessageProperties(obj.ID, tags...)
+		if pErr != nil {
+			continue
+		}
+		out = appendUniqueContactEmails(pv, tags, seen, out)
+	}
+	return out, nil
+}
+
+func appendUniqueContactEmails(pv mapi.PropertyValues, tags []mapi.PropTag, seen map[string]bool, out []string) []string {
+	for _, tag := range tags {
+		v, ok := pv.Get(tag)
+		if !ok {
+			continue
+		}
+		str, isStr := v.(string)
+		if !isStr {
+			continue
+		}
+		norm := normalizeContactAddress(str)
+		if norm == "" || seen[norm] {
+			continue
+		}
+		seen[norm] = true
+		out = append(out, norm)
+	}
+	return out
+}
+
 // ContactByAddress returns the mailbox's contact carrying the given e-mail
 // address, as the same name-plus-address pair an autocomplete match reports. The
 // address reported is the one asked for, because that is the slot that matched.

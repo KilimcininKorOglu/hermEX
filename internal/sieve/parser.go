@@ -100,7 +100,22 @@ func (p *parser) parseOneCommand(inBlock, prevIf bool) (Command, error) {
 	if name == "else" {
 		return p.parseElse(cmd)
 	}
+	if name == "foreverypart" {
+		return p.parseForEveryPart(cmd)
+	}
 	return p.parseStatementTail(cmd)
+}
+
+func (p *parser) parseForEveryPart(cmd Command) (Command, error) {
+	if err := p.collectArgs(&cmd.Args); err != nil {
+		return Command{}, err
+	}
+	blk, err := p.parseBlock()
+	if err != nil {
+		return Command{}, err
+	}
+	cmd.Block = blk
+	return cmd, nil
 }
 
 func (p *parser) parseStatementTail(cmd Command) (Command, error) {

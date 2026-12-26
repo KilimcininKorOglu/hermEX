@@ -8,33 +8,39 @@ import (
 )
 
 type evalState struct {
-	requires       map[string]bool
-	vars           map[string]string
-	globalVars     map[string]string
-	globalDeclared map[string]bool
-	includedOnce   map[string]bool
-	includeStack   []string
-	includeDepth   int
-	dupChecked     map[string]bool
-	pendingDups    map[string]DuplicateRecord
-	matchVars      []string
-	flags          string
-	flagsDirty     bool
-	msg            parsedMessage
-	in             Input
-	out            Outcome
-	stopped        bool
-	returning      bool
-	actions        int
-	redirects      int
-	maxActions     int
-	maxRedirects   int
-	vacated        bool
-	hasActionFile  bool
-	hasKeepOrDisc  bool
-	hasReject      bool
-	zone           *time.Location
-	now            time.Time
+	requires             map[string]bool
+	vars                 map[string]string
+	globalVars           map[string]string
+	globalDeclared       map[string]bool
+	includedOnce         map[string]bool
+	includeStack         []string
+	includeDepth         int
+	dupChecked           map[string]bool
+	pendingDups          map[string]DuplicateRecord
+	matchVars            []string
+	flags                string
+	flagsDirty           bool
+	msg                  parsedMessage
+	mimeRoot             *mimeNode
+	curPart              *mimeNode
+	mimeDirty            bool
+	breakPending         bool
+	breakTarget          string
+	protectedOrigHeaders bool
+	in                   Input
+	out                  Outcome
+	stopped              bool
+	returning            bool
+	actions              int
+	redirects            int
+	maxActions           int
+	maxRedirects         int
+	vacated              bool
+	hasActionFile        bool
+	hasKeepOrDisc        bool
+	hasReject            bool
+	zone                 *time.Location
+	now                  time.Time
 }
 
 // Evaluate executes a compiled Sieve script against in, falling back to an
@@ -64,11 +70,19 @@ func finalizeOutcome(st *evalState) Outcome {
 		st.out.FlagsModified = true
 		st.out.FinalFlags = parseFlagList(st.flags)
 	}
-	if st.msg.headerDirty {
-		st.out.ModifiedRaw = st.msg.serialize()
-	}
+	st.out.ModifiedRaw = serializeModifiedOutcome(st)
 	st.out.DuplicateRecords = collectSortedDups(st.pendingDups)
 	return st.out
+}
+
+func serializeModifiedOutcome(st *evalState) []byte {
+	if st.mimeDirty && st.mimeRoot != nil {
+		return serializeMIMENode(st.mimeRoot)
+	}
+	if st.msg.headerDirty {
+		return st.msg.serialize()
+	}
+	return nil
 }
 
 func collectSortedDups(m map[string]DuplicateRecord) []DuplicateRecord {
@@ -129,7 +143,7 @@ func newEvalState(sc *Script, in Input) *evalState {
 func (st *evalState) execBlock(cmds []Command) error {
 	taken := false
 	for _, cmd := range cmds {
-		if st.stopped || st.returning {
+		if st.stopped || st.returning || st.breakPending {
 			return nil
 		}
 		didTake, err := st.execConditional(cmd, taken)
@@ -207,11 +221,19 @@ var commandExecutors = map[string]func(*evalState, Command) error{
 	"deleteheader": (*evalState).execDeleteHeader,
 	"return":       (*evalState).execReturn,
 	"global":       (*evalState).execGlobal,
+	"notify":       (*evalState).execNotify,
+	"break":        (*evalState).execBreak,
+	"replace":      (*evalState).execReplace,
+	"enclose":      (*evalState).execEnclose,
+	"extracttext":  (*evalState).execExtractText,
 }
 
 func (st *evalState) execCommand(cmd Command) error {
 	if cmd.Name == "include" {
 		return st.execInclude(cmd)
+	}
+	if cmd.Name == "foreverypart" {
+		return st.execForEveryPart(cmd)
 	}
 	fn, ok := commandExecutors[cmd.Name]
 	if !ok {

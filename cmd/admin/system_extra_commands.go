@@ -142,7 +142,7 @@ var systemExtraCommands = []command{
 	{
 		name:    "set-sieve-settings",
 		args:    "[options]...",
-		note:    "get or set global Sieve rule mode and script limits (--rule-mode=, --min-vacation-seconds=, --max-vacation-seconds=, --default-imapsieve-script=, etc.)",
+		note:    "get or set global Sieve rule mode and script limits (--rule-mode=, --min-vacation-seconds=, --max-vacation-seconds=, --default-imapsieve-script=, --enotify-max-per-message=, --enotify-webhook-enabled=on|off, --enotify-webhook-allow-internal=on|off, etc.)",
 		minArgs: 1, maxArgs: 0,
 		run: runSetSieveSettings,
 	},
@@ -442,24 +442,31 @@ func validateSieveSettingsCLI(st directory.SieveSettings) error {
 	if st.MinVacationSeconds < 0 || st.MaxVacationSeconds < st.MinVacationSeconds || st.MaxVacationSeconds > sieve.MaxAllowedVacationSeconds {
 		return fmt.Errorf("invalid vacation seconds bounds %d..%d", st.MinVacationSeconds, st.MaxVacationSeconds)
 	}
+	if st.ENotifyMaxPerMessage < 1 || st.ENotifyMaxPerMessage > directory.MaxAllowedENotifyPerMessage {
+		return fmt.Errorf("invalid enotify-max-per-message %d (want 1..%d)", st.ENotifyMaxPerMessage, directory.MaxAllowedENotifyPerMessage)
+	}
 	return nil
 }
 
 func applyDefaultSieveSettingsCLI(st directory.SieveSettings, found bool) directory.SieveSettings {
 	if !found {
 		return directory.SieveSettings{
-			RuleMode:           directory.DefaultSieveRuleMode,
-			MaxScriptBytes:     directory.DefaultSieveMaxScriptBytes,
-			MaxScripts:         directory.DefaultSieveMaxScripts,
-			MaxActions:         directory.DefaultSieveMaxActions,
-			MaxRedirects:       directory.DefaultSieveMaxRedirects,
-			MinVacationSeconds: sieve.DefaultMinVacationSeconds,
-			MaxVacationSeconds: sieve.DefaultMaxVacationSeconds,
+			RuleMode:             directory.DefaultSieveRuleMode,
+			MaxScriptBytes:       directory.DefaultSieveMaxScriptBytes,
+			MaxScripts:           directory.DefaultSieveMaxScripts,
+			MaxActions:           directory.DefaultSieveMaxActions,
+			MaxRedirects:         directory.DefaultSieveMaxRedirects,
+			MinVacationSeconds:   sieve.DefaultMinVacationSeconds,
+			MaxVacationSeconds:   sieve.DefaultMaxVacationSeconds,
+			ENotifyMaxPerMessage: directory.DefaultENotifyMaxPerMessage,
 		}
 	}
 	if st.MaxVacationSeconds <= 0 {
 		st.MinVacationSeconds = sieve.DefaultMinVacationSeconds
 		st.MaxVacationSeconds = sieve.DefaultMaxVacationSeconds
+	}
+	if st.ENotifyMaxPerMessage <= 0 {
+		st.ENotifyMaxPerMessage = directory.DefaultENotifyMaxPerMessage
 	}
 	return st
 }
@@ -476,7 +483,36 @@ func parseSieveFlagCLI(arg string, st *directory.SieveSettings) error {
 		st.MinVacationSeconds = n
 		return nil
 	}
+	if handled, err := parseSieveENotifyFlagCLI(arg, st); handled {
+		return err
+	}
 	return parseSieveCountFlagCLI(arg, st)
+}
+
+func parseSieveENotifyFlagCLI(arg string, st *directory.SieveSettings) (bool, error) {
+	if val, ok := strings.CutPrefix(arg, "--enotify-max-per-message="); ok {
+		n, err := parseNonNegIntCLI(val, "enotify-max-per-message")
+		if err != nil || n < 1 || n > directory.MaxAllowedENotifyPerMessage {
+			return true, fmt.Errorf("invalid enotify-max-per-message %q", val)
+		}
+		st.ENotifyMaxPerMessage = n
+		return true, nil
+	}
+	if val, ok := strings.CutPrefix(arg, "--enotify-webhook-enabled="); ok {
+		b, err := parseOnOffBool(val)
+		if err == nil {
+			st.ENotifyWebhookEnabled = b
+		}
+		return true, err
+	}
+	if val, ok := strings.CutPrefix(arg, "--enotify-webhook-allow-internal="); ok {
+		b, err := parseOnOffBool(val)
+		if err == nil {
+			st.ENotifyWebhookAllowInternal = b
+		}
+		return true, err
+	}
+	return false, nil
 }
 
 func parseSieveStringAndBytesFlagCLI(arg string, st *directory.SieveSettings) (bool, error) {

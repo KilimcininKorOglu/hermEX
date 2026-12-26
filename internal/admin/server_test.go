@@ -163,6 +163,7 @@ type fakeDir struct {
 	sieveSettings           directory.SieveSettings
 	sieveFound              bool
 	sieveGlobalScripts      []directory.SieveGlobalScript
+	sieveExtLists           []directory.SieveExtList
 	jmapSettings            directory.JMAPSettings
 	jmapFound               bool
 	irmSettings             directory.IRMSettings
@@ -1437,6 +1438,75 @@ func (f *fakeDir) DeleteSieveGlobalScript(domainID int64, name string) (bool, er
 	for i := range f.sieveGlobalScripts {
 		if f.sieveGlobalScripts[i].DomainID == domainID && f.sieveGlobalScripts[i].Name == name {
 			f.sieveGlobalScripts = append(f.sieveGlobalScripts[:i], f.sieveGlobalScripts[i+1:]...)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+func (f *fakeDir) ListSieveExtLists(domainID *int64) ([]directory.SieveExtList, error) {
+	if err := f.readErrs["ListSieveExtLists"]; err != nil {
+		return nil, err
+	}
+	var out []directory.SieveExtList
+	for _, l := range f.sieveExtLists {
+		if domainID == nil || l.DomainID == *domainID {
+			out = append(out, l)
+		}
+	}
+	return out, nil
+}
+func (f *fakeDir) GetSieveExtList(domainID int64, name string) (directory.SieveExtList, bool, error) {
+	if err := f.readErrs["GetSieveExtList"]; err != nil {
+		return directory.SieveExtList{}, false, err
+	}
+	norm := strings.ToLower(strings.TrimSpace(name))
+	for _, l := range f.sieveExtLists {
+		if l.DomainID == domainID && l.Name == norm {
+			return l, true, nil
+		}
+	}
+	return directory.SieveExtList{}, false, nil
+}
+func (f *fakeDir) UpsertSieveExtList(domainID int64, name, description string, enabled bool) (directory.SieveExtList, error) {
+	if err := directory.ValidateSieveExtListName(name); err != nil {
+		return directory.SieveExtList{}, err
+	}
+	norm := strings.ToLower(strings.TrimSpace(name))
+	for i := range f.sieveExtLists {
+		if f.sieveExtLists[i].DomainID == domainID && f.sieveExtLists[i].Name == norm {
+			f.sieveExtLists[i].Description = description
+			f.sieveExtLists[i].Enabled = enabled
+			f.sieveExtLists[i].UpdatedAt = time.Now().UnixMilli()
+			return f.sieveExtLists[i], nil
+		}
+	}
+	rec := directory.SieveExtList{
+		ID:          int64(len(f.sieveExtLists) + 1),
+		DomainID:    domainID,
+		Name:        norm,
+		Description: description,
+		Enabled:     enabled,
+		UpdatedAt:   time.Now().UnixMilli(),
+	}
+	f.sieveExtLists = append(f.sieveExtLists, rec)
+	return rec, nil
+}
+func (f *fakeDir) SetSieveExtListMembers(domainID int64, name string, members []string) (int, error) {
+	norm := strings.ToLower(strings.TrimSpace(name))
+	for i := range f.sieveExtLists {
+		if f.sieveExtLists[i].DomainID == domainID && f.sieveExtLists[i].Name == norm {
+			f.sieveExtLists[i].Members = append([]string(nil), members...)
+			f.sieveExtLists[i].MemberCount = len(members)
+			return len(members), nil
+		}
+	}
+	return 0, errors.New("directory: sieve extlist not found")
+}
+func (f *fakeDir) DeleteSieveExtList(domainID int64, name string) (bool, error) {
+	norm := strings.ToLower(strings.TrimSpace(name))
+	for i := range f.sieveExtLists {
+		if f.sieveExtLists[i].DomainID == domainID && f.sieveExtLists[i].Name == norm {
+			f.sieveExtLists = append(f.sieveExtLists[:i], f.sieveExtLists[i+1:]...)
 			return true, nil
 		}
 	}

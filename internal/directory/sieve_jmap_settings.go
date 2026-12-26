@@ -15,14 +15,18 @@ const (
 	SieveRuleModeSieveOnly  = "sieve_only"
 	SieveRuleModeRulesFirst = "rules_first"
 
-	DefaultSieveRuleMode       = SieveRuleModeSieveFirst
-	DefaultSieveMaxScriptBytes = int64(64 << 10)
-	DefaultSieveMaxScripts     = 20
-	DefaultSieveMaxActions     = 32
-	DefaultSieveMaxRedirects   = 4
-	DefaultSieveMinVacationSec = 60
-	DefaultSieveMaxVacationSec = 7776000 // 90 days (RFC 6131)
-	MinAllowedMaxVacationSec   = 86400   // RFC 6131 §2 site max must be >= 1 day
+	DefaultSieveRuleMode          = SieveRuleModeSieveFirst
+	DefaultSieveMaxScriptBytes    = int64(64 << 10)
+	DefaultSieveMaxScripts        = 20
+	DefaultSieveMaxActions        = 32
+	DefaultSieveMaxRedirects      = 4
+	DefaultSieveMinVacationSec    = 60
+	DefaultSieveMaxVacationSec    = 7776000 // 90 days (RFC 6131)
+	MinAllowedMaxVacationSec      = 86400   // RFC 6131 §2 site max must be >= 1 day
+	DefaultENotifyMaxPerMessage   = 5
+	MaxAllowedENotifyPerMessage   = 32
+	DefaultENotifyWebhookEnabled  = false
+	DefaultENotifyWebhookInternal = false
 
 	DefaultJMAPMaxRequestBytes      = int64(10 << 20)
 	DefaultJMAPMaxUploadBytes       = int64(50 << 20)
@@ -40,14 +44,17 @@ const (
 // SieveSettings holds operator-configurable ManageSieve/Sieve quotas and the
 // system-wide evaluation order against Exchange inbox rules.
 type SieveSettings struct {
-	RuleMode               string
-	MaxScriptBytes         int64
-	MaxScripts             int
-	MaxActions             int
-	MaxRedirects           int
-	MinVacationSeconds     int
-	MaxVacationSeconds     int
-	DefaultIMAPSieveScript string
+	RuleMode                    string
+	MaxScriptBytes              int64
+	MaxScripts                  int
+	MaxActions                  int
+	MaxRedirects                int
+	MinVacationSeconds          int
+	MaxVacationSeconds          int
+	DefaultIMAPSieveScript      string
+	ENotifyMaxPerMessage        int
+	ENotifyWebhookEnabled       bool
+	ENotifyWebhookAllowInternal bool
 }
 
 // JMAPSettings holds operator-configurable JMAP protocol caps announced in the
@@ -102,48 +109,76 @@ func ValidDomainSieveRuleMode(mode string) bool {
 // GetSieveSettings reads the stored global Sieve settings row (id = 1).
 func (d *SQLDirectory) GetSieveSettings() (SieveSettings, bool, error) {
 	var s SieveSettings
+	var whEnabled, whInternal int
 	err := d.db.QueryRow(
 		`SELECT rule_mode, max_script_bytes, max_scripts, max_actions, max_redirects,
-		        min_vacation_seconds, max_vacation_seconds, default_imapsieve_script
+		        min_vacation_seconds, max_vacation_seconds, default_imapsieve_script,
+		        enotify_max_per_message, enotify_webhook_enabled, enotify_webhook_allow_internal
 		   FROM sieve_settings WHERE id = 1`,
 	).Scan(&s.RuleMode, &s.MaxScriptBytes, &s.MaxScripts, &s.MaxActions, &s.MaxRedirects,
-		&s.MinVacationSeconds, &s.MaxVacationSeconds, &s.DefaultIMAPSieveScript)
+		&s.MinVacationSeconds, &s.MaxVacationSeconds, &s.DefaultIMAPSieveScript,
+		&s.ENotifyMaxPerMessage, &whEnabled, &whInternal)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SieveSettings{}, false, nil
 	}
 	if err != nil {
 		return SieveSettings{}, false, err
 	}
+	s.ENotifyWebhookEnabled = whEnabled != 0
+	s.ENotifyWebhookAllowInternal = whInternal != 0
 	return s, true, nil
 }
 
-// SetSieveSettings validates and persists the global Sieve settings row.
-func (d *SQLDirectory) SetSieveSettings(s SieveSettings) error {
+func validateSieveSettingsRow(s SieveSettings) (string, int, error) {
 	mode := strings.TrimSpace(s.RuleMode)
 	if mode == "" {
 		mode = DefaultSieveRuleMode
 	}
 	if !ValidSieveRuleMode(mode) {
-		return fmt.Errorf("directory: invalid sieve rule mode %q", s.RuleMode)
+		return "", 0, fmt.Errorf("directory: invalid sieve rule mode %q", s.RuleMode)
 	}
 	if err := checkNonNegativeInts(
 		s.MaxScriptBytes, int64(s.MaxScripts), int64(s.MaxActions), int64(s.MaxRedirects),
 		int64(s.MinVacationSeconds), int64(s.MaxVacationSeconds),
 	); err != nil {
-		return err
+		return "", 0, err
 	}
+	if err := validateSieveVacationAndENotify(s); err != nil {
+		return "", 0, err
+	}
+	maxNotify := s.ENotifyMaxPerMessage
+	if maxNotify == 0 {
+		maxNotify = DefaultENotifyMaxPerMessage
+	}
+	return mode, maxNotify, nil
+}
+
+func validateSieveVacationAndENotify(s SieveSettings) error {
 	if s.MaxVacationSeconds > 0 && s.MaxVacationSeconds < MinAllowedMaxVacationSec {
 		return fmt.Errorf("directory: max_vacation_seconds must be at least %d seconds", MinAllowedMaxVacationSec)
 	}
 	if s.MaxVacationSeconds > 0 && s.MinVacationSeconds > s.MaxVacationSeconds {
 		return errors.New("directory: min_vacation_seconds cannot exceed max_vacation_seconds")
 	}
+	if s.ENotifyMaxPerMessage < 0 || s.ENotifyMaxPerMessage > MaxAllowedENotifyPerMessage {
+		return fmt.Errorf("directory: enotify_max_per_message must be between 1 and %d", MaxAllowedENotifyPerMessage)
+	}
+	return nil
+}
+
+// SetSieveSettings validates and persists the global Sieve settings row.
+func (d *SQLDirectory) SetSieveSettings(s SieveSettings) error {
+	mode, maxNotify, err := validateSieveSettingsRow(s)
+	if err != nil {
+		return err
+	}
 	defIMAP := strings.TrimSpace(s.DefaultIMAPSieveScript)
-	_, err := d.db.Exec(
+	_, err = d.db.Exec(
 		`INSERT INTO sieve_settings
 		   (id, rule_mode, max_script_bytes, max_scripts, max_actions, max_redirects,
-		    min_vacation_seconds, max_vacation_seconds, default_imapsieve_script, updated_at)
-		 VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		    min_vacation_seconds, max_vacation_seconds, default_imapsieve_script,
+		    enotify_max_per_message, enotify_webhook_enabled, enotify_webhook_allow_internal, updated_at)
+		 VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON DUPLICATE KEY UPDATE
 		   rule_mode = VALUES(rule_mode),
 		   max_script_bytes = VALUES(max_script_bytes),
@@ -153,9 +188,14 @@ func (d *SQLDirectory) SetSieveSettings(s SieveSettings) error {
 		   min_vacation_seconds = VALUES(min_vacation_seconds),
 		   max_vacation_seconds = VALUES(max_vacation_seconds),
 		   default_imapsieve_script = VALUES(default_imapsieve_script),
+		   enotify_max_per_message = VALUES(enotify_max_per_message),
+		   enotify_webhook_enabled = VALUES(enotify_webhook_enabled),
+		   enotify_webhook_allow_internal = VALUES(enotify_webhook_allow_internal),
 		   updated_at = VALUES(updated_at)`,
 		mode, s.MaxScriptBytes, s.MaxScripts, s.MaxActions, s.MaxRedirects,
-		s.MinVacationSeconds, s.MaxVacationSeconds, defIMAP, time.Now().UnixMilli(),
+		s.MinVacationSeconds, s.MaxVacationSeconds, defIMAP,
+		maxNotify, boolToInt(s.ENotifyWebhookEnabled), boolToInt(s.ENotifyWebhookAllowInternal),
+		time.Now().UnixMilli(),
 	)
 	return err
 }

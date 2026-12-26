@@ -158,6 +158,7 @@ type setModifiers struct {
 	caseFirst  string // lowerfirst | upperfirst
 	quote      bool
 	quoteRegex bool
+	encodeURL  bool
 	length     bool
 }
 
@@ -179,6 +180,9 @@ func applySetModifiers(val string, m setModifiers) string {
 	}
 	if m.quoteRegex {
 		val = quoteRegex(val)
+	}
+	if m.encodeURL {
+		val = encodeURL(val)
 	}
 	if m.length {
 		val = strconv.Itoa(utf8.RuneCountInString(val))

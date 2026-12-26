@@ -37,6 +37,7 @@ func TestSieveAndJMAPSettingsRoundTripAndValidation(t *testing.T) {
 		MinVacationSeconds:     30,
 		MaxVacationSeconds:     604800,
 		DefaultIMAPSieveScript: "imapsieve-spam",
+		ENotifyMaxPerMessage:   DefaultENotifyMaxPerMessage,
 	}
 	mustNoErr(t, "SetSieveSettings", d.SetSieveSettings(wantSieve))
 	gotSieve, found, err := d.GetSieveSettings()
