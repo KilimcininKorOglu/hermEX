@@ -175,7 +175,10 @@
     "bannerTitle": "Classification",
     "externalWarn": "External warning",
     "externalBlock": "Internal only",
-    "autoEncrypt": "Auto-encrypt"
+    "autoEncrypt": "Auto-encrypt",
+    "autoRecommended": "Recommended label: {label}",
+    "autoApplied": "Auto-applied label: {label}",
+    "autoApplyButton": "Apply label"
   },
   "voting": {
     "composeTitle": "Voting buttons",

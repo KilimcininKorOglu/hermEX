@@ -12,7 +12,14 @@ import (
 	"strings"
 
 	hxmime "hermex/internal/mime"
+	"hermex/internal/textextract"
 )
+
+// AttachmentMeta captures filename and MIME content type of an attachment part.
+type AttachmentMeta struct {
+	Filename    string
+	ContentType string
+}
 
 const (
 	maxExtractDepth       = 16
@@ -123,7 +130,13 @@ func extractAttachmentText(p *hxmime.Part, name string, zipBudget *int) string {
 		return ""
 	}
 	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(name), "."))
+	return extractAttachmentByKind(p, name, ext, raw, zipBudget)
+}
+
+func extractAttachmentByKind(p *hxmime.Part, name, ext string, raw []byte, zipBudget *int) string {
 	switch {
+	case isPDFAttachment(p, ext, raw):
+		return extractPDFAttachmentText(p, name, raw, zipBudget)
 	case isOOXMLOrODFExt(ext):
 		return extractZipXMLText(raw, ext, zipBudget)
 	case isTextAttachment(p, ext):
@@ -134,6 +147,50 @@ func extractAttachmentText(p *hxmime.Part, name string, zipBudget *int) string {
 		return capSegmentString(s)
 	default:
 		return ""
+	}
+}
+
+func isPDFAttachment(p *hxmime.Part, ext string, raw []byte) bool {
+	if ext == "pdf" || (p.Type == "application" && p.Subtype == "pdf") {
+		return true
+	}
+	return bytes.HasPrefix(raw, []byte("%PDF-"))
+}
+
+func extractPDFAttachmentText(p *hxmime.Part, name string, raw []byte, zipBudget *int) string {
+	ct := strings.ToLower(strings.TrimSpace(p.Type + "/" + p.Subtype))
+	budget := &textextract.Budget{RemainingZipBytes: *zipBudget}
+	txt := textextract.ExtractAttachment(name, ct, raw, budget)
+	*zipBudget = budget.RemainingZipBytes
+	return capSegmentString(txt)
+}
+
+// ExtractAttachmentsMeta collects filename and normalized MIME type for every
+// attachment part in raw RFC 5322 bytes without decompressing bodies.
+func ExtractAttachmentsMeta(raw []byte) []AttachmentMeta {
+	root := hxmime.ParseStructure(raw)
+	out := []AttachmentMeta{}
+	walkAttachmentsMeta(root, 0, &out)
+	return out
+}
+
+func walkAttachmentsMeta(p *hxmime.Part, depth int, out *[]AttachmentMeta) {
+	if p == nil || depth > maxExtractDepth {
+		return
+	}
+	if len(p.Children) == 0 && p.MsgBody == nil {
+		name := decodeHeaderValue(p.Filename())
+		if p.Disposition == "attachment" || name != "" {
+			ct := strings.ToLower(strings.TrimSpace(p.Type + "/" + p.Subtype))
+			*out = append(*out, AttachmentMeta{Filename: name, ContentType: ct})
+		}
+		return
+	}
+	for i := range p.Children {
+		walkAttachmentsMeta(p.Children[i], depth+1, out)
+	}
+	if p.MsgBody != nil {
+		walkAttachmentsMeta(p.MsgBody, depth+1, out)
 	}
 }
 

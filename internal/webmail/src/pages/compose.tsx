@@ -53,7 +53,7 @@ import {
 } from "@/components/ui/dialog"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
-import api, { SenderIdentity, DiagnosticEntry, Contact as ContactType, MailAttachment, SignatureEntry, TemplateEntry, Mail as MailMessage, CalendarEvent, Task, Note, type CentralSignaturePreview, type DLPCheckResult, type IRMTemplateItem, type SensitivityLabelItem, type SendMailResponse, type TeamWorkspace } from "@/utils/api"
+import api, { SenderIdentity, DiagnosticEntry, Contact as ContactType, MailAttachment, SignatureEntry, TemplateEntry, Mail as MailMessage, CalendarEvent, Task, Note, type CentralSignaturePreview, type DLPCheckResult, type IRMTemplateItem, type SensitivityClassifyResult, type SensitivityLabelItem, type SendMailResponse, type TeamWorkspace } from "@/utils/api"
 import { MailTipsBanner, useMailTips } from "@/components/mail-tips-banner"
 import { sanitizeHTML } from "@/utils/sanitize"
 import { canProceedWithDLP, needsDLPPrompt, summarizeDLPMatches } from "@/utils/dlpCheck"
@@ -826,7 +826,7 @@ function hasDraftContent(content: MessageContent, lists: Recipients["lists"]): b
 // minute. Both paths share ONE gate: the draft id only exists after the first
 // save answers, so two overlapping saves both post without one and the mailbox
 // ends up with two drafts.
-function useDraftSaving(content: MessageContent, recipients: Recipients, sender: SenderIdentity | null) {
+function useDraftSaving(content: MessageContent, recipients: Recipients, sender: SenderIdentity | null, sensitivityLabelId: string) {
   const navigate = useNavigate()
   const { t } = useI18n()
   const { user } = useAuth()
@@ -851,6 +851,7 @@ function useDraftSaving(content: MessageContent, recipients: Recipients, sender:
       subject: content.subject,
       body: content.body,
       from: sender?.email || user?.email || "",
+      sensitivityLabelId: sensitivityLabelId || undefined,
     })
     if (res?.id) content.setDraftId(res.id)
     return res?.id
@@ -1235,7 +1236,8 @@ export function ComposePage() {
   const pickers = usePickers(attachments.add)
   const options = useMailOptions()
   const autocryptRec = useAutocryptRecommendation(options.hasOpenPGP && options.protocol === "openpgp", allRecipientEmails, options.encrypt)
-  const drafts = useDraftSaving(content, recipients, senders.selected)
+  const autoSens = useAutoSensitivityLabel(options, content, recipients, fromEmail, extras.richTextMode, attachments.attachments)
+  const drafts = useDraftSaving(content, recipients, senders.selected, options.sensitivityLabelId)
   const formatting = useFormatting(content)
   const sender = useSend({
     content, recipients, senders, diagnostics, attachments: attachments.attachments, options,
@@ -1410,6 +1412,7 @@ export function ComposePage() {
         {recipients.showCc && <RecipientRow field="cc" label={t("common.cc")} rec={recipients} />}
         {recipients.showBcc && <RecipientRow field="bcc" label={t("common.bcc")} rec={recipients} />}
         <MailTipsBanner items={mailTips.items} signature={mailTips.signature} attachmentBytes={totalAttachmentBytes} />
+        <AutoSensitivityBanner result={autoSens} onApply={(labelId) => options.setSensitivityLabelId(labelId)} />
         <AutocryptBanner rec={autocryptRec} />
         {diagnostics.show && diagnostics.diagnostics.length > 0 && (
           <DiagnosticsPanel entries={diagnostics.diagnostics} onClose={() => diagnostics.setShow(false)} />
@@ -1483,6 +1486,73 @@ export function ComposePage() {
   )
 }
 
+
+function useAutoSensitivityLabel(
+  options: MailOptions,
+  content: MessageContent,
+  recipients: Recipients,
+  fromEmail: string,
+  isHTML: boolean,
+  atts: Attachments["attachments"],
+): SensitivityClassifyResult | null {
+  const [result, setResult] = useState<SensitivityClassifyResult | null>(null)
+  const toKey = recipients.lists.to.map((r) => r.email).join(",")
+  const ccKey = recipients.lists.cc.map((r) => r.email).join(",")
+  const attLabelsKey = atts.map((a) => a.labelId ?? "").join(",")
+
+  useEffect(() => {
+    if (!options.sensitivityEnabled || (!content.subject.trim() && !content.body.trim() && atts.length === 0)) {
+      setResult(null)
+      return
+    }
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      void api.classifySensitivity({
+        from: fromEmail,
+        to: recipients.lists.to.map((r) => r.email),
+        cc: recipients.lists.cc.map((r) => r.email),
+        bcc: recipients.lists.bcc.map((r) => r.email),
+        subject: content.subject,
+        body: content.body,
+        is_html: isHTML,
+        sensitivityLabelId: options.sensitivityLabelId || undefined,
+        attachmentLabels: atts.map((a) => a.labelId ?? "").filter(Boolean),
+      }).then((res) => {
+        if (!cancelled) setResult(res.action ? res : null)
+      }).catch(() => {
+        if (!cancelled) setResult(null)
+      })
+    }, 800)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [options.sensitivityEnabled, options.sensitivityLabelId, content.subject, content.body, fromEmail, toKey, ccKey, isHTML, atts.length, attLabelsKey])
+
+  return result
+}
+
+function AutoSensitivityBanner({ result, onApply }: { result: SensitivityClassifyResult | null; onApply: (labelId: string) => void }) {
+  const { t } = useI18n()
+  if (!result || !result.action) return null
+  const label = result.appliedLabel ?? result.recommendedLabel
+  if (!label) return null
+  const isApplied = result.action === "apply"
+  const textKey = isApplied ? "sensitivity.autoApplied" : "sensitivity.autoRecommended"
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded border bg-muted/40 px-3 py-1.5 text-xs" data-testid="sensitivity-auto-banner">
+      <div className="space-y-0.5">
+        <p className="font-medium">{t(textKey, { label: label.name })}</p>
+        {result.policyTip && <p className="text-muted-foreground">{result.policyTip}</p>}
+      </div>
+      {!isApplied && (
+        <Button type="button" size="sm" onClick={() => onApply(label.labelId)}>
+          {t("sensitivity.autoApplyButton")}
+        </Button>
+      )}
+    </div>
+  )
+}
 
 function SaveStatus({ drafts }: { drafts: DraftSaving }) {
   const { t } = useI18n()

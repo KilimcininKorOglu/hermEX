@@ -22,6 +22,7 @@ import (
 	"hermex/internal/objectstore"
 	"hermex/internal/oxcmail"
 	"hermex/internal/sendas"
+	"hermex/internal/sensitivity"
 )
 
 // mailAttachment is the SPA's MailAttachment (filename, content type, base64 body).
@@ -521,12 +522,16 @@ func (s *Server) handleMailDraft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		ID      string   `json:"id"`
-		To      []string `json:"to"`
-		Cc      []string `json:"cc"`
-		Bcc     []string `json:"bcc"`
-		Subject string   `json:"subject"`
-		Body    string   `json:"body"`
+		ID                 string           `json:"id"`
+		To                 []string         `json:"to"`
+		Cc                 []string         `json:"cc"`
+		Bcc                []string         `json:"bcc"`
+		Subject            string           `json:"subject"`
+		Body               string           `json:"body"`
+		IsHTML             bool             `json:"is_html"`
+		Attachments        []mailAttachment `json:"attachments"`
+		SensitivityLabelID string           `json:"sensitivityLabelId,omitempty"`
+		AttachmentLabels   []string         `json:"attachmentLabels,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
@@ -536,11 +541,17 @@ func (s *Server) handleMailDraft(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "not a valid email address: " + bad})
 		return
 	}
-	raw, err := s.buildDraft(c.Email, sendRequest{To: req.To, Cc: req.Cc, Bcc: req.Bcc, Subject: req.Subject, Body: req.Body})
+	raw, err := s.buildDraft(c.Email, sendRequest{
+		To: req.To, Cc: req.Cc, Bcc: req.Bcc, Subject: req.Subject, Body: req.Body,
+		IsHTML: req.IsHTML, Attachments: req.Attachments,
+	})
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not build the draft"})
 		return
 	}
+	autoRes := s.runClassifySensitivity(c.Email, collectRecipients(req.To, req.Cc, req.Bcc), raw, req.SensitivityLabelID, req.AttachmentLabels)
+	draftLblID := strings.TrimSpace(req.SensitivityLabelID)
+	raw, appliedLbl := s.stampDraftSensitivity(raw, draftLblID, autoRes)
 	st, err := objectstore.OpenExisting(c.Mailbox)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "mailbox unavailable"})
@@ -557,7 +568,45 @@ func (s *Server) handleMailDraft(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not save the draft"})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"id": messageID("drafts", info.UID)})
+	if appliedLbl != nil {
+		if lErr := sensitivity.SetItemLabel(st, info.ID, *appliedLbl); lErr != nil {
+			logError("draft-sensitivity-label", lErr, logging.Fields{"user": c.Email})
+		}
+	}
+	writeDraftSaveResponse(w, info.UID, autoRes)
+}
+
+func writeDraftSaveResponse(w http.ResponseWriter, uid uint32, autoRes sensitivityClassifyResponse) {
+	resp := map[string]any{"id": messageID("drafts", uid)}
+	if autoRes.Action != "" {
+		resp["autoLabel"] = autoRes
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) stampDraftSensitivity(raw []byte, manualID string, autoRes sensitivityClassifyResponse) ([]byte, *directory.SensitivityLabel) {
+	prov := s.sensitivityProvider()
+	if prov == nil {
+		return raw, nil
+	}
+	targetID := manualID
+	autoRule := ""
+	if autoRes.AppliedLabel != nil && autoRes.AppliedLabel.LabelID != "" {
+		targetID = autoRes.AppliedLabel.LabelID
+		autoRule = autoRes.RuleName
+	}
+	if targetID == "" {
+		return raw, nil
+	}
+	lbl, ok, err := prov.GetSensitivityLabelByUUID(targetID)
+	if err != nil || !ok || !lbl.Enabled {
+		return raw, nil
+	}
+	stamped := sensitivity.StampMIMEHeaders(raw, lbl, time.Now())
+	if autoRule != "" {
+		stamped = sensitivity.StampAutoHeader(stamped, autoRule, directory.AutoLabelModeApply)
+	}
+	return stamped, &lbl
 }
 
 // rawFromAddress reads the single From identity a client-built raw message

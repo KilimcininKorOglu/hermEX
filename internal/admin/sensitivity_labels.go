@@ -39,6 +39,7 @@ func (s *Server) registerSensitivityLabelRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/ui/sensitivity-labels/settings", s.handleUISaveSensitivitySettings)
 	mux.HandleFunc("POST /admin/ui/sensitivity-labels", s.handleUICreateSensitivityLabel)
 	mux.HandleFunc("POST /admin/ui/sensitivity-labels/{id}/delete", s.handleUIDeleteSensitivityLabel)
+	s.registerSensitivityAutoLabelRoutes(mux)
 }
 
 func (s *Server) handleGetSensitivitySettings(w http.ResponseWriter, _ *http.Request) {
@@ -297,9 +298,12 @@ func (s *Server) renderSensitivityPage(w http.ResponseWriter, r *http.Request, n
 		data["Settings"] = directory.DefaultSensitivityLabelSettings()
 		data["Error"] = "sensitivityLabels.loadFailed"
 	}
+	var loadedLabels []directory.SensitivityLabel
 	if items, err := st.ListSensitivityLabels(); err == nil {
+		loadedLabels = items
 		data["Labels"] = items
 	}
+	s.populateSensitivityAutoRules(r, data, loadedLabels)
 	s.render(w, r, "sensitivity_labels.html", data)
 }
 

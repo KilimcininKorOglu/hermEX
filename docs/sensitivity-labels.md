@@ -26,10 +26,22 @@ hermEX provides enterprise sensitivity labels (`Public`, `Internal`, `Confidenti
 - **External Delivery & Auto-Encryption**: `external_policy` supports `allow`, `warn`, `require_encrypt`, and `block`. `auto_encrypt_mode` supports `none`, `preferred`, and `required` using existing S/MIME and OpenPGP gateway encryption keys.
 - **Optional Mandatory Labeling**: `require_label` defaults to `false` and can be enabled by a system administrator to require a label before sending.
 
+## Auto-Labeling Classification Engine
+
+In addition to manual label selection, administrators can define scoped classification rules in `sensitivity_auto_label_rules`:
+
+- **Matching**: Built-in DLP detectors (`credit_card`, `iban`, `tr_tckn`, `tr_vkn`, `us_ssn`), keywords, regex patterns, and attachment metadata filters (`attachment_extensions`, `attachment_mime_types`). When `scan_attachments` is enabled, text extraction scans plain text, HTML, JSON/XML/CSV, OOXML/ODF documents, and PDF attachments.
+- **Modes**: `recommend` surfaces a suggestion banner and policy tip in Webmail Compose without changing the message; `apply` stamps canonical `X-Hermex-Sensitivity-*`, `MSIP_Label_*`, and `X-Hermex-Sensitivity-Auto` headers automatically.
+- **Monotonic Upgrade Precedence**: Higher classification levels win over lower manual selections. Lower-level auto-label rules never downgrade a higher manual label unless both `override_manual` and `allow_downgrade` are enabled on the rule.
+- **Direction Handling**:
+  - `outbound` / `internal`: Evaluated before `require_label`, DLP, transport rules, linked IRM, and gateway encryption across SMTP submission and all client daemons.
+  - `inbound`: Evaluated fail-open on incoming SMTP mail so messages receive classification headers, banners, and watermarks without rejecting external senders.
+  - `draft`: Evaluated via `POST /api/v1/sensitivity-labels/classify` and `POST /api/v1/mail/draft`, persisting applied labels to draft MAPI named properties.
+
 ## Management Surfaces
 
-- **Admin UI**: `/admin/ui/sensitivity-labels`
-- **Admin REST API**: `/admin/sensitivity-labels/settings`, `/admin/sensitivity-labels`, `/admin/sensitivity-labels/{id}`
-- **Webmail API & SPA**: `GET /api/v1/sensitivity-labels`, compose label selector, reader classification banner and watermark overlay, document preview watermark, and calendar event label sync.
-- **CLI (`hermex-admin`)**: `show-sensitivity-settings`, `set-sensitivity-settings`, `list-sensitivity-labels`, `create-sensitivity-label`, `update-sensitivity-label`, `delete-sensitivity-label`.
-- **MCP Tools**: `show_sensitivity_settings`, `set_sensitivity_settings`, `list_sensitivity_labels`, `create_sensitivity_label`, `update_sensitivity_label`, `delete_sensitivity_label`.
+- **Admin UI**: `/admin/ui/sensitivity-labels` (labels and auto-labeling rules)
+- **Admin REST API**: `/admin/sensitivity-labels/settings`, `/admin/sensitivity-labels`, `/admin/sensitivity-labels/{id}`, `/admin/sensitivity-labels/auto-rules`, `/admin/sensitivity-labels/auto-rules/{id}`, `/admin/sensitivity-labels/auto-rules/test`
+- **Webmail API & SPA**: `GET /api/v1/sensitivity-labels`, `POST /api/v1/sensitivity-labels/classify`, compose label selector and auto-labeling suggestion banner, draft auto-labeling, reader classification banner and watermark overlay, document preview watermark, and calendar event label sync.
+- **CLI (`hermex-admin`)**: `show-sensitivity-settings`, `set-sensitivity-settings`, `list-sensitivity-labels`, `create-sensitivity-label`, `update-sensitivity-label`, `delete-sensitivity-label`, `list-sensitivity-auto-rules`, `show-sensitivity-auto-rule`, `create-sensitivity-auto-rule`, `update-sensitivity-auto-rule`, `delete-sensitivity-auto-rule`, `test-sensitivity-auto-rules`.
+- **MCP Tools**: `show_sensitivity_settings`, `set_sensitivity_settings`, `list_sensitivity_labels`, `create_sensitivity_label`, `update_sensitivity_label`, `delete_sensitivity_label`, `list_sensitivity_auto_rules`, `show_sensitivity_auto_rule`, `create_sensitivity_auto_rule`, `update_sensitivity_auto_rule`, `delete_sensitivity_auto_rule`, `test_sensitivity_auto_rules`.

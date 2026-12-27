@@ -92,6 +92,85 @@
 </tbody>
 </table></div>
 </section>
+
+<section class="card" id="sensitivity-auto-rules-panel">
+{{template "card-head" (dict "Icon" "shield" "Title" "sensitivityLabels.autoTitle" "Desc" "sensitivityLabels.autoDesc")}}
+{{if .AutoCanCreate}}
+<form class="form-grid cols-3" method="post" action="/admin/ui/sensitivity-labels/auto-rules">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label>{{t "sensitivityLabels.autoName"}} <input type="text" name="name" required></label>
+<label>{{t "sensitivityLabels.autoScope"}}
+<select name="scope">
+{{range .AutoScopeOptions}}<option value="{{.Value}}">{{.Label}}</option>{{end}}
+</select>
+</label>
+<label>{{t "sensitivityLabels.autoLabel"}}
+<select name="label_uuid" required>
+{{range .Labels}}{{if .Enabled}}<option value="{{.LabelUUID}}">{{.Name}} ({{.Level}})</option>{{end}}{{end}}
+</select>
+</label>
+<label>{{t "sensitivityLabels.autoDirection"}}
+<select name="direction">
+<option value="any">any</option>
+<option value="outbound">outbound</option>
+<option value="inbound">inbound</option>
+<option value="internal">internal</option>
+<option value="draft">draft</option>
+</select>
+</label>
+<label>{{t "sensitivityLabels.autoMode"}}
+<select name="mode">
+<option value="recommend">recommend</option>
+<option value="apply">apply</option>
+</select>
+</label>
+<label>{{t "sensitivityLabels.autoPriority"}} <input type="number" name="priority" value="100"></label>
+<label>{{t "sensitivityLabels.autoBuiltins"}} <input type="text" name="builtins" placeholder="credit_card,iban,tr_tckn"></label>
+<label>{{t "sensitivityLabels.autoKeywords"}} <textarea name="keywords" rows="2"></textarea></label>
+<label>{{t "sensitivityLabels.autoRegexes"}} <textarea name="regexes" rows="2"></textarea></label>
+<label>{{t "sensitivityLabels.autoAttExt"}} <input type="text" name="attachment_extensions" placeholder="pdf,docx,xlsx"></label>
+<label>{{t "sensitivityLabels.autoAttMime"}} <input type="text" name="attachment_mime_types" placeholder="application/pdf"></label>
+<label>{{t "sensitivityLabels.autoPolicyTip"}} <input type="text" name="policy_tip"></label>
+<label class="check"><input type="checkbox" name="scan_attachments" value="1" checked> {{t "sensitivityLabels.autoScanAtt"}}</label>
+<label class="check"><input type="checkbox" name="override_manual" value="1"> {{t "sensitivityLabels.autoOverrideManual"}}</label>
+<label class="check"><input type="checkbox" name="allow_downgrade" value="1"> {{t "sensitivityLabels.autoAllowDowngrade"}}</label>
+<div class="form-actions"><button type="submit">{{t "sensitivityLabels.autoAdd"}}</button></div>
+</form>
+{{end}}
+<div class="table-wrap"><table class="grid">
+<thead><tr>
+<th>{{t "sensitivityLabels.autoColName"}}</th>
+<th>{{t "sensitivityLabels.autoColScope"}}</th>
+<th>{{t "sensitivityLabels.autoColDirection"}}</th>
+<th>{{t "sensitivityLabels.autoColMode"}}</th>
+<th>{{t "sensitivityLabels.autoColLabel"}}</th>
+<th>{{t "sensitivityLabels.autoColDetectors"}}</th>
+<th>{{t "sensitivityLabels.colActions"}}</th>
+</tr></thead>
+<tbody>
+{{range .AutoRules}}<tr>
+<td>{{.Name}}</td>
+<td>{{.ScopeLabel}}</td>
+<td><code>{{.Direction}}</code></td>
+<td><code>{{.Mode}}</code></td>
+<td><span class="badge">{{.LabelName}}</span></td>
+<td><code>{{.Detectors}}</code></td>
+<td>{{if .Editable}}
+<form method="post" action="/admin/ui/sensitivity-labels/auto-rules/{{.ID}}/toggle">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<button type="submit" class="btn secondary">{{if .Enabled}}{{t "sensitivityLabels.autoDisable"}}{{else}}{{t "sensitivityLabels.autoEnable"}}{{end}}</button>
+</form>
+<form method="post" action="/admin/ui/sensitivity-labels/auto-rules/{{.ID}}/delete">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<button type="submit" class="btn secondary">{{t "sensitivityLabels.delete"}}</button>
+</form>
+{{end}}</td>
+</tr>
+{{else}}<tr><td colspan="7" class="empty">{{t "sensitivityLabels.autoNone"}}</td></tr>
+{{end}}
+</tbody>
+</table></div>
+</section>
 </div>
 </main>
 </div>

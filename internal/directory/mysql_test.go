@@ -205,6 +205,7 @@ var cleanTableNames = []string{
 	"ediscovery_exports", "ediscovery_searches", "ediscovery_hold_targets",
 	"ediscovery_holds", "ediscovery_case_custodians", "ediscovery_cases", "ediscovery_settings",
 	"dlp_incidents", "dlp_rules",
+	"sensitivity_auto_label_rules",
 	"oab_oals", "oab_tenants", "oab_settings",
 	"ldap_service_binds", "ldap_server_settings", "alias_request_settings", "smtp_connector_usage", "smtp_connectors",
 	"sieve_ext_list_members", "sieve_ext_lists",

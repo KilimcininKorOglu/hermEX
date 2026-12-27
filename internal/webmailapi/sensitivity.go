@@ -1,6 +1,7 @@
 package webmailapi
 
 import (
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
@@ -175,6 +176,7 @@ func (s *Server) enforceWebmailSendSensitivity(w http.ResponseWriter, c sessionC
 	if !ok {
 		return nil, false
 	}
+	lbl, found, autoRule := s.mergeAutoSendLabel(prov, c.Email, collectRecipients(req.To, req.Cc, req.Bcc), raw, lbl, found, req.AttachmentLabels)
 	if !found {
 		return finishUnlabeledWebmailSend(w, cfg, raw)
 	}
@@ -182,7 +184,164 @@ func (s *Server) enforceWebmailSendSensitivity(w http.ResponseWriter, c sessionC
 		req.IRMTemplateID = lbl.IRMTemplateUUID
 	}
 	stamped := sensitivity.StampMIMEHeaders(raw, lbl, time.Now())
+	if autoRule != "" {
+		stamped = sensitivity.StampAutoHeader(stamped, autoRule, directory.AutoLabelModeApply)
+	}
 	return s.applyLinkedIRMDuringSend(stamped, lbl, c.Email), true
+}
+
+func (s *Server) mergeAutoSendLabel(prov sensitivity.Provider, sender string, rcpts []string, raw []byte, cur directory.SensitivityLabel, hasCur bool, attLabels []string) (directory.SensitivityLabel, bool, string) {
+	autoProv, ok := prov.(sensitivity.AutoLabelProvider)
+	if !ok {
+		return cur, hasCur, ""
+	}
+	manualID := ""
+	if hasCur {
+		manualID = cur.LabelUUID
+	}
+	res, err := sensitivity.EvaluateAutoLabel(autoProv, sensitivity.AutoLabelInput{
+		Sender: sender, Recipients: rcpts, Raw: raw, ManualLabelUUID: manualID,
+		AttachmentLabels: attLabels, Resolver: webmailDomainResolver{accounts: s.accounts},
+	})
+	if err != nil || res.AppliedLabel == nil || res.AppliedRule == nil {
+		return cur, hasCur, ""
+	}
+	lbl, found, lErr := prov.GetSensitivityLabelByUUID(res.AppliedLabel.LabelUUID)
+	if lErr != nil || !found || !lbl.Enabled {
+		return cur, hasCur, ""
+	}
+	return lbl, true, res.AppliedRule.RuleName
+}
+
+type webmailDomainResolver struct {
+	accounts directory.Accounts
+}
+
+func (r webmailDomainResolver) ResolveDomain(domain string) (int64, int64, bool, error) {
+	if ds, ok := r.accounts.(interface {
+		DomainScope(string) (int64, int64, bool, error)
+	}); ok {
+		return ds.DomainScope(domain)
+	}
+	if ld, ok := r.accounts.(directory.LocalDomains); ok {
+		local, err := ld.IsLocalDomain(domain)
+		return 0, 0, local, err
+	}
+	return 0, 0, false, nil
+}
+
+type sensitivityClassifyResponse struct {
+	Enabled          bool                 `json:"enabled"`
+	Action           string               `json:"action"`
+	AppliedLabel     *mailSensitivityJSON `json:"appliedLabel,omitempty"`
+	RecommendedLabel *mailSensitivityJSON `json:"recommendedLabel,omitempty"`
+	RuleName         string               `json:"ruleName,omitempty"`
+	PolicyTip        string               `json:"policyTip,omitempty"`
+	Matches          []dlpCheckMatchView  `json:"matches"`
+}
+
+func (s *Server) handleClassifySensitivity(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.session(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	var req sendRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
+		return
+	}
+	if bad, found := firstUnusableAddress(req.To, req.Cc, req.Bcc); found {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "not a valid email address: " + bad})
+		return
+	}
+	representing, sender, ok := s.resolveSender(c.Email, req.From)
+	if !ok {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "you may not send as this address"})
+		return
+	}
+	raw, err := s.buildClassifyMessage(representing, sender, req)
+	if err != nil {
+		writeBuildError(w, err, "could not build the message")
+		return
+	}
+	writeJSON(w, http.StatusOK, s.runClassifySensitivity(c.Email, collectRecipients(req.To, req.Cc, req.Bcc), raw, req.SensitivityLabelID, req.AttachmentLabels))
+}
+
+func (s *Server) buildClassifyMessage(representing, sender string, req sendRequest) ([]byte, error) {
+	if len(collectRecipients(req.To, req.Cc, req.Bcc)) == 0 {
+		return s.buildDraft(representing, req)
+	}
+	return s.buildOutgoing(representing, sender, req)
+}
+
+func (s *Server) runClassifySensitivity(caller string, rcpts []string, raw []byte, manualID string, attLabels []string) sensitivityClassifyResponse {
+	resp := sensitivityClassifyResponse{Matches: []dlpCheckMatchView{}}
+	prov := s.sensitivityProvider()
+	if prov == nil {
+		return resp
+	}
+	autoProv, ok := prov.(sensitivity.AutoLabelProvider)
+	if !ok {
+		return resp
+	}
+	cfg, _, err := prov.GetSensitivityLabelSettings()
+	if err != nil || !cfg.Enabled {
+		return resp
+	}
+	resp.Enabled = true
+	dir := ""
+	if len(rcpts) == 0 {
+		dir = directory.RuleDirDraft
+	}
+	res, err := sensitivity.EvaluateAutoLabel(autoProv, sensitivity.AutoLabelInput{
+		Sender: caller, Recipients: rcpts, Raw: raw, ManualLabelUUID: manualID,
+		AttachmentLabels: attLabels, Direction: dir, IncludeDraft: true,
+		Resolver: webmailDomainResolver{accounts: s.accounts},
+	})
+	if err != nil {
+		return resp
+	}
+	return buildClassifyResponse(res)
+}
+
+func buildClassifyResponse(res sensitivity.AutoLabelResult) sensitivityClassifyResponse {
+	resp := sensitivityClassifyResponse{
+		Enabled: true,
+		Action:  res.Action,
+		Matches: []dlpCheckMatchView{},
+	}
+	if res.AppliedLabel != nil {
+		resp.AppliedLabel = effectiveToJSON(*res.AppliedLabel)
+	}
+	if res.RecommendedLabel != nil {
+		resp.RecommendedLabel = effectiveToJSON(*res.RecommendedLabel)
+	}
+	var winner *sensitivity.AutoLabelMatch
+	if res.AppliedRule != nil {
+		winner = res.AppliedRule
+	} else if res.RecommendedRule != nil {
+		winner = res.RecommendedRule
+	}
+	if winner != nil {
+		resp.RuleName = winner.RuleName
+		resp.PolicyTip = winner.PolicyTip
+		resp.Matches = flattenAutoLabelMatches(winner.Matches)
+	}
+	return resp
+}
+
+func flattenAutoLabelMatches(hits []directory.DLPIncidentMatch) []dlpCheckMatchView {
+	out := make([]dlpCheckMatchView, 0, len(hits))
+	for i := range hits {
+		out = append(out, dlpCheckMatchView{
+			Type:          hits[i].Type,
+			Source:        hits[i].Source,
+			MaskedPreview: hits[i].MaskedPreview,
+			Count:         hits[i].Count,
+		})
+	}
+	return out
 }
 
 func pickSendSensitivityLabel(w http.ResponseWriter, prov sensitivity.Provider, cfg directory.SensitivityLabelSettings, req *sendRequest) (directory.SensitivityLabel, bool, bool) {

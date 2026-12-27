@@ -4563,6 +4563,41 @@ func (e *contractEnv) runSensitivityLabelToolContracts() {
 		e.t.Fatalf("update_sensitivity_label unexpected: %s", raw)
 	}
 	e.callOK("delete_sensitivity_label", map[string]any{"id": labelID})
+	if raw := e.callOK("list_sensitivity_auto_rules", nil); !strings.Contains(raw, `"rules"`) {
+		e.t.Fatalf("list_sensitivity_auto_rules unexpected: %s", raw)
+	}
+	ruleID := unmarshalJSONID(e.t, e.callOK("create_sensitivity_auto_rule", map[string]any{
+		"name":       "Contract Auto IBAN",
+		"direction":  "outbound",
+		"mode":       "recommend",
+		"enabled":    true,
+		"label_uuid": directory.BuiltinLabelConfidentialUUID,
+		"detectors":  map[string]any{"builtin": []string{"iban"}, "scan_attachments": true},
+	}), "create_sensitivity_auto_rule")
+	if raw := e.callOK("show_sensitivity_auto_rule", map[string]any{"id": ruleID}); !strings.Contains(raw, "Contract Auto IBAN") {
+		e.t.Fatalf("show_sensitivity_auto_rule unexpected: %s", raw)
+	}
+	if raw := e.callOK("update_sensitivity_auto_rule", map[string]any{
+		"id":         ruleID,
+		"name":       "Contract Auto IBAN 2",
+		"direction":  "outbound",
+		"mode":       "apply",
+		"enabled":    true,
+		"label_uuid": directory.BuiltinLabelConfidentialUUID,
+		"detectors":  map[string]any{"builtin": []string{"iban"}, "scan_attachments": true},
+	}); !strings.Contains(raw, "Contract Auto IBAN 2") {
+		e.t.Fatalf("update_sensitivity_auto_rule unexpected: %s", raw)
+	}
+	if raw := e.callOK("test_sensitivity_auto_rules", map[string]any{
+		"sender":     "alice@acme.test",
+		"recipients": []string{"bob@ext.test"},
+		"subject":    "Pay",
+		"body":       "TR330006100519786457841326",
+		"direction":  "outbound",
+	}); !strings.Contains(raw, "apply") {
+		e.t.Fatalf("test_sensitivity_auto_rules unexpected: %s", raw)
+	}
+	e.callOK("delete_sensitivity_auto_rule", map[string]any{"id": ruleID})
 }
 
 func (e *contractEnv) runVERPToolContracts() {

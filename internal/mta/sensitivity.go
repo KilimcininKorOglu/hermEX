@@ -192,6 +192,68 @@ func checkSubmissionRequireLabel(raw []byte) error {
 	return nil
 }
 
+type mtaAutoDomainResolver struct {
+	accounts directory.Accounts
+}
+
+func (r mtaAutoDomainResolver) ResolveDomain(domain string) (int64, int64, bool, error) {
+	if ds, ok := r.accounts.(interface {
+		DomainScope(string) (int64, int64, bool, error)
+	}); ok {
+		return ds.DomainScope(domain)
+	}
+	if ld, ok := r.accounts.(directory.LocalDomains); ok {
+		local, err := ld.IsLocalDomain(domain)
+		return 0, 0, local, err
+	}
+	return 0, 0, false, nil
+}
+
+func applySubmissionAutoLabel(accounts directory.Accounts, sender string, recipients []string, raw []byte, received time.Time) []byte {
+	return applyAutoLabelForDirection(accounts, sender, recipients, raw, "", received)
+}
+
+func applyInboundAutoLabel(accounts directory.Accounts, sender string, recipients []string, raw []byte, received time.Time) []byte {
+	return applyAutoLabelForDirection(accounts, sender, recipients, raw, directory.RuleDirInbound, received)
+}
+
+func applyAutoLabelForDirection(accounts directory.Accounts, sender string, recipients []string, raw []byte, direction string, received time.Time) []byte {
+	cfg := sensitivityCtx.Load()
+	if cfg == nil || cfg.prov == nil || len(raw) == 0 {
+		return raw
+	}
+	autoProv, ok := cfg.prov.(sensitivity.AutoLabelProvider)
+	if !ok {
+		return raw
+	}
+	existing := sensitivity.ExtractFromHeaders(raw)
+	res, err := sensitivity.EvaluateAutoLabel(autoProv, sensitivity.AutoLabelInput{
+		Sender:          sender,
+		Recipients:      recipients,
+		Raw:             raw,
+		ManualLabelUUID: existing.LabelUUID,
+		Direction:       direction,
+		Resolver:        mtaAutoDomainResolver{accounts: accounts},
+	})
+	if err != nil {
+		logging.SettingsReadFailed(cfg.logger, "mta", "sensitivity_auto_label", "auto-label evaluation failed, failing open", err)
+		return raw
+	}
+	if res.AppliedLabel == nil || res.AppliedRule == nil {
+		return raw
+	}
+	return stampMatchedAutoLabel(cfg.prov, raw, res.AppliedLabel.LabelUUID, res.AppliedRule.RuleName, received)
+}
+
+func stampMatchedAutoLabel(prov sensitivity.Provider, raw []byte, labelUUID, ruleName string, received time.Time) []byte {
+	lbl, found, lErr := prov.GetSensitivityLabelByUUID(labelUUID)
+	if lErr != nil || !found || !lbl.Enabled {
+		return raw
+	}
+	stamped := sensitivity.StampMIMEHeaders(raw, lbl, received)
+	return sensitivity.StampAutoHeader(stamped, ruleName, directory.AutoLabelModeApply)
+}
+
 func isExternalAddr(accounts directory.Accounts, addr string) bool {
 	if accounts == nil {
 		return false

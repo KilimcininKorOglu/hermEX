@@ -175,7 +175,10 @@
     "bannerTitle": "Sınıflandırma",
     "externalWarn": "Dış gönderim uyarısı",
     "externalBlock": "Yalnızca kurum içi",
-    "autoEncrypt": "Otomatik şifreleme"
+    "autoEncrypt": "Otomatik şifreleme",
+    "autoRecommended": "Önerilen etiket: {label}",
+    "autoApplied": "Otomatik uygulanan etiket: {label}",
+    "autoApplyButton": "Etiketi uygula"
   },
   "voting": {
     "composeTitle": "Oylama butonları",

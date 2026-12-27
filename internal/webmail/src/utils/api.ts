@@ -903,6 +903,16 @@ export interface SensitivityLabelsResponse {
   labels: SensitivityLabelItem[]
 }
 
+export interface SensitivityClassifyResult {
+  enabled: boolean
+  action: "" | "apply" | "recommend"
+  appliedLabel?: MailSensitivity
+  recommendedLabel?: MailSensitivity
+  ruleName?: string
+  policyTip?: string
+  matches: Array<{ type: string; source: string; masked_preview: string; count: number }>
+}
+
 export interface IRMTemplateItem {
   templateId: string
   name: string
@@ -3028,6 +3038,10 @@ class API {
     return this.get<SensitivityLabelsResponse>('/sensitivity-labels')
   }
 
+  async classifySensitivity(mail: SendMailRequest): Promise<SensitivityClassifyResult> {
+    return this.post<SensitivityClassifyResult>('/sensitivity-labels/classify', mail)
+  }
+
   async getConversationAttachments(id: string): Promise<ConversationAttachmentsResponse> {
     return this.get<ConversationAttachmentsResponse>(
       this.withOwner(`/mail/conversation-attachments?id=${encodeURIComponent(id)}`),
@@ -3460,7 +3474,19 @@ class API {
 
   // saveDraft stores a draft in the Drafts folder, replacing the existing draft
   // when an id is supplied. Returns the (possibly new) draft id.
-  async saveDraft(draft: { id?: string; to: string[]; cc?: string[]; bcc?: string[]; subject: string; body: string; from?: string }): Promise<{ id: string }> {
+  async saveDraft(draft: {
+    id?: string
+    to: string[]
+    cc?: string[]
+    bcc?: string[]
+    subject: string
+    body: string
+    from?: string
+    is_html?: boolean
+    attachments?: MailAttachment[]
+    sensitivityLabelId?: string
+    attachmentLabels?: string[]
+  }): Promise<{ id: string; autoLabel?: SensitivityClassifyResult }> {
     return this.post<{ id: string }>('/mail/draft', draft)
   }
 

@@ -57,3 +57,27 @@ func assertParsedSensitivityLabel(t *testing.T, lbl directory.SensitivityLabel) 
 		t.Fatalf("unexpected label policy flags: %+v", lbl)
 	}
 }
+
+func TestSensitivityAutoRuleCLIFlags(t *testing.T) {
+	// Source: CLI parity spec for create/update-sensitivity-auto-rule flags with hostile rejections.
+	var r directory.SensitivityAutoLabelRule
+	for _, arg := range []string{
+		"--name=IBAN Rule", "--scope-type=global", "--priority=15", "--direction=outbound",
+		"--mode=apply", "--label-uuid=" + directory.BuiltinLabelConfidentialUUID,
+		"--builtins=iban,credit_card", "--keywords=secret,salary", "--scan-attachments=true",
+		"--attachment-extensions=pdf,docx", "--override-manual=false", "--allow-downgrade=false",
+	} {
+		if err := applyAutoLabelRuleFlag(arg, &r); err != nil {
+			t.Fatalf("applyAutoLabelRuleFlag(%q): %v", arg, err)
+		}
+	}
+	if r.Name != "IBAN Rule" || r.Mode != "apply" || r.Priority != 15 || !r.Detectors.ScanAttachments {
+		t.Fatalf("unexpected parsed auto rule: %+v", r)
+	}
+	if err := applyAutoLabelRuleFlag("--bogus=1", &r); err == nil {
+		t.Fatal("expected unknown flag rejected")
+	}
+	if err := applyAutoLabelRuleFlag("--priority=nope", &r); err == nil {
+		t.Fatal("expected non-integer priority rejected")
+	}
+}

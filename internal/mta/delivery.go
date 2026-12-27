@@ -897,7 +897,26 @@ func (s *session) scoreAndStripInbound(raw []byte, received time.Time) (scoring,
 	return sc, raw, nil
 }
 
+func (s *session) applySessionAutoLabel(sc *scoring, raw *[]byte, received time.Time) {
+	rcpts, rcptMeta := s.collectSessionRecipients()
+	if len(rcpts) == 0 || len(rcptMeta) == 0 {
+		return
+	}
+	var next []byte
+	if s.authUser == "" {
+		next = applyInboundAutoLabel(s.accounts, s.from, rcpts, sc.original, received)
+	} else {
+		next = applySubmissionAutoLabel(s.accounts, s.from, rcpts, sc.original, received)
+	}
+	if !bytes.Equal(next, sc.original) {
+		*raw = next
+		sc.original = next
+		sc.raw = next
+	}
+}
+
 func (s *session) applySessionPolicyGates(sc *scoring, raw *[]byte, received time.Time) (bool, error) {
+	s.applySessionAutoLabel(sc, raw, received)
 	if handled, err := s.applySessionDLP(sc, raw, received); handled {
 		return true, err
 	}
@@ -1881,6 +1900,7 @@ func deliverAndRelayWithOptions(accounts directory.Accounts, spool *relay.Spool,
 	leaves, dests := applyForwardsWithLineage(accounts, leaves, forwardedFrom)
 	leaves = append(leaves, dests...)
 	leaves = applyWorkspaceCopiesWithLineage(accounts, from, leaves, forwardedFrom)
+	raw = applySubmissionAutoLabel(accounts, from, leaves, raw, received)
 	if err := checkSubmissionRequireLabel(raw); err != nil {
 		refundOrgDailySend(accounts, from, extConsumed, received)
 		return deliverResult{unresolved: append(leaves, refused...)}, err

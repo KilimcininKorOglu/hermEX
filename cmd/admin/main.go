@@ -626,6 +626,7 @@ func runServe(c *cmdContext) {
 	mta.EnableCentralSignatures(dir, logger)
 	mta.EnableJournaling(dir, cfg.Hostname, logger)
 	mta.EnableDLP(dir, cfg.ModerationPath, cfg.Hostname, logger)
+	mta.EnableSensitivity(dir, logger)
 	mta.EnableAntiBEC(dir, logger)
 	mta.EnablePriorityLanes(dir, logger)
 	mta.EnableVERP(dir, cfg.KeyWrapSecret(), cfg.Hostname, logger)

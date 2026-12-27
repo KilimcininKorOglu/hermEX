@@ -87,6 +87,7 @@ func main() {
 	mta.EnableCentralSignatures(dir, logger)
 	mta.EnableJournaling(dir, cfg.Hostname, logger)
 	mta.EnableDLP(dir, cfg.ModerationPath, cfg.Hostname, logger)
+	mta.EnableSensitivity(dir, logger)
 	mta.EnableAntiBEC(dir, logger)
 	mta.EnableMessageTrace(dir, cfg.NodeIDValue(), "fetchmail", logger)
 
