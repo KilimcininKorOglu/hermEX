@@ -14,7 +14,7 @@ Ziyaretçiler hiçbir zaman canlı daemon health probe tetiklemez. `LockStatusPa
 - `SMTP` (`mta`)
 - `IMAP` (`imap`)
 - `POP3` (`pop3`)
-- `Webmail` (`webmail`, `webmail2`)
+- `Webmail` (`webmail`)
 - `EAS / EWS` (`activesync`, `ews`)
 - `CalDAV / CardDAV` (`dav`)
 - `JMAP` (`jmap`)

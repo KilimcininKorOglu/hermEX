@@ -14,7 +14,7 @@ Visitors never trigger live daemon health probes. A background worker guarded by
 - `SMTP` (`mta`)
 - `IMAP` (`imap`)
 - `POP3` (`pop3`)
-- `Webmail` (`webmail`, `webmail2`)
+- `Webmail` (`webmail`)
 - `EAS / EWS` (`activesync`, `ews`)
 - `CalDAV / CardDAV` (`dav`)
 - `JMAP` (`jmap`)

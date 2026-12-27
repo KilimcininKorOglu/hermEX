@@ -957,7 +957,7 @@ func (f *fakeDir) initStatusPageFake() {
 	f.statusComponents = []directory.StatusComponent{
 		{Slug: "smtp", DisplayName: "SMTP", TargetsCSV: "mta", SortOrder: 10, AutoStatus: directory.StatusCompOperational},
 		{Slug: "imap", DisplayName: "IMAP", TargetsCSV: "imap", SortOrder: 20, AutoStatus: directory.StatusCompOperational},
-		{Slug: "webmail", DisplayName: "Webmail", TargetsCSV: "webmail,webmail2", SortOrder: 40, AutoStatus: directory.StatusCompOperational},
+		{Slug: "webmail", DisplayName: "Webmail", TargetsCSV: "webmail", SortOrder: 40, AutoStatus: directory.StatusCompOperational},
 	}
 	f.statusIncidents = map[int64]directory.StatusIncident{}
 }
