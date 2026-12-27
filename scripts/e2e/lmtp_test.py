@@ -56,7 +56,7 @@ def admin_login(base: str, user: str, password: str) -> tuple[urllib.request.Ope
         urllib.request.HTTPSHandler(context=ctx),
         urllib.request.HTTPCookieProcessor(jar),
     )
-    st, raw = admin_req(op, base, "/admin/login", "POST", {"username": user, "password": password})
+    st, raw = admin_req(op, base, "/admin/login", "POST", {"login": user, "password": password})
     if st != 200:
         raise RuntimeError(f"admin login failed: {st} {raw.decode('utf-8', 'replace')}")
     csrf = ""
