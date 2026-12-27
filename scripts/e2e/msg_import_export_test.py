@@ -182,7 +182,7 @@ def main() -> int:
             f"HTTP {st} ct={act} bytes={len(amsg)}",
         )
 
-        body, mct = build_multipart({"email": args.mail_user, "dry_run": "1"}, "e2e.msg", amsg)
+        body, mct = build_multipart({"email": args.mail_user, "dry_run": "1", "skip_dedup": "1"}, "e2e.msg", amsg)
         st, draw, _ = http_req(aop, f"{args.admin_base}/admin/migrations/import-msg", "POST", body, {**ahdr, "Content-Type": mct})
         dres = (json.loads(draw) if st == 200 else {}).get("stats") or {}
         record("admin_import_msg_dry_run", st == 200 and dres.get("copied") == 1, f"HTTP {st} stats={dres}")
