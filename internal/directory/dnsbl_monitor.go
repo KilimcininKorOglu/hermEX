@@ -81,6 +81,8 @@ type DNSBLProvider struct {
 	Weight           int      `json:"weight"`
 	IPv6Supported    bool     `json:"ipv6_supported"`
 	ExpectedCodes    []string `json:"expected_codes"`
+	QueryKey         string   `json:"-"`
+	HasQueryKey      bool     `json:"has_query_key"`
 	LastHealth       string   `json:"last_health"`
 	LastHealthDetail string   `json:"last_health_detail"`
 	LastCheckedAt    int64    `json:"last_checked_at"`
@@ -215,6 +217,12 @@ func validateDNSBLProvider(p DNSBLProvider) (DNSBLProvider, error) {
 		return DNSBLProvider{}, err
 	}
 	p.ExpectedCodes = codes
+	qkey, err := validateCommercialAPIKey("dnsbl query_key", p.QueryKey, true)
+	if err != nil {
+		return DNSBLProvider{}, err
+	}
+	p.QueryKey = qkey
+	p.HasQueryKey = qkey != ""
 	return p, nil
 }
 
@@ -419,21 +427,36 @@ func (d *SQLDirectory) UpdateDNSBLMonitorLastSweep(ts int64) error {
 	)
 }
 
-const dnsblProviderCols = `id, zone, name, info_url, enabled, weight, ipv6_supported, expected_codes_json, last_health, last_health_detail, last_checked_at, created_at, updated_at`
+const dnsblProviderCols = `id, zone, name, info_url, enabled, weight, ipv6_supported, expected_codes_json, COALESCE(query_key, ''), last_health, last_health_detail, last_checked_at, created_at, updated_at`
 
-func scanDNSBLProvider(scan func(dest ...any) error) (DNSBLProvider, error) {
+func (d *SQLDirectory) scanDNSBLProvider(scan func(dest ...any) error) (DNSBLProvider, error) {
 	var p DNSBLProvider
 	var en, v6 int
-	var codesJSON string
+	var codesJSON, encKey string
 	if err := scan(
 		&p.ID, &p.Zone, &p.Name, &p.InfoURL, &en, &p.Weight, &v6,
-		&codesJSON, &p.LastHealth, &p.LastHealthDetail, &p.LastCheckedAt, &p.CreatedAt, &p.UpdatedAt,
+		&codesJSON, &encKey, &p.LastHealth, &p.LastHealthDetail, &p.LastCheckedAt, &p.CreatedAt, &p.UpdatedAt,
 	); err != nil {
 		return DNSBLProvider{}, err
 	}
 	p.Enabled = en != 0
 	p.IPv6Supported = v6 != 0
 	p.ExpectedCodes = decodeDNSBLStringSlice(codesJSON)
+	if encKey != "" {
+		u, err := d.unwrapKey(wrapDNSBLQueryKey, encKey)
+		if err != nil {
+			return DNSBLProvider{}, err
+		}
+		p.QueryKey = u.plain
+		p.HasQueryKey = u.plain != ""
+		if d.rewrapNeeded(u.wrapped) {
+			if wrapped, wErr := d.wrapKey(wrapDNSBLQueryKey, u.plain); wErr == nil {
+				if _, dbErr := d.db.Exec(`UPDATE dnsbl_providers SET query_key = ? WHERE id = ?`, wrapped, p.ID); dbErr != nil {
+					return DNSBLProvider{}, dbErr
+				}
+			}
+		}
+	}
 	return p, nil
 }
 
@@ -445,7 +468,7 @@ func (d *SQLDirectory) ListDNSBLProviders() (out []DNSBLProvider, err error) {
 	}
 	defer closeRows(rows, &err)
 	for rows.Next() {
-		p, sErr := scanDNSBLProvider(rows.Scan)
+		p, sErr := d.scanDNSBLProvider(rows.Scan)
 		if sErr != nil {
 			return nil, sErr
 		}
@@ -456,7 +479,7 @@ func (d *SQLDirectory) ListDNSBLProviders() (out []DNSBLProvider, err error) {
 
 // GetDNSBLProvider returns one DNSBL provider by ID.
 func (d *SQLDirectory) GetDNSBLProvider(id int64) (DNSBLProvider, bool, error) {
-	p, err := scanDNSBLProvider(d.db.QueryRow(`SELECT `+dnsblProviderCols+` FROM dnsbl_providers WHERE id = ?`, id).Scan)
+	p, err := d.scanDNSBLProvider(d.db.QueryRow(`SELECT `+dnsblProviderCols+` FROM dnsbl_providers WHERE id = ?`, id).Scan)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DNSBLProvider{}, false, nil
 	}
@@ -469,13 +492,17 @@ func (d *SQLDirectory) CreateDNSBLProvider(p DNSBLProvider) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	encKey, err := d.wrapKey(wrapDNSBLQueryKey, clean.QueryKey)
+	if err != nil {
+		return 0, err
+	}
 	now := time.Now().UTC().Unix()
 	res, err := d.db.Exec(`INSERT INTO dnsbl_providers (
-		zone, name, info_url, enabled, weight, ipv6_supported, expected_codes_json,
+		zone, name, info_url, enabled, weight, ipv6_supported, expected_codes_json, query_key,
 		last_health, last_health_detail, last_checked_at, created_at, updated_at
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', 0, ?, ?)`,
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', 0, ?, ?)`,
 		clean.Zone, clean.Name, clean.InfoURL, boolToInt(clean.Enabled), clean.Weight,
-		boolToInt(clean.IPv6Supported), marshalJSONStringSlice(clean.ExpectedCodes),
+		boolToInt(clean.IPv6Supported), marshalJSONStringSlice(clean.ExpectedCodes), encKey,
 		DNSBLHealthUnknown, now, now,
 	)
 	if err != nil {
@@ -493,11 +520,15 @@ func (d *SQLDirectory) UpdateDNSBLProvider(p DNSBLProvider) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	encKey, err := d.wrapKey(wrapDNSBLQueryKey, clean.QueryKey)
+	if err != nil {
+		return false, err
+	}
 	res, err := d.db.Exec(`UPDATE dnsbl_providers SET
 		zone = ?, name = ?, info_url = ?, enabled = ?, weight = ?, ipv6_supported = ?,
-		expected_codes_json = ?, updated_at = ? WHERE id = ?`,
+		expected_codes_json = ?, query_key = ?, updated_at = ? WHERE id = ?`,
 		clean.Zone, clean.Name, clean.InfoURL, boolToInt(clean.Enabled), clean.Weight,
-		boolToInt(clean.IPv6Supported), marshalJSONStringSlice(clean.ExpectedCodes),
+		boolToInt(clean.IPv6Supported), marshalJSONStringSlice(clean.ExpectedCodes), encKey,
 		time.Now().UTC().Unix(), clean.ID,
 	)
 	if err != nil {

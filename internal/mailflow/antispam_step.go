@@ -89,6 +89,7 @@ func (s *simState) loadAntispamConfig() (antispam.Config, int, error) {
 		SPFFail: st.SPFFail, SPFSoftFail: st.SPFSoftFail,
 		DKIMFail: st.DKIMFail, DMARCFail: st.DMARCFail,
 		DNSBLHit: st.DNSBLHit, URIBLHit: st.URIBLHit,
+		AbuseIPDBHit: st.AbuseIPDBHit, VirusTotalHit: st.VirusTotalHit,
 		BayesSpam: st.BayesSpam, SARulesHit: st.SARulesHit,
 	}
 	if st.Threshold > 0 {
@@ -103,6 +104,11 @@ func (s *simState) loadAntispamConfig() (antispam.Config, int, error) {
 		cfg.SAThreshold = st.SAThreshold
 	}
 	cfg.DMARCSMTPReject = st.DMARCSMTPReject
+	cfg.SpamhausDQSKey = st.SpamhausDQSKey
+	cfg.AbuseIPDBAPIKey = st.AbuseIPDBAPIKey
+	cfg.AbuseIPDBMinScore = st.AbuseIPDBMinScore
+	cfg.VirusTotalAPIKey = st.VirusTotalAPIKey
+	cfg.VirusTotalMinMalicious = st.VirusTotalMinMalicious
 	return cfg, cfg.Threshold, nil
 }
 

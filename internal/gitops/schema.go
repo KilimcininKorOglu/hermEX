@@ -136,20 +136,24 @@ type Manifest struct {
 
 // AntispamSpec captures global antispam weights, thresholds, and DNSBL/URIBL zones.
 type AntispamSpec struct {
-	SPFFail         int     `yaml:"spf_fail" json:"spf_fail"`
-	SPFSoftFail     int     `yaml:"spf_softfail" json:"spf_softfail"`
-	DKIMFail        int     `yaml:"dkim_fail" json:"dkim_fail"`
-	DMARCFail       int     `yaml:"dmarc_fail" json:"dmarc_fail"`
-	DNSBLHit        int     `yaml:"dnsbl_hit" json:"dnsbl_hit"`
-	BayesSpam       int     `yaml:"bayes_spam" json:"bayes_spam"`
-	SARulesHit      int     `yaml:"sa_rules_hit" json:"sa_rules_hit"`
-	Threshold       int     `yaml:"threshold" json:"threshold"`
-	Zones           string  `yaml:"zones" json:"zones"`
-	BayesProb       float64 `yaml:"bayes_prob" json:"bayes_prob"`
-	SAThreshold     float64 `yaml:"sa_threshold" json:"sa_threshold"`
-	DMARCSMTPReject bool    `yaml:"dmarc_smtp_reject" json:"dmarc_smtp_reject"`
-	URIBLHit        int     `yaml:"uribl_hit" json:"uribl_hit"`
-	URIBLZones      string  `yaml:"uribl_zones" json:"uribl_zones"`
+	SPFFail                int     `yaml:"spf_fail" json:"spf_fail"`
+	SPFSoftFail            int     `yaml:"spf_softfail" json:"spf_softfail"`
+	DKIMFail               int     `yaml:"dkim_fail" json:"dkim_fail"`
+	DMARCFail              int     `yaml:"dmarc_fail" json:"dmarc_fail"`
+	DNSBLHit               int     `yaml:"dnsbl_hit" json:"dnsbl_hit"`
+	BayesSpam              int     `yaml:"bayes_spam" json:"bayes_spam"`
+	SARulesHit             int     `yaml:"sa_rules_hit" json:"sa_rules_hit"`
+	Threshold              int     `yaml:"threshold" json:"threshold"`
+	Zones                  string  `yaml:"zones" json:"zones"`
+	BayesProb              float64 `yaml:"bayes_prob" json:"bayes_prob"`
+	SAThreshold            float64 `yaml:"sa_threshold" json:"sa_threshold"`
+	DMARCSMTPReject        bool    `yaml:"dmarc_smtp_reject" json:"dmarc_smtp_reject"`
+	URIBLHit               int     `yaml:"uribl_hit" json:"uribl_hit"`
+	URIBLZones             string  `yaml:"uribl_zones" json:"uribl_zones"`
+	AbuseIPDBHit           int     `yaml:"abuseipdb_hit,omitempty" json:"abuseipdb_hit,omitempty"`
+	AbuseIPDBMinScore      int     `yaml:"abuseipdb_min_score,omitempty" json:"abuseipdb_min_score,omitempty"`
+	VirusTotalHit          int     `yaml:"virustotal_hit,omitempty" json:"virustotal_hit,omitempty"`
+	VirusTotalMinMalicious int     `yaml:"virustotal_min_malicious,omitempty" json:"virustotal_min_malicious,omitempty"`
 }
 
 // DomainSpec represents one hosted domain using natural names rather than DB IDs.

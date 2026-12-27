@@ -16,8 +16,8 @@ var dnsblCommands = []command{
 	{name: "show-dnsbl-settings", args: "", note: "show DNSBL/RBL reputation monitor settings", minArgs: 0, maxArgs: 0, run: runShowDNSBLSettings},
 	{name: "set-dnsbl-settings", args: "[--enabled=bool] [--interval=MIN] [--timeout=SEC] [--verify-rfc5782=bool] [--include-server-ips=bool] [--extra-ips=a,b] [--auto-pause=bool] [--min-hits=N] [--prevent-last-ip=bool] [--auto-resume=bool] [--notify-delist=bool] [--alert-targets=1,2] [--retention-days=N]", note: "update DNSBL/RBL reputation monitor settings", minArgs: 1, maxArgs: 14, run: runSetDNSBLSettings},
 	{name: "list-dnsbl-providers", args: "", note: "list configured DNSBL/RBL provider zones", minArgs: 0, maxArgs: 0, run: runListDNSBLProviders},
-	{name: "create-dnsbl-provider", args: "<zone> <name> [--url=URL] [--weight=N] [--ipv6=bool] [--enabled=bool] [--expected-codes=127.0.0.2,...]", note: "add a DNSBL/RBL provider zone", minArgs: 3, maxArgs: 8, run: runCreateDNSBLProvider},
-	{name: "update-dnsbl-provider", args: "<id> [--zone=Z] [--name=N] [--url=URL] [--weight=N] [--ipv6=bool] [--enabled=bool] [--expected-codes=127.0.0.2,...]", note: "update a DNSBL/RBL provider zone", minArgs: 2, maxArgs: 9, run: runUpdateDNSBLProvider},
+	{name: "create-dnsbl-provider", args: "<zone> <name> [--url=URL] [--weight=N] [--ipv6=bool] [--enabled=bool] [--expected-codes=127.0.0.2,...] [--query-key=KEY]", note: "add a DNSBL/RBL provider zone", minArgs: 3, maxArgs: 9, run: runCreateDNSBLProvider},
+	{name: "update-dnsbl-provider", args: "<id> [--zone=Z] [--name=N] [--url=URL] [--weight=N] [--ipv6=bool] [--enabled=bool] [--expected-codes=127.0.0.2,...] [--query-key=KEY] [--clear-query-key]", note: "update a DNSBL/RBL provider zone", minArgs: 2, maxArgs: 11, run: runUpdateDNSBLProvider},
 	{name: "delete-dnsbl-provider", args: "<id>", note: "delete a DNSBL/RBL provider zone", minArgs: 2, maxArgs: 2, run: runDeleteDNSBLProvider},
 	{name: "list-dnsbl-status", args: "", note: "list monitored IP DNSBL reputation status and stats", minArgs: 0, maxArgs: 0, run: runListDNSBLStatus},
 	{name: "run-dnsbl-sweep", args: "[--ip=ADDR] [--auto-pause=bool]", note: "run an immediate DNSBL reputation scan", minArgs: 1, maxArgs: 3, run: runCLIRescanDNSBL},
@@ -293,6 +293,14 @@ func applyOneDNSBLProviderFlag(p *directory.DNSBLProvider, arg string) error {
 	}
 	if val, ok := strings.CutPrefix(arg, "--expected-codes="); ok {
 		p.ExpectedCodes = splitDNSBLCSV(val)
+		return nil
+	}
+	if val, ok := strings.CutPrefix(arg, "--query-key="); ok {
+		p.QueryKey = strings.TrimSpace(val)
+		return nil
+	}
+	if arg == "--clear-query-key" {
+		p.QueryKey = ""
 		return nil
 	}
 	return applyDNSBLProviderBool(p, arg)

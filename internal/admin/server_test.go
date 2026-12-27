@@ -6890,6 +6890,7 @@ func (f *fakeDir) CreateDNSBLProvider(p directory.DNSBLProvider) (int64, error) 
 	if p.LastHealth == "" {
 		p.LastHealth = directory.DNSBLHealthUnknown
 	}
+	p.HasQueryKey = p.QueryKey != ""
 	f.dnsblProviders = append(f.dnsblProviders, p)
 	return p.ID, nil
 }
@@ -6897,6 +6898,7 @@ func (f *fakeDir) CreateDNSBLProvider(p directory.DNSBLProvider) (int64, error) 
 func (f *fakeDir) UpdateDNSBLProvider(p directory.DNSBLProvider) (bool, error) {
 	for i := range f.dnsblProviders {
 		if f.dnsblProviders[i].ID == p.ID {
+			p.HasQueryKey = p.QueryKey != ""
 			f.dnsblProviders[i] = p
 			return true, nil
 		}

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"hermex/internal/antispam"
 	"hermex/internal/directory"
 	"hermex/internal/dnsblmon"
 	"hermex/internal/logging"
@@ -40,6 +41,7 @@ type dnsblProviderInput struct {
 	Weight        *int     `json:"weight"`
 	IPv6Supported *bool    `json:"ipv6_supported"`
 	ExpectedCodes []string `json:"expected_codes"`
+	QueryKey      string   `json:"query_key"`
 }
 
 type dnsblProviderUpdateInput struct {
@@ -50,6 +52,8 @@ type dnsblProviderUpdateInput struct {
 	Weight        *int     `json:"weight"`
 	IPv6Supported *bool    `json:"ipv6_supported"`
 	ExpectedCodes []string `json:"expected_codes"`
+	QueryKey      *string  `json:"query_key"`
+	ClearQueryKey *bool    `json:"clear_query_key"`
 }
 
 type dnsblSweepInput struct {
@@ -75,6 +79,7 @@ func (s *Server) registerDNSBLRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/ui/dnsbl-reputation/sweep", s.handleUIRunDNSBLSweep)
 	mux.HandleFunc("POST /admin/ui/dnsbl-reputation/providers", s.handleUICreateDNSBLProvider)
 	mux.HandleFunc("POST /admin/ui/dnsbl-reputation/providers/{id}/toggle", s.handleUIToggleDNSBLProvider)
+	mux.HandleFunc("POST /admin/ui/dnsbl-reputation/providers/{id}/key", s.handleUIUpdateDNSBLProviderKey)
 	mux.HandleFunc("POST /admin/ui/dnsbl-reputation/providers/{id}/delete", s.handleUIDeleteDNSBLProvider)
 	mux.HandleFunc("GET /admin/ui/dnsbl-reputation/runs/{id}", s.handleUIDNSBLRunDetail)
 	mux.HandleFunc("POST /admin/ui/egress-ips/{ipID}/check-dnsbl", s.handleUICheckEgressDNSBL)
@@ -169,6 +174,7 @@ func (s *Server) handleCreateDNSBLProvider(w http.ResponseWriter, r *http.Reques
 		Weight:        intOrDefault(in.Weight, 100),
 		IPv6Supported: boolOrDefault(in.IPv6Supported, true),
 		ExpectedCodes: in.ExpectedCodes,
+		QueryKey:      in.QueryKey,
 	}
 	id, err := s.dir.CreateDNSBLProvider(p)
 	if err != nil {
@@ -221,6 +227,11 @@ func mergeDNSBLProviderUpdate(cur directory.DNSBLProvider, in dnsblProviderUpdat
 	upd.IPv6Supported = orKeep(in.IPv6Supported, cur.IPv6Supported)
 	if in.ExpectedCodes != nil {
 		upd.ExpectedCodes = in.ExpectedCodes
+	}
+	if in.ClearQueryKey != nil && *in.ClearQueryKey {
+		upd.QueryKey = ""
+	} else if in.QueryKey != nil && strings.TrimSpace(*in.QueryKey) != "" {
+		upd.QueryKey = strings.TrimSpace(*in.QueryKey)
 	}
 	return upd
 }
@@ -348,14 +359,16 @@ func (s *Server) CheckSingleEgressDNSBL(ctx context.Context, ipID int64, actor s
 }
 
 type dnsblSweepState struct {
-	cfg            directory.DNSBLMonitorSettings
-	providers      []directory.DNSBLProvider
-	healthMap      map[string]dnsblmon.ProviderHealth
-	egressIPs      []directory.EgressIP
-	alertTargets   []directory.AlertTarget
-	allowAutoPause bool
-	actor          string
-	now            int64
+	cfg               directory.DNSBLMonitorSettings
+	providers         []directory.DNSBLProvider
+	healthMap         map[string]dnsblmon.ProviderHealth
+	egressIPs         []directory.EgressIP
+	alertTargets      []directory.AlertTarget
+	abuseIPDBKey      string
+	abuseIPDBMinScore int
+	allowAutoPause    bool
+	actor             string
+	now               int64
 }
 
 // RunDNSBLSweep discovers monitored IPs, verifies provider health, queries DNSBLs,
@@ -387,6 +400,13 @@ func (s *Server) prepareDNSBLSweep(ctx context.Context, targetIP string, allowAu
 	if err != nil {
 		return dnsblSweepState{}, nil, err
 	}
+	var abuseKey string
+	var abuseMin int
+	if as, found, aErr := s.dir.GetAntispamSettings(); aErr == nil && found {
+		applyFallbackDQSKey(providers, as.SpamhausDQSKey)
+		abuseKey = as.AbuseIPDBAPIKey
+		abuseMin = as.AbuseIPDBMinScore
+	}
 	egressIPs, err := s.dir.ListAllEgressIPs()
 	if err != nil {
 		return dnsblSweepState{}, nil, err
@@ -401,8 +421,24 @@ func (s *Server) prepareDNSBLSweep(ctx context.Context, targetIP string, allowAu
 	return dnsblSweepState{
 		cfg: cfg, providers: providers, healthMap: healthMap,
 		egressIPs: egressIPs, alertTargets: alertTargets,
+		abuseIPDBKey: abuseKey, abuseIPDBMinScore: abuseMin,
 		allowAutoPause: allowAutoPause, actor: actor, now: now,
 	}, targets, nil
+}
+
+func applyFallbackDQSKey(providers []directory.DNSBLProvider, dqsKey string) {
+	if strings.TrimSpace(dqsKey) == "" {
+		return
+	}
+	for i := range providers {
+		if providers[i].QueryKey != "" {
+			continue
+		}
+		low := strings.ToLower(strings.TrimSpace(providers[i].Zone))
+		if strings.HasSuffix(low, ".dq.spamhaus.net") || strings.Contains(low, "{key}") {
+			providers[i].QueryKey = dqsKey
+		}
+	}
 }
 
 func (s *Server) resolveDNSBLTargets(ctx context.Context, cfg directory.DNSBLMonitorSettings, egressIPs []directory.EgressIP, servers []directory.Server, targetIP string) []dnsblmon.Target {
@@ -444,14 +480,30 @@ func (s *Server) probeDNSBLProviders(ctx context.Context, cfg directory.DNSBLMon
 
 func (s *Server) executeDNSBLTargets(ctx context.Context, st *dnsblSweepState, targets []dnsblmon.Target, run *directory.DNSBLCheckRun) []dnsblmon.IPCheckResult {
 	timeout := time.Duration(st.cfg.DNSTimeoutSec) * time.Second
+	apiTimeout := min(timeout, 10*time.Second)
 	results := make([]dnsblmon.IPCheckResult, 0, len(targets))
 	for i := range targets {
 		res := dnsblmon.CheckIPAgainstProviders(ctx, s.resolver, targets[i], st.providers, st.healthMap, timeout)
+		if st.abuseIPDBKey != "" {
+			mergeAbuseIPDBResult(ctx, &res, st.abuseIPDBKey, st.abuseIPDBMinScore, apiTimeout)
+		}
 		results = append(results, res)
 		run.IPsChecked++
 		s.applyDNSBLResult(ctx, st, res, run)
 	}
 	return results
+}
+
+func mergeAbuseIPDBResult(ctx context.Context, res *dnsblmon.IPCheckResult, apiKey string, minScore int, timeout time.Duration) {
+	hit, errMsg := dnsblmon.CheckIPAbuseIPDB(ctx, antispam.DefaultAbuseIPDBClient, res.IP, apiKey, minScore, timeout)
+	if errMsg != "" {
+		res.Errors = append(res.Errors, errMsg)
+		return
+	}
+	if hit != nil {
+		res.Hits = append(res.Hits, *hit)
+		res.Status = directory.DNSBLIPStatusListed
+	}
 }
 
 func (s *Server) applyDNSBLResult(ctx context.Context, st *dnsblSweepState, res dnsblmon.IPCheckResult, run *directory.DNSBLCheckRun) {

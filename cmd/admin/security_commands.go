@@ -130,6 +130,9 @@ func runShowAntispam(c *cmdContext) {
 	outf("DMARC Fail Score:    %d (Reject at SMTP: %t)\n", st.DMARCFail, st.DMARCSMTPReject)
 	outf("DNSBL Hit Score:     %d (Zones: %q)\n", st.DNSBLHit, st.Zones)
 	outf("URIBL Hit Score:     %d (Zones: %q)\n", st.URIBLHit, st.URIBLZones)
+	outf("Spamhaus DQS Key:    %s\n", keyStateLabel(st.HasSpamhausDQSKey || st.SpamhausDQSKey != ""))
+	outf("AbuseIPDB:           weight=%d min_score=%d key=%s\n", st.AbuseIPDBHit, st.AbuseIPDBMinScore, keyStateLabel(st.HasAbuseIPDBAPIKey || st.AbuseIPDBAPIKey != ""))
+	outf("VirusTotal:          weight=%d min_malicious=%d key=%s\n", st.VirusTotalHit, st.VirusTotalMinMalicious, keyStateLabel(st.HasVirusTotalAPIKey || st.VirusTotalAPIKey != ""))
 	outf("Bayes Weight:        %d (Probability: %.2f)\n", st.BayesSpam, st.BayesProb)
 	outf("SpamAssassin Weight: %d (Threshold: %.2f)\n", st.SARulesHit, st.SAThreshold)
 	glOn, glErr := c.dir.GetGreylistEnabled()
@@ -161,6 +164,10 @@ func parseAntispamScoreFlag(arg string, st *directory.AntispamSettings) (bool, e
 		{"--dmarc-fail=", &st.DMARCFail},
 		{"--dnsbl-hit=", &st.DNSBLHit},
 		{"--uribl-hit=", &st.URIBLHit},
+		{"--abuseipdb-hit=", &st.AbuseIPDBHit},
+		{"--abuseipdb-min-score=", &st.AbuseIPDBMinScore},
+		{"--virustotal-hit=", &st.VirusTotalHit},
+		{"--virustotal-min-malicious=", &st.VirusTotalMinMalicious},
 		{"--bayes-weight=", &st.BayesSpam},
 		{"--sa-weight=", &st.SARulesHit},
 	}
@@ -206,9 +213,36 @@ func parseAntispamFeatureFlag(arg string, st *directory.AntispamSettings) error 
 		}
 		st.DMARCSMTPReject = *b
 	default:
+		return parseAntispamKeyFlag(arg, st)
+	}
+	return nil
+}
+
+func parseAntispamKeyFlag(arg string, st *directory.AntispamSettings) error {
+	switch {
+	case strings.HasPrefix(arg, "--spamhaus-dqs-key="):
+		st.SpamhausDQSKey = strings.TrimSpace(strings.TrimPrefix(arg, "--spamhaus-dqs-key="))
+	case arg == "--clear-spamhaus-dqs-key":
+		st.SpamhausDQSKey = ""
+	case strings.HasPrefix(arg, "--abuseipdb-key="):
+		st.AbuseIPDBAPIKey = strings.TrimSpace(strings.TrimPrefix(arg, "--abuseipdb-key="))
+	case arg == "--clear-abuseipdb-key":
+		st.AbuseIPDBAPIKey = ""
+	case strings.HasPrefix(arg, "--virustotal-key="):
+		st.VirusTotalAPIKey = strings.TrimSpace(strings.TrimPrefix(arg, "--virustotal-key="))
+	case arg == "--clear-virustotal-key":
+		st.VirusTotalAPIKey = ""
+	default:
 		return fmt.Errorf("unknown option %q", arg)
 	}
 	return nil
+}
+
+func keyStateLabel(set bool) string {
+	if set {
+		return "set"
+	}
+	return "unset"
 }
 
 func defaultAntispamSettings() directory.AntispamSettings {

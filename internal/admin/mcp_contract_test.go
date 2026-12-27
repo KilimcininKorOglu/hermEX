@@ -195,8 +195,8 @@ func truncateDirtyContractTables(t *testing.T, db *sql.DB) {
 	}
 	mustExec(t, db, "SET FOREIGN_KEY_CHECKS=0")
 	for _, tbl := range dirty {
-		if tbl == "phishing_sim_templates" {
-			mustExec(t, db, "DELETE FROM `phishing_sim_templates` WHERE is_builtin = 0")
+		if tbl == "phishing_sim_templates" || tbl == "sensitivity_labels" {
+			mustExec(t, db, "DELETE FROM `"+tbl+"` WHERE is_builtin = 0")
 			continue
 		}
 		mustExec(t, db, "TRUNCATE TABLE `"+tbl+"`")

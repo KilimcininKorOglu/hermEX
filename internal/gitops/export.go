@@ -298,6 +298,8 @@ func antispamToSpec(as directory.AntispamSettings) *AntispamSpec {
 		SARulesHit: as.SARulesHit, Threshold: as.Threshold, Zones: as.Zones,
 		BayesProb: as.BayesProb, SAThreshold: as.SAThreshold, DMARCSMTPReject: as.DMARCSMTPReject,
 		URIBLHit: as.URIBLHit, URIBLZones: as.URIBLZones,
+		AbuseIPDBHit: as.AbuseIPDBHit, AbuseIPDBMinScore: as.AbuseIPDBMinScore,
+		VirusTotalHit: as.VirusTotalHit, VirusTotalMinMalicious: as.VirusTotalMinMalicious,
 	}
 }
 

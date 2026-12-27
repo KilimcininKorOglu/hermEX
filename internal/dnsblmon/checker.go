@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"hermex/internal/antispam"
 	"hermex/internal/directory"
 )
 
@@ -150,15 +151,32 @@ func normalizeTimeout(timeout time.Duration) time.Duration {
 	return timeout
 }
 
+func providerQueryZone(p directory.DNSBLProvider) (queryZone, displayZone string) {
+	return antispam.ApplyDQSKey(p.Zone, p.QueryKey)
+}
+
+func redactProviderErr(err error, key string) string {
+	if err == nil {
+		return ""
+	}
+	return antispam.RedactKey(err.Error(), key)
+}
+
 // CheckProviderHealth validates a DNSBL zone against RFC 5782 §5 test entries:
 // 127.0.0.2 MUST return a valid 127/8 listing and 127.0.0.1 MUST NOT be listed.
 func CheckProviderHealth(ctx context.Context, res Resolver, provider directory.DNSBLProvider, timeout time.Duration) ProviderHealth {
 	now := time.Now().UTC().Unix()
-	h := ProviderHealth{Zone: provider.Zone, Health: directory.DNSBLHealthUnknown, CheckedAt: now}
-	listed, err := probeZone(ctx, res, rfc5782TestListedIP, provider.Zone, timeout)
+	queryZone, displayZone := providerQueryZone(provider)
+	h := ProviderHealth{Zone: displayZone, Health: directory.DNSBLHealthUnknown, CheckedAt: now}
+	if queryZone == "" {
+		h.Health = directory.DNSBLHealthUnhealthy
+		h.Detail = "missing query key or empty zone"
+		return h
+	}
+	listed, err := probeZone(ctx, res, rfc5782TestListedIP, queryZone, timeout)
 	if err != nil {
 		h.Health = directory.DNSBLHealthUnhealthy
-		h.Detail = "test record 127.0.0.2 lookup failed: " + err.Error()
+		h.Detail = "test record 127.0.0.2 lookup failed: " + redactProviderErr(err, provider.QueryKey)
 		return h
 	}
 	if listed.blocked {
@@ -171,14 +189,14 @@ func CheckProviderHealth(ctx context.Context, res Resolver, provider directory.D
 		h.Detail = "RFC 5782 test record 127.0.0.2 is not listed"
 		return h
 	}
-	return verifyUnlistedTestEntry(ctx, res, h, provider.Zone, timeout)
+	return verifyUnlistedTestEntry(ctx, res, h, queryZone, provider.QueryKey, timeout)
 }
 
-func verifyUnlistedTestEntry(ctx context.Context, res Resolver, h ProviderHealth, zone string, timeout time.Duration) ProviderHealth {
-	unlisted, err := probeZone(ctx, res, rfc5782TestUnlistedIP, zone, timeout)
+func verifyUnlistedTestEntry(ctx context.Context, res Resolver, h ProviderHealth, queryZone, secret string, timeout time.Duration) ProviderHealth {
+	unlisted, err := probeZone(ctx, res, rfc5782TestUnlistedIP, queryZone, timeout)
 	if err != nil {
 		h.Health = directory.DNSBLHealthUnhealthy
-		h.Detail = "test record 127.0.0.1 lookup failed: " + err.Error()
+		h.Detail = "test record 127.0.0.1 lookup failed: " + redactProviderErr(err, secret)
 		return h
 	}
 	if unlisted.blocked {
@@ -318,35 +336,50 @@ func runConcurrentZoneQueries(ctx context.Context, res Resolver, ipStr string, p
 }
 
 func querySingleProvider(ctx context.Context, res Resolver, ipStr string, p directory.DNSBLProvider, timeout time.Duration) zoneQueryOutcome {
-	qname, isV6, err := ReverseIPQuery(ipStr, p.Zone)
+	queryZone, displayZone := providerQueryZone(p)
+	if queryZone == "" {
+		return zoneQueryOutcome{skipped: displayZone + ": missing query key"}
+	}
+	qname, isV6, err := ReverseIPQuery(ipStr, queryZone)
 	if err != nil {
-		return zoneQueryOutcome{errMsg: p.Zone + ": " + err.Error()}
+		return zoneQueryOutcome{errMsg: displayZone + ": " + redactProviderErr(err, p.QueryKey)}
 	}
 	if isV6 && !p.IPv6Supported {
-		return zoneQueryOutcome{skipped: p.Zone + ": ipv6 unsupported"}
+		return zoneQueryOutcome{skipped: displayZone + ": ipv6 unsupported"}
 	}
 	ips, err := lookupIPv4(ctx, res, qname, timeout)
 	if err != nil {
 		if isNotFoundErr(err) {
 			return zoneQueryOutcome{}
 		}
-		return zoneQueryOutcome{errMsg: p.Zone + ": " + err.Error()}
+		return zoneQueryOutcome{errMsg: displayZone + ": " + redactProviderErr(err, p.QueryKey)}
 	}
 	classified := classifyLoopbackAnswers(ips, p.ExpectedCodes)
 	if classified.blocked && len(classified.codes) == 0 {
-		return zoneQueryOutcome{skipped: p.Zone + ": query_blocked (" + strings.Join(classified.blockedCodes, ",") + ")"}
+		return zoneQueryOutcome{skipped: displayZone + ": query_blocked (" + strings.Join(classified.blockedCodes, ",") + ")"}
 	}
 	if len(classified.codes) == 0 {
 		return zoneQueryOutcome{}
 	}
 	return zoneQueryOutcome{hit: &directory.DNSBLZoneHit{
-		Zone:       p.Zone,
+		Zone:       displayZone,
 		Name:       p.Name,
 		InfoURL:    p.InfoURL,
 		Codes:      classified.codes,
-		TXTReasons: lookupTXTReasons(ctx, res, qname, timeout),
+		TXTReasons: redactTXTReasons(lookupTXTReasons(ctx, res, qname, timeout), p.QueryKey),
 		Weight:     p.Weight,
 	}}
+}
+
+func redactTXTReasons(reasons []string, secret string) []string {
+	if secret == "" || len(reasons) == 0 {
+		return reasons
+	}
+	out := make([]string, len(reasons))
+	for i := range reasons {
+		out[i] = antispam.RedactKey(reasons[i], secret)
+	}
+	return out
 }
 
 func lookupTXTReasons(ctx context.Context, res Resolver, qname string, timeout time.Duration) []string {

@@ -180,6 +180,11 @@ func (s *Server) antispamPageData(r *http.Request, notice panelNotice) map[strin
 		data["URIBLZones"] = sc.uriblZones
 		data["BayesProb"] = sc.bayesProb
 		data["DMARCSMTPReject"] = sc.dmarcSMTPReject
+		data["HasSpamhausDQSKey"] = sc.hasDQSKey
+		data["HasAbuseIPDBAPIKey"] = sc.hasAbuseIPDBKey
+		data["AbuseIPDBMinScore"] = sc.abuseIPDBMinScore
+		data["HasVirusTotalAPIKey"] = sc.hasVTKey
+		data["VirusTotalMinMalicious"] = sc.vtMinMalicious
 	}
 
 	s.addModelStatus(data)
@@ -197,23 +202,30 @@ func (s *Server) antispamPageData(r *http.Request, notice panelNotice) map[strin
 // antispamScoring is the editable scoring configuration the page renders: the
 // stored row, or the built-in defaults for whatever it does not set.
 type antispamScoring struct {
-	weights         antispam.Weights
-	threshold       int
-	zones           string
-	uriblZones      string
-	bayesProb       float64
-	saThreshold     float64
-	dmarcSMTPReject bool
+	weights           antispam.Weights
+	threshold         int
+	zones             string
+	uriblZones        string
+	bayesProb         float64
+	saThreshold       float64
+	dmarcSMTPReject   bool
+	hasDQSKey         bool
+	hasAbuseIPDBKey   bool
+	abuseIPDBMinScore int
+	hasVTKey          bool
+	vtMinMalicious    int
 }
 
 // scoringSettings reads the stored scoring settings, falling back to the defaults
 // when none has been saved. A failed read returns the defaults with the error.
 func (s *Server) scoringSettings() (antispamScoring, error) {
 	sc := antispamScoring{
-		weights:     antispam.DefaultWeights,
-		threshold:   antispam.DefaultThreshold,
-		bayesProb:   antispam.DefaultBayesProb,
-		saThreshold: antispam.DefaultSAThreshold,
+		weights:           antispam.DefaultWeights,
+		threshold:         antispam.DefaultThreshold,
+		bayesProb:         antispam.DefaultBayesProb,
+		saThreshold:       antispam.DefaultSAThreshold,
+		abuseIPDBMinScore: antispam.DefaultAbuseIPDBMinScore,
+		vtMinMalicious:    antispam.DefaultVTMinMalicious,
 	}
 	st, found, err := s.dir.GetAntispamSettings()
 	if err != nil || !found {
@@ -228,6 +240,15 @@ func (s *Server) scoringSettings() (antispamScoring, error) {
 		sc.saThreshold = st.SAThreshold
 	}
 	sc.dmarcSMTPReject = st.DMARCSMTPReject
+	sc.hasDQSKey = st.HasSpamhausDQSKey || st.SpamhausDQSKey != ""
+	sc.hasAbuseIPDBKey = st.HasAbuseIPDBAPIKey || st.AbuseIPDBAPIKey != ""
+	if st.AbuseIPDBMinScore > 0 {
+		sc.abuseIPDBMinScore = st.AbuseIPDBMinScore
+	}
+	sc.hasVTKey = st.HasVirusTotalAPIKey || st.VirusTotalAPIKey != ""
+	if st.VirusTotalMinMalicious > 0 {
+		sc.vtMinMalicious = st.VirusTotalMinMalicious
+	}
 	return sc, nil
 }
 
@@ -713,7 +734,9 @@ func validBaseURL(s string) bool {
 func weightsFromSettings(st directory.AntispamSettings) antispam.Weights {
 	return antispam.Weights{
 		SPFFail: st.SPFFail, SPFSoftFail: st.SPFSoftFail, DKIMFail: st.DKIMFail, DMARCFail: st.DMARCFail,
-		DNSBLHit: st.DNSBLHit, URIBLHit: st.URIBLHit, BayesSpam: st.BayesSpam, SARulesHit: st.SARulesHit,
+		DNSBLHit: st.DNSBLHit, URIBLHit: st.URIBLHit,
+		AbuseIPDBHit: st.AbuseIPDBHit, VirusTotalHit: st.VirusTotalHit,
+		BayesSpam: st.BayesSpam, SARulesHit: st.SARulesHit,
 	}
 }
 
@@ -723,44 +746,80 @@ func (s *Server) handleUISaveAntispamSettings(w http.ResponseWriter, r *http.Req
 	if _, ok := s.uiAuthorized(w, r); !ok {
 		return
 	}
-	if threshold := formInt(r, "threshold"); threshold < 1 {
-		s.render(w, r, "scoring-panel", s.antispamPageData(r, errorNotice("antispam.thresholdInvalid")))
+	st, errKey := buildAntispamSettingsFromForm(r)
+	if errKey != "" {
+		s.render(w, r, "scoring-panel", s.antispamPageData(r, errorNotice(errKey)))
 		return
 	}
-	bayesProb, saThreshold := formFloat(r, "bayes_prob"), formFloat(r, "sa_threshold")
-	if bayesProb <= 0 || bayesProb > 1 {
-		s.render(w, r, "scoring-panel", s.antispamPageData(r, errorNotice("antispam.bayesProbInvalid")))
-		return
-	}
-	if saThreshold <= 0 {
-		s.render(w, r, "scoring-panel", s.antispamPageData(r, errorNotice("antispam.saThresholdInvalid")))
-		return
-	}
-	st := directory.AntispamSettings{
-		SPFFail:         formInt(r, "spf_fail"),
-		SPFSoftFail:     formInt(r, "spf_softfail"),
-		DKIMFail:        formInt(r, "dkim_fail"),
-		DMARCFail:       formInt(r, "dmarc_fail"),
-		DNSBLHit:        formInt(r, "dnsbl_hit"),
-		URIBLHit:        formInt(r, "uribl_hit"),
-		BayesSpam:       formInt(r, "bayes_spam"),
-		SARulesHit:      formInt(r, "sa_rules_hit"),
-		Threshold:       formInt(r, "threshold"),
-		Zones:           strings.TrimSpace(r.FormValue("zones")),
-		URIBLZones:      strings.TrimSpace(r.FormValue("uribl_zones")),
-		BayesProb:       bayesProb,
-		SAThreshold:     saThreshold,
-		DMARCSMTPReject: r.FormValue("dmarc_smtp_reject") == "1" || r.FormValue("dmarc_smtp_reject") == "on",
-	}
-	if min(st.SPFFail, st.SPFSoftFail, st.DKIMFail, st.DMARCFail, st.DNSBLHit, st.URIBLHit, st.BayesSpam, st.SARulesHit) < 0 {
-		s.render(w, r, "scoring-panel", s.antispamPageData(r, errorNotice("antispam.weightInvalid")))
-		return
+	if cur, found, err := s.dir.GetAntispamSettings(); err == nil && found {
+		applyCommercialAntispamKeys(r, cur, &st)
+	} else {
+		applyCommercialAntispamKeys(r, directory.AntispamSettings{}, &st)
 	}
 	if err := s.dir.SetAntispamSettings(st); err != nil {
 		s.render(w, r, "scoring-panel", s.antispamPageData(r, s.failNotice("antispam.scoringFailed", err)))
 		return
 	}
 	s.render(w, r, "scoring-panel", s.antispamPageData(r, okNotice("antispam.scoringSaved")))
+}
+
+func buildAntispamSettingsFromForm(r *http.Request) (directory.AntispamSettings, string) {
+	if errKey := validateAntispamFormThresholds(r); errKey != "" {
+		return directory.AntispamSettings{}, errKey
+	}
+	st := directory.AntispamSettings{
+		SPFFail: formInt(r, "spf_fail"), SPFSoftFail: formInt(r, "spf_softfail"),
+		DKIMFail: formInt(r, "dkim_fail"), DMARCFail: formInt(r, "dmarc_fail"),
+		DNSBLHit: formInt(r, "dnsbl_hit"), URIBLHit: formInt(r, "uribl_hit"),
+		AbuseIPDBHit: formInt(r, "abuseipdb_hit"), VirusTotalHit: formInt(r, "virustotal_hit"),
+		BayesSpam: formInt(r, "bayes_spam"), SARulesHit: formInt(r, "sa_rules_hit"),
+		Threshold: formInt(r, "threshold"), Zones: strings.TrimSpace(r.FormValue("zones")),
+		URIBLZones: strings.TrimSpace(r.FormValue("uribl_zones")), BayesProb: formFloat(r, "bayes_prob"),
+		SAThreshold: formFloat(r, "sa_threshold"), DMARCSMTPReject: r.FormValue("dmarc_smtp_reject") == "1" || r.FormValue("dmarc_smtp_reject") == "on",
+		AbuseIPDBMinScore: formInt(r, "abuseipdb_min_score"), VirusTotalMinMalicious: formInt(r, "virustotal_min_malicious"),
+	}
+	if hasNegativeAntispamWeight(st) {
+		return directory.AntispamSettings{}, "antispam.weightInvalid"
+	}
+	return st, ""
+}
+
+func validateAntispamFormThresholds(r *http.Request) string {
+	if formInt(r, "threshold") < 1 {
+		return "antispam.thresholdInvalid"
+	}
+	if bayesProb := formFloat(r, "bayes_prob"); bayesProb <= 0 || bayesProb > 1 {
+		return "antispam.bayesProbInvalid"
+	}
+	if formFloat(r, "sa_threshold") <= 0 {
+		return "antispam.saThresholdInvalid"
+	}
+	abuseMin, vtMin := formInt(r, "abuseipdb_min_score"), formInt(r, "virustotal_min_malicious")
+	if abuseMin < 0 || abuseMin > 100 || vtMin < 0 || vtMin > 70 {
+		return "antispam.commercialThresholdInvalid"
+	}
+	return ""
+}
+
+func hasNegativeAntispamWeight(st directory.AntispamSettings) bool {
+	return min(st.SPFFail, st.SPFSoftFail, st.DKIMFail, st.DMARCFail, st.DNSBLHit,
+		st.URIBLHit, st.AbuseIPDBHit, st.VirusTotalHit, st.BayesSpam, st.SARulesHit) < 0
+}
+
+func applyCommercialAntispamKeys(r *http.Request, cur directory.AntispamSettings, dst *directory.AntispamSettings) {
+	dst.SpamhausDQSKey = resolveSecretFormField(r, "spamhaus_dqs_key", "clear_spamhaus_dqs_key", cur.SpamhausDQSKey)
+	dst.AbuseIPDBAPIKey = resolveSecretFormField(r, "abuseipdb_api_key", "clear_abuseipdb_api_key", cur.AbuseIPDBAPIKey)
+	dst.VirusTotalAPIKey = resolveSecretFormField(r, "virustotal_api_key", "clear_virustotal_api_key", cur.VirusTotalAPIKey)
+}
+
+func resolveSecretFormField(r *http.Request, keyField, clearField, existing string) string {
+	if r.FormValue(clearField) == "1" || r.FormValue(clearField) == "on" {
+		return ""
+	}
+	if val := strings.TrimSpace(r.FormValue(keyField)); val != "" {
+		return val
+	}
+	return existing
 }
 
 // formInt reads a non-negative integer form field: 0 when the field is blank, -1

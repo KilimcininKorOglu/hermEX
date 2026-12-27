@@ -668,3 +668,24 @@ func assertStoreAfterApply(t *testing.T, store *memGitOpsStore) {
 		t.Fatalf("second apply without secret_env must preserve existing secret")
 	}
 }
+
+func TestGitOpsApplyAntispamPreservesSecrets(t *testing.T) {
+	store := newMemGitOpsStore()
+	store.hasAntispam = true
+	store.antispam = directory.AntispamSettings{
+		Threshold:        8,
+		SpamhausDQSKey:   "keepDqs",
+		AbuseIPDBAPIKey:  "keepAbuse",
+		VirusTotalAPIKey: "keepVT",
+	}
+	if err := applyAntispam(store, AntispamSpec{Threshold: 12, AbuseIPDBHit: 4, AbuseIPDBMinScore: 80}); err != nil {
+		t.Fatalf("applyAntispam: %v", err)
+	}
+	if store.antispam.SpamhausDQSKey != "keepDqs" || store.antispam.AbuseIPDBAPIKey != "keepAbuse" || store.antispam.VirusTotalAPIKey != "keepVT" {
+		t.Fatalf("applyAntispam wiped encrypted keys: %+v", store.antispam)
+	}
+	spec := antispamToSpec(store.antispam)
+	if spec.Threshold != 12 || spec.AbuseIPDBHit != 4 || spec.AbuseIPDBMinScore != 80 {
+		t.Fatalf("unexpected exported spec: %+v", spec)
+	}
+}

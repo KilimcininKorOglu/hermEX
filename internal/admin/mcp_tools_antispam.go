@@ -24,7 +24,7 @@ func (s *Server) registerAntispamScoringTools(srv *mcp.Server, sess mcpSession) 
 			}
 			return jsonResult(cfg)
 		})
-	mergeSettingsTool(srv, sess, "set_antispam", "Update global antispam scoring settings", s.dir.GetAntispamSettings, s.dir.SetAntispamSettings)
+	addMCPTool(srv, sess, tierSystemWrite, true, "set_antispam", "Update global antispam scoring settings and encrypted commercial reputation API keys", s.mcpSetAntispam)
 	addMCPTool(srv, sess, tierSystemWrite, true, "retrain_bayes", "Trigger Bayesian antispam model retraining",
 		func(_ context.Context, _ mcpEmptyIn) (*mcp.CallToolResult, error) {
 			id, err := s.dir.CreateTask("bayes-retrain", "", sess.auth.Username)
@@ -37,6 +37,78 @@ func (s *Server) registerAntispamScoringTools(srv *mcp.Server, sess mcpSession) 
 	mergeSettingsTool(srv, sess, "set_message_size", "Set maximum inbound/outbound message size", s.dir.GetMessageSizeSettings, s.dir.SetMessageSizeSettings)
 	mergeSettingsTool(srv, sess, "set_inbound_rate", "Configure inbound SMTP rate limiting", s.dir.GetRateLimitSettings, s.dir.SetRateLimitSettings)
 	mergeSettingsTool(srv, sess, "set_outbound_rate", "Configure outbound SMTP rate limiting", s.dir.GetOutboundSettings, s.dir.SetOutboundSettings)
+}
+
+func (s *Server) mcpSetAntispam(_ context.Context, in mcpMapIn) (*mcp.CallToolResult, error) {
+	cur, _, err := s.dir.GetAntispamSettings()
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	rest := withoutKeys(in.Settings,
+		"spamhaus_dqs_key", "clear_spamhaus_dqs_key",
+		"abuseipdb_api_key", "clear_abuseipdb_api_key",
+		"virustotal_api_key", "clear_virustotal_api_key",
+	)
+	if err := mergeJSONInto(rest, &cur); err != nil {
+		return errResult(err.Error()), nil
+	}
+	if err := applyMCPCommercialKeys(in.Settings, &cur); err != nil {
+		return errResult(err.Error()), nil
+	}
+	if err := s.dir.SetAntispamSettings(cur); err != nil {
+		return errResult(err.Error()), nil
+	}
+	cur.HasSpamhausDQSKey = cur.SpamhausDQSKey != ""
+	cur.HasAbuseIPDBAPIKey = cur.AbuseIPDBAPIKey != ""
+	cur.HasVirusTotalAPIKey = cur.VirusTotalAPIKey != ""
+	return jsonResult(cur)
+}
+
+func withoutKeys(src map[string]any, skip ...string) map[string]any {
+	out := make(map[string]any, len(src))
+	skipSet := make(map[string]bool, len(skip))
+	for _, k := range skip {
+		skipSet[k] = true
+	}
+	for k, v := range src {
+		if !skipSet[k] {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+func applyMCPCommercialKeys(m map[string]any, dst *directory.AntispamSettings) error {
+	if err := applyOneMCPSecret(m, "spamhaus_dqs_key", "clear_spamhaus_dqs_key", &dst.SpamhausDQSKey); err != nil {
+		return err
+	}
+	if err := applyOneMCPSecret(m, "abuseipdb_api_key", "clear_abuseipdb_api_key", &dst.AbuseIPDBAPIKey); err != nil {
+		return err
+	}
+	return applyOneMCPSecret(m, "virustotal_api_key", "clear_virustotal_api_key", &dst.VirusTotalAPIKey)
+}
+
+func applyOneMCPSecret(m map[string]any, keyName, clearName string, dst *string) error {
+	if rawClear, ok := m[clearName]; ok {
+		b, okBool := rawClear.(bool)
+		if !okBool {
+			return errSentinel(clearName + " must be a boolean")
+		}
+		if b {
+			*dst = ""
+			return nil
+		}
+	}
+	if rawVal, ok := m[keyName]; ok {
+		s, okStr := rawVal.(string)
+		if !okStr {
+			return errSentinel(keyName + " must be a string")
+		}
+		if trimmed := strings.TrimSpace(s); trimmed != "" {
+			*dst = trimmed
+		}
+	}
+	return nil
 }
 
 func withoutMapKey(src map[string]any, skip string) map[string]any {

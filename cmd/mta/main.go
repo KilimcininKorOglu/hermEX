@@ -1176,14 +1176,20 @@ func antispamConfig(s directory.AntispamSettings) *antispam.Config {
 		Weights: antispam.Weights{
 			SPFFail: s.SPFFail, SPFSoftFail: s.SPFSoftFail, DKIMFail: s.DKIMFail,
 			DMARCFail: s.DMARCFail, DNSBLHit: s.DNSBLHit, URIBLHit: s.URIBLHit,
+			AbuseIPDBHit: s.AbuseIPDBHit, VirusTotalHit: s.VirusTotalHit,
 			BayesSpam: s.BayesSpam, SARulesHit: s.SARulesHit,
 		},
-		Threshold:       s.Threshold,
-		Zones:           antispam.ParseZones(s.Zones),
-		URIBLZones:      antispam.ParseZones(s.URIBLZones),
-		BayesProb:       s.BayesProb,
-		SAThreshold:     s.SAThreshold,
-		DMARCSMTPReject: s.DMARCSMTPReject,
+		Threshold:              s.Threshold,
+		Zones:                  antispam.ParseZones(s.Zones),
+		URIBLZones:             antispam.ParseZones(s.URIBLZones),
+		BayesProb:              s.BayesProb,
+		SAThreshold:            s.SAThreshold,
+		DMARCSMTPReject:        s.DMARCSMTPReject,
+		SpamhausDQSKey:         s.SpamhausDQSKey,
+		AbuseIPDBAPIKey:        s.AbuseIPDBAPIKey,
+		AbuseIPDBMinScore:      s.AbuseIPDBMinScore,
+		VirusTotalAPIKey:       s.VirusTotalAPIKey,
+		VirusTotalMinMalicious: s.VirusTotalMinMalicious,
 	}
 }
 

@@ -43,14 +43,16 @@ type Input struct {
 // Weights assigns each signal's contribution to the spam score. A higher value
 // means more spam suspicion; zero disables that signal's contribution.
 type Weights struct {
-	SPFFail     int
-	SPFSoftFail int
-	DKIMFail    int // no valid DKIM signature on the message
-	DMARCFail   int // DMARC published an enforcing policy and the message did not align
-	DNSBLHit    int // the client IP is listed on a DNS blocklist (added per listing zone)
-	URIBLHit    int // a body URI domain is listed on a URIBL/SURBL zone (added per hit zone)
-	BayesSpam   int // the Bayesian content model is confident the message is spam
-	SARulesHit  int // the SpamAssassin rule subset accumulated enough score (one bounded signal)
+	SPFFail       int
+	SPFSoftFail   int
+	DKIMFail      int // no valid DKIM signature on the message
+	DMARCFail     int // DMARC published an enforcing policy and the message did not align
+	DNSBLHit      int // the client IP is listed on a DNS blocklist (added per listing zone)
+	URIBLHit      int // a body URI domain is listed on a URIBL/SURBL zone (added per hit zone)
+	AbuseIPDBHit  int // the client IP crossed the AbuseIPDB confidence threshold
+	VirusTotalHit int // a URL or attachment hash crossed the VirusTotal malicious threshold
+	BayesSpam     int // the Bayesian content model is confident the message is spam
+	SARulesHit    int // the SpamAssassin rule subset accumulated enough score (one bounded signal)
 }
 
 // DefaultWeights is a conservative starting point; the admin can tune them later.
@@ -112,13 +114,16 @@ type Verdict struct {
 	DMARCSPFAligned  bool
 	// DMARCReports reports that the From domain's record asks for aggregate reports
 	// (it names at least one rua= address).
-	DMARCReports bool
-	DNSBL        []string // the blocklist zones that listed the client IP
-	URIBLMatches []string // body domains that matched a URIBL/SURBL zone
-	BayesProb    float64  // the Bayesian model's spam probability (0..1); 0 when not run
-	SAScore      float64  // the summed score of the SpamAssassin rules that fired; 0 when not run
-	SAHits       []string // the names of the SpamAssassin rules that fired
-	Reasons      []string
+	DMARCReports    bool
+	DNSBL           []string // the blocklist zones that listed the client IP
+	URIBLMatches    []string // body domains that matched a URIBL/SURBL zone
+	AbuseIPDBScore  int      // AbuseIPDB confidence score (0..100) when queried
+	AbuseIPDBListed bool     // true when AbuseIPDB flagged the client IP above threshold
+	VTHits          []string // VirusTotal URL/file hit summaries (host or digest prefix)
+	BayesProb       float64  // the Bayesian model's spam probability (0..1); 0 when not run
+	SAScore         float64  // the summed score of the SpamAssassin rules that fired; 0 when not run
+	SAHits          []string // the names of the SpamAssassin rules that fired
+	Reasons         []string
 }
 
 // DKIMResult is one verified DKIM signature's claiming domain and validity.
@@ -151,9 +156,14 @@ type Config struct {
 	// applied; SAThreshold is the summed SpamAssassin-rule score at or above which the
 	// SA-rules weight is applied. A value <= 0 falls back to the built-in default
 	// (DefaultBayesProb / DefaultSAThreshold), so an unset or partial Config scores as before.
-	BayesProb       float64
-	SAThreshold     float64
-	DMARCSMTPReject bool
+	BayesProb              float64
+	SAThreshold            float64
+	DMARCSMTPReject        bool
+	SpamhausDQSKey         string
+	AbuseIPDBAPIKey        string
+	AbuseIPDBMinScore      int
+	VirusTotalAPIKey       string
+	VirusTotalMinMalicious int
 }
 
 // Scorer computes verdicts. The check functions are injected (New wires the
@@ -164,16 +174,19 @@ type Scorer struct {
 	// refreshed ruleset while Score runs concurrently, without a restart. A nil
 	// model/saRules leaves that signal dormant. Set them via SetConfig, SetModel,
 	// and SetRules.
-	cfg         atomic.Pointer[Config]
-	model       atomic.Pointer[BayesModel]
-	saRules     atomic.Pointer[SARuleSet]
-	access      atomic.Pointer[AccessList]
-	checkSPF    func(ip net.IP, helo, mailFrom string) AuthResult
-	checkDKIM   func(raw []byte) []DKIMResult
-	lookupDMARC func(domain string) (DMARCPolicy, bool)
-	checkDNSBL  func(ip net.IP, zone string) bool
-	checkURIBL  func(raw []byte, zones []string) []string
-	extractText func(raw []byte) string
+	cfg            atomic.Pointer[Config]
+	model          atomic.Pointer[BayesModel]
+	saRules        atomic.Pointer[SARuleSet]
+	access         atomic.Pointer[AccessList]
+	checkSPF       func(ip net.IP, helo, mailFrom string) AuthResult
+	checkDKIM      func(raw []byte) []DKIMResult
+	lookupDMARC    func(domain string) (DMARCPolicy, bool)
+	checkDNSBL     func(ip net.IP, zone string) bool
+	checkURIBL     func(raw []byte, zones []string) []string
+	checkURIBLKey  func(raw []byte, zones []string, dqsKey string) []string
+	checkAbuseIPDB func(ip net.IP, apiKey string, minScore int) (int, bool)
+	checkVT        func(raw []byte, apiKey string, minMalicious int) []string
+	extractText    func(raw []byte) string
 }
 
 // SetConfig installs (or replaces) the weights, threshold, and blocklist zones. It
@@ -207,24 +220,29 @@ func (s *Scorer) Allowlisted(mailFrom, fromDomain string) bool {
 // CheckFuncs lets callers inject custom or offline verification functions into
 // NewWithChecks. A nil field disables that individual signal.
 type CheckFuncs struct {
-	CheckSPF    func(ip net.IP, helo, mailFrom string) AuthResult
-	CheckDKIM   func(raw []byte) []DKIMResult
-	LookupDMARC func(domain string) (DMARCPolicy, bool)
-	CheckDNSBL  func(ip net.IP, zone string) bool
-	CheckURIBL  func(raw []byte, zones []string) []string
+	CheckSPF       func(ip net.IP, helo, mailFrom string) AuthResult
+	CheckDKIM      func(raw []byte) []DKIMResult
+	LookupDMARC    func(domain string) (DMARCPolicy, bool)
+	CheckDNSBL     func(ip net.IP, zone string) bool
+	CheckURIBL     func(raw []byte, zones []string) []string
+	CheckURIBLKey  func(raw []byte, zones []string, dqsKey string) []string
+	CheckAbuseIPDB func(ip net.IP, apiKey string, minScore int) (int, bool)
+	CheckVT        func(raw []byte, apiKey string, minMalicious int) []string
 }
 
-// New returns a Scorer wired to the real SPF, DKIM, DMARC, and DNSBL checks,
-// flagging a message as spam once its score reaches threshold. DNSBL stays
-// dormant until SetConfig supplies zones, Bayesian content scoring until SetModel
-// is called, and SpamAssassin rules until SetRules is called.
+// New returns a Scorer wired to the real SPF, DKIM, DMARC, DNSBL, URIBL,
+// AbuseIPDB, and VirusTotal checks, flagging a message as spam once its score
+// reaches threshold.
 func New(w Weights, threshold int) *Scorer {
 	return NewWithChecks(w, threshold, CheckFuncs{
-		CheckSPF:    realSPF,
-		CheckDKIM:   realDKIM,
-		LookupDMARC: realDMARC,
-		CheckDNSBL:  realDNSBL,
-		CheckURIBL:  realURIBL,
+		CheckSPF:       realSPF,
+		CheckDKIM:      realDKIM,
+		LookupDMARC:    realDMARC,
+		CheckDNSBL:     realDNSBL,
+		CheckURIBL:     realURIBL,
+		CheckURIBLKey:  realURIBLWithKey,
+		CheckAbuseIPDB: realAbuseIPDB,
+		CheckVT:        realVirusTotal,
 	})
 }
 
@@ -232,12 +250,15 @@ func New(w Weights, threshold int) *Scorer {
 // leave that check disabled, enabling deterministic offline simulation without DNS.
 func NewWithChecks(w Weights, threshold int, checks CheckFuncs) *Scorer {
 	s := &Scorer{
-		checkSPF:    checks.CheckSPF,
-		checkDKIM:   checks.CheckDKIM,
-		lookupDMARC: checks.LookupDMARC,
-		checkDNSBL:  checks.CheckDNSBL,
-		checkURIBL:  checks.CheckURIBL,
-		extractText: MessageText,
+		checkSPF:       checks.CheckSPF,
+		checkDKIM:      checks.CheckDKIM,
+		lookupDMARC:    checks.LookupDMARC,
+		checkDNSBL:     checks.CheckDNSBL,
+		checkURIBL:     checks.CheckURIBL,
+		checkURIBLKey:  checks.CheckURIBLKey,
+		checkAbuseIPDB: checks.CheckAbuseIPDB,
+		checkVT:        checks.CheckVT,
+		extractText:    MessageText,
 	}
 	s.cfg.Store(&Config{Weights: w, Threshold: threshold})
 	return s
@@ -255,6 +276,7 @@ func (s *Scorer) Score(in Input) Verdict {
 	s.scoreDMARC(&v, in, cfg, validDKIM)
 	s.scoreDNSBL(&v, in, cfg)
 	s.scoreURIBL(&v, in, cfg)
+	s.scoreCommercialAPIs(&v, in, cfg)
 	s.scoreContent(&v, in, cfg)
 
 	v.Spam = v.Score >= cfg.Threshold
@@ -277,6 +299,12 @@ func (s *Scorer) scoringConfig() *Config {
 	}
 	if out.SAThreshold <= 0 {
 		out.SAThreshold = DefaultSAThreshold
+	}
+	if out.AbuseIPDBMinScore <= 0 {
+		out.AbuseIPDBMinScore = DefaultAbuseIPDBMinScore
+	}
+	if out.VirusTotalMinMalicious <= 0 {
+		out.VirusTotalMinMalicious = DefaultVTMinMalicious
 	}
 	return &out
 }
@@ -407,31 +435,77 @@ func dmarcSampledIn(pct int, raw []byte) bool {
 	return int(h.Sum32()%100) < pct
 }
 
-// scoreDNSBL adds a weight per blocklist zone listing the client address, a
-// strong signal.
+// scoreDNSBL adds a weight per blocklist zone listing the client address,
+// applying Spamhaus DQS key prefixes during lookup while keeping recorded zone
+// names redacted.
 func (s *Scorer) scoreDNSBL(v *Verdict, in Input, cfg *Config) {
 	if s.checkDNSBL == nil || in.ClientIP == nil {
 		return
 	}
 	for _, zone := range cfg.Zones {
-		if s.checkDNSBL(in.ClientIP, zone) {
-			v.DNSBL = append(v.DNSBL, zone)
+		queryZone, displayZone := ApplyDQSKey(zone, cfg.SpamhausDQSKey)
+		if queryZone == "" {
+			continue
+		}
+		if s.checkDNSBL(in.ClientIP, queryZone) {
+			v.DNSBL = append(v.DNSBL, displayZone)
 			v.Score += cfg.Weights.DNSBLHit
-			v.Reasons = append(v.Reasons, "listed on DNSBL "+zone)
+			v.Reasons = append(v.Reasons, "listed on DNSBL "+displayZone)
 		}
 	}
 }
 
 func (s *Scorer) scoreURIBL(v *Verdict, in Input, cfg *Config) {
-	if s.checkURIBL == nil || len(in.Raw) == 0 || len(cfg.URIBLZones) == 0 {
+	if len(in.Raw) == 0 || len(cfg.URIBLZones) == 0 {
 		return
 	}
-	matches := s.checkURIBL(in.Raw, cfg.URIBLZones)
-	for _, m := range matches {
-		v.URIBLMatches = append(v.URIBLMatches, m)
-		v.Score += cfg.Weights.URIBLHit
-		v.Reasons = append(v.Reasons, "listed on URIBL "+m)
+	var matches []string
+	switch {
+	case s.checkURIBLKey != nil && (cfg.SpamhausDQSKey != "" || s.checkURIBL == nil):
+		matches = s.checkURIBLKey(in.Raw, cfg.URIBLZones, cfg.SpamhausDQSKey)
+	case s.checkURIBL != nil:
+		matches = s.checkURIBL(in.Raw, cfg.URIBLZones)
+	default:
+		return
 	}
+	for _, m := range matches {
+		clean := RedactKey(m, cfg.SpamhausDQSKey)
+		v.URIBLMatches = append(v.URIBLMatches, clean)
+		v.Score += cfg.Weights.URIBLHit
+		v.Reasons = append(v.Reasons, "listed on URIBL "+clean)
+	}
+}
+
+func (s *Scorer) scoreCommercialAPIs(v *Verdict, in Input, cfg *Config) {
+	s.scoreAbuseIPDB(v, in, cfg)
+	s.scoreVirusTotal(v, in, cfg)
+}
+
+func (s *Scorer) scoreAbuseIPDB(v *Verdict, in Input, cfg *Config) {
+	if s.checkAbuseIPDB == nil || cfg.AbuseIPDBAPIKey == "" || cfg.Weights.AbuseIPDBHit <= 0 || in.ClientIP == nil {
+		return
+	}
+	score, listed := s.checkAbuseIPDB(in.ClientIP, cfg.AbuseIPDBAPIKey, cfg.AbuseIPDBMinScore)
+	v.AbuseIPDBScore = score
+	if !listed {
+		return
+	}
+	v.AbuseIPDBListed = true
+	v.Score += cfg.Weights.AbuseIPDBHit
+	v.Reasons = append(v.Reasons, fmt.Sprintf("AbuseIPDB score %d", score))
+}
+
+func (s *Scorer) scoreVirusTotal(v *Verdict, in Input, cfg *Config) {
+	if s.checkVT == nil || cfg.VirusTotalAPIKey == "" || cfg.Weights.VirusTotalHit <= 0 || len(in.Raw) == 0 {
+		return
+	}
+	hits := s.checkVT(in.Raw, cfg.VirusTotalAPIKey, cfg.VirusTotalMinMalicious)
+	if len(hits) == 0 {
+		return
+	}
+	v.VTHits = append(v.VTHits, hits...)
+	v.Score += cfg.Weights.VirusTotalHit
+	v.Reasons = append(v.Reasons, "VirusTotal hit: "+strings.Join(hits, ", "))
 }
 
 // scoreContent adds the two content signals: the Bayesian probability, where only

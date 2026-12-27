@@ -39,6 +39,7 @@ type mcpCreateDNSBLProviderIn struct {
 	Weight        *int     `json:"weight,omitempty"`
 	IPv6Supported *bool    `json:"ipv6_supported,omitempty"`
 	ExpectedCodes []string `json:"expected_codes,omitempty"`
+	QueryKey      string   `json:"query_key,omitempty" jsonschema:"optional write-only DQS or commercial DNSBL query key"`
 }
 
 type mcpUpdateDNSBLProviderIn struct {
@@ -50,6 +51,8 @@ type mcpUpdateDNSBLProviderIn struct {
 	Weight        *int     `json:"weight,omitempty"`
 	IPv6Supported *bool    `json:"ipv6_supported,omitempty"`
 	ExpectedCodes []string `json:"expected_codes,omitempty"`
+	QueryKey      *string  `json:"query_key,omitempty" jsonschema:"optional write-only replacement query key"`
+	ClearQueryKey *bool    `json:"clear_query_key,omitempty" jsonschema:"set true to clear the stored query key"`
 }
 
 type mcpRunDNSBLSweepIn struct {
@@ -105,6 +108,8 @@ func (s *Server) registerDNSBLProviderTools(srv *mcp.Server, sess mcpSession) {
 				Weight:        in.Weight,
 				IPv6Supported: in.IPv6Supported,
 				ExpectedCodes: in.ExpectedCodes,
+				QueryKey:      in.QueryKey,
+				ClearQueryKey: in.ClearQueryKey,
 			}
 			return http.MethodPut, fmt.Sprintf("/admin/dnsbl/providers/%d", in.ID), body, nil
 		})

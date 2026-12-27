@@ -113,7 +113,7 @@
 </tr></thead>
 <tbody>
 {{range .Providers}}<tr>
-<td><code>{{.Zone}}</code>{{if .InfoURL}}<br><a href="{{.InfoURL}}" target="_blank" rel="noopener noreferrer"><small>{{t "dnsblMon.delistLink"}}</small></a>{{end}}</td>
+<td><code>{{.Zone}}</code>{{if .HasQueryKey}} <span class="badge">{{t "dnsblMon.keyStored"}}</span>{{end}}{{if .InfoURL}}<br><a href="{{.InfoURL}}" target="_blank" rel="noopener noreferrer"><small>{{t "dnsblMon.delistLink"}}</small></a>{{end}}</td>
 <td>{{.Name}}</td>
 <td>{{.Weight}}</td>
 <td>{{if .IPv6Supported}}{{t "dnsblMon.yes"}}{{else}}{{t "dnsblMon.no"}}{{end}}</td>
@@ -130,6 +130,11 @@
 <form hx-post="/admin/ui/dnsbl-reputation/providers/{{.ID}}/toggle" hx-target="#dnsbl-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
 <input type="hidden" name="enabled" value="{{if .Enabled}}0{{else}}1{{end}}">
 <button type="submit" class="secondary">{{if .Enabled}}{{t "dnsblMon.disable"}}{{else}}{{t "dnsblMon.enable"}}{{end}}</button>
+</form>
+<form hx-post="/admin/ui/dnsbl-reputation/providers/{{.ID}}/key" hx-target="#dnsbl-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="password" name="query_key" value="" autocomplete="new-password" placeholder="{{t "dnsblMon.queryKeyPlaceholder"}}">
+<label class="check"><input type="checkbox" name="clear_query_key" value="1"> {{t "dnsblMon.clearKey"}}</label>
+<button type="submit" class="secondary">{{t "dnsblMon.updateKey"}}</button>
 </form>
 <form hx-post="/admin/ui/dnsbl-reputation/providers/{{.ID}}/delete" hx-target="#dnsbl-panel" hx-swap="outerHTML"
       hx-confirm="{{t "dnsblMon.confirmDeleteProvider" .Zone}}" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
@@ -151,6 +156,7 @@
 <label>{{t "dnsblMon.infoURL"}} <input type="url" name="info_url" placeholder="https://check.spamhaus.org/"></label>
 <label>{{t "dnsblMon.colWeight"}} <input type="number" name="weight" min="1" max="1000" value="100"></label>
 <label>{{t "dnsblMon.expectedCodes"}} <input type="text" name="expected_codes" placeholder="127.0.0.2, 127.0.0.4"></label>
+<label>{{t "dnsblMon.queryKey"}} <input type="password" name="query_key" value="" autocomplete="new-password" placeholder="{{t "dnsblMon.queryKeyPlaceholder"}}"></label>
 <label class="check"><input type="checkbox" name="ipv6_supported" value="1" checked> {{t "dnsblMon.colIPv6"}}</label>
 <label class="check"><input type="checkbox" name="enabled" value="1" checked> {{t "dnsblMon.enabled"}}</label>
 <button type="submit"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "plus"}}"/></svg>{{t "dnsblMon.addProvider"}}</button>

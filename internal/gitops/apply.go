@@ -251,13 +251,25 @@ func applyPolicyResources(store Store, lk *applyLookup, des Manifest, opts Apply
 }
 
 func applyAntispam(store Store, s AntispamSpec) error {
-	return store.SetAntispamSettings(directory.AntispamSettings{
+	cur, found, err := store.GetAntispamSettings()
+	if err != nil {
+		return err
+	}
+	next := directory.AntispamSettings{
 		SPFFail: s.SPFFail, SPFSoftFail: s.SPFSoftFail, DKIMFail: s.DKIMFail,
 		DMARCFail: s.DMARCFail, DNSBLHit: s.DNSBLHit, BayesSpam: s.BayesSpam,
 		SARulesHit: s.SARulesHit, Threshold: s.Threshold, Zones: s.Zones,
 		BayesProb: s.BayesProb, SAThreshold: s.SAThreshold, DMARCSMTPReject: s.DMARCSMTPReject,
 		URIBLHit: s.URIBLHit, URIBLZones: s.URIBLZones,
-	})
+		AbuseIPDBHit: s.AbuseIPDBHit, AbuseIPDBMinScore: s.AbuseIPDBMinScore,
+		VirusTotalHit: s.VirusTotalHit, VirusTotalMinMalicious: s.VirusTotalMinMalicious,
+	}
+	if found {
+		next.SpamhausDQSKey = cur.SpamhausDQSKey
+		next.AbuseIPDBAPIKey = cur.AbuseIPDBAPIKey
+		next.VirusTotalAPIKey = cur.VirusTotalAPIKey
+	}
+	return store.SetAntispamSettings(next)
 }
 
 func applyMRM(store Store, lk *applyLookup, m MRMSpec) error {

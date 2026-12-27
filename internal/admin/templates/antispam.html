@@ -284,6 +284,8 @@
 <tr><td>{{t "antispam.wDMARCFail"}}</td><td><input type="number" name="dmarc_fail" value="{{.Weights.DMARCFail}}" min="0"></td></tr>
 <tr><td>{{t "antispam.wDNSBL"}}</td><td><input type="number" name="dnsbl_hit" value="{{.Weights.DNSBLHit}}" min="0"></td></tr>
 <tr><td>{{t "antispam.wURIBL"}}</td><td><input type="number" name="uribl_hit" value="{{.Weights.URIBLHit}}" min="0"></td></tr>
+<tr><td>{{t "antispam.wAbuseIPDB"}}</td><td><input type="number" name="abuseipdb_hit" value="{{.Weights.AbuseIPDBHit}}" min="0"></td></tr>
+<tr><td>{{t "antispam.wVirusTotal"}}</td><td><input type="number" name="virustotal_hit" value="{{.Weights.VirusTotalHit}}" min="0"></td></tr>
 <tr><td>{{t "antispam.wBayes"}}</td><td><input type="number" name="bayes_spam" value="{{.Weights.BayesSpam}}" min="0"></td></tr>
 <tr><td>{{t "antispam.wSARules"}}</td><td><input type="number" name="sa_rules_hit" value="{{.Weights.SARulesHit}}" min="0"></td></tr>
 </tbody>
@@ -294,6 +296,14 @@
 <label>{{t "antispam.saThreshold"}}{{template "help" "help.antispam.saThreshold"}} <input type="number" name="sa_threshold" value="{{.SAThreshold}}" min="0" step="0.1"></label>
 <label class="full">{{t "antispam.zones"}}{{template "help" "help.antispam.zones"}} <input type="text" name="zones" value="{{.Zones}}"></label>
 <label class="full">{{t "antispam.uriblZones"}}{{template "help" "help.antispam.uriblZones"}} <input type="text" name="uribl_zones" value="{{.URIBLZones}}"></label>
+<label>{{t "antispam.spamhausDQSKey"}} <input type="password" name="spamhaus_dqs_key" value="" autocomplete="new-password"><small>{{if .HasSpamhausDQSKey}}{{t "antispam.keyStored"}}{{else}}{{t "antispam.keyUnset"}}{{end}}</small></label>
+<label class="check"><input type="checkbox" name="clear_spamhaus_dqs_key" value="1"> {{t "antispam.clearKey"}}</label>
+<label>{{t "antispam.abuseIPDBKey"}} <input type="password" name="abuseipdb_api_key" value="" autocomplete="new-password"><small>{{if .HasAbuseIPDBAPIKey}}{{t "antispam.keyStored"}}{{else}}{{t "antispam.keyUnset"}}{{end}}</small></label>
+<label>{{t "antispam.abuseIPDBMinScore"}} <input type="number" name="abuseipdb_min_score" value="{{.AbuseIPDBMinScore}}" min="0" max="100"></label>
+<label class="check"><input type="checkbox" name="clear_abuseipdb_api_key" value="1"> {{t "antispam.clearKey"}}</label>
+<label>{{t "antispam.virusTotalKey"}} <input type="password" name="virustotal_api_key" value="" autocomplete="new-password"><small>{{if .HasVirusTotalAPIKey}}{{t "antispam.keyStored"}}{{else}}{{t "antispam.keyUnset"}}{{end}}</small></label>
+<label>{{t "antispam.virusTotalMinMalicious"}} <input type="number" name="virustotal_min_malicious" value="{{.VirusTotalMinMalicious}}" min="0" max="70"></label>
+<label class="check"><input type="checkbox" name="clear_virustotal_api_key" value="1"> {{t "antispam.clearKey"}}</label>
 <label class="full"><input type="checkbox" name="dmarc_smtp_reject" value="1"{{if .DMARCSMTPReject}} checked{{end}}> {{t "antispam.dmarcSMTPReject"}}</label>
 <p class="hint">{{t "antispam.scoringHint"}}</p>
 <button type="submit">{{t "antispam.saveSettings"}}</button>

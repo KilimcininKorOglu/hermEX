@@ -154,6 +154,7 @@ func (s *Server) handleUICreateDNSBLProvider(w http.ResponseWriter, r *http.Requ
 		IPv6Supported: r.PostFormValue("ipv6_supported") == "1",
 		Enabled:       r.PostFormValue("enabled") == "1",
 		ExpectedCodes: splitCSVTrimmed(r.PostFormValue("expected_codes")),
+		QueryKey:      strings.TrimSpace(r.PostFormValue("query_key")),
 	}
 	if _, err := s.dir.CreateDNSBLProvider(p); err != nil {
 		s.renderDNSBLPanel(w, r, cl.UserID, s.failNotice("dnsblMon.providerSaveFailed", err))
@@ -178,6 +179,29 @@ func (s *Server) handleUIToggleDNSBLProvider(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	cur.Enabled = r.PostFormValue("enabled") == "1"
+	if _, err := s.dir.UpdateDNSBLProvider(cur); err != nil {
+		s.renderDNSBLPanel(w, r, cl.UserID, s.failNotice("dnsblMon.providerSaveFailed", err))
+		return
+	}
+	s.renderDNSBLPanel(w, r, cl.UserID, okNotice("dnsblMon.providerSaved"))
+}
+
+func (s *Server) handleUIUpdateDNSBLProviderKey(w http.ResponseWriter, r *http.Request) {
+	cl, ok := s.uiAuthorized(w, r)
+	if !ok {
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		s.renderDNSBLPanel(w, r, cl.UserID, errorNotice("dnsblMon.invalidProvider"))
+		return
+	}
+	cur, found, err := s.dir.GetDNSBLProvider(id)
+	if err != nil || !found {
+		s.renderDNSBLPanel(w, r, cl.UserID, errorNotice("dnsblMon.invalidProvider"))
+		return
+	}
+	cur.QueryKey = resolveSecretFormField(r, "query_key", "clear_query_key", cur.QueryKey)
 	if _, err := s.dir.UpdateDNSBLProvider(cur); err != nil {
 		s.renderDNSBLPanel(w, r, cl.UserID, s.failNotice("dnsblMon.providerSaveFailed", err))
 		return

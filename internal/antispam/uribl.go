@@ -24,10 +24,18 @@ func defaultURIResolver(ctx context.Context, fqdn string) ([]net.IP, error) {
 }
 
 func realURIBL(raw []byte, zones []string) []string {
-	return checkURIBLZones(raw, zones, defaultURIResolver)
+	return checkURIBLZonesWithKey(raw, zones, "", defaultURIResolver)
+}
+
+func realURIBLWithKey(raw []byte, zones []string, dqsKey string) []string {
+	return checkURIBLZonesWithKey(raw, zones, dqsKey, defaultURIResolver)
 }
 
 func checkURIBLZones(raw []byte, zones []string, lookup URIResolver) []string {
+	return checkURIBLZonesWithKey(raw, zones, "", lookup)
+}
+
+func checkURIBLZonesWithKey(raw []byte, zones []string, dqsKey string, lookup URIResolver) []string {
 	if len(zones) == 0 || lookup == nil {
 		return nil
 	}
@@ -37,12 +45,12 @@ func checkURIBLZones(raw []byte, zones []string, lookup URIResolver) []string {
 	}
 	var hits []string
 	for _, rawZone := range zones {
-		zone := strings.TrimSuffix(strings.TrimSpace(rawZone), ".")
-		if zone == "" {
+		queryZone, displayZone := ApplyDQSKey(rawZone, dqsKey)
+		if queryZone == "" {
 			continue
 		}
-		if dom, listed := firstListedDomain(domains, zone, 0, lookup); listed {
-			hits = append(hits, dom+"@"+zone)
+		if dom, listed := firstListedDomain(domains, queryZone, 0, lookup); listed {
+			hits = append(hits, dom+"@"+displayZone)
 		}
 	}
 	return hits

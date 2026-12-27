@@ -77,6 +77,10 @@ const (
 	wrapFederationSecret        = "federation-shared-secret"
 	wrapFederationPrevSecret    = "federation-prev-shared-secret"
 	wrapFederationEWSCred       = "federation-ews-credential"
+	wrapDNSBLQueryKey           = "dnsbl-provider-query-key"
+	wrapAntispamDQSKey          = "antispam-spamhaus-dqs-key"
+	wrapAntispamAbuseIPDBKey    = "antispam-abuseipdb-api-key"
+	wrapAntispamVirusTotalKey   = "antispam-virustotal-api-key"
 )
 
 // SetKeySecret installs the at-rest wrapping secret for the private keys this
