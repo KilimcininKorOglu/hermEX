@@ -54,24 +54,23 @@ func (v *indexedPageView) window(total int) (from, to int) {
 	return from, min(from+size, total)
 }
 
-// pageFindRoot cuts a FindItem answer to the requested page and sets the
-// paging attributes. Each listing fills exactly one of the item slices, so the
-// same window applies to whichever is set.
+// pageFindRoot slices a FindItem answer sequentially across all item slices
+// to the requested page window and sets the paging attributes.
 func pageFindRoot(root *findItemRoot, view *indexedPageView) {
 	if root.Items == nil {
 		root.Items = &itemsWrap{}
 	}
 	it := root.Items
-	total := len(it.Messages) + len(it.MeetingRequests) + len(it.Tasks) +
-		len(it.CalendarItems) + len(it.Contacts) + len(it.DistributionLists) + len(it.BaseItems)
+	total := countItemsWrap(it)
 	from, to := view.window(total)
-	it.Messages = cut(it.Messages, from, to)
-	it.MeetingRequests = cut(it.MeetingRequests, from, to)
-	it.Tasks = cut(it.Tasks, from, to)
-	it.CalendarItems = cut(it.CalendarItems, from, to)
-	it.Contacts = cut(it.Contacts, from, to)
-	it.DistributionLists = cut(it.DistributionLists, from, to)
-	it.BaseItems = cut(it.BaseItems, from, to)
+	cursor := pageCursor{from: from, to: to}
+	it.Messages = cutWindow(&cursor, it.Messages)
+	it.MeetingRequests = cutWindow(&cursor, it.MeetingRequests)
+	it.Tasks = cutWindow(&cursor, it.Tasks)
+	it.CalendarItems = cutWindow(&cursor, it.CalendarItems)
+	it.Contacts = cutWindow(&cursor, it.Contacts)
+	it.DistributionLists = cutWindow(&cursor, it.DistributionLists)
+	it.BaseItems = cutWindow(&cursor, it.BaseItems)
 	root.TotalItemsInView = total
 	root.IncludesLastItemInRange = to == total
 	if view != nil {
@@ -171,10 +170,24 @@ func clampedPageSize(maxEntries int) int {
 	return maxFindItems
 }
 
-// cut returns s[from:to], or s unchanged when it is empty.
-func cut[T any](s []T, from, to int) []T {
-	if len(s) == 0 {
+type pageCursor struct {
+	pos  int
+	from int
+	to   int
+}
+
+// cutWindow returns the portion of s overlapping [c.from, c.to) starting at
+// c.pos, advancing c.pos by len(s). Empty slices are returned unchanged.
+func cutWindow[T any](c *pageCursor, s []T) []T {
+	n := len(s)
+	if n == 0 {
 		return s
 	}
-	return s[from:to]
+	start := min(max(c.from-c.pos, 0), n)
+	end := min(max(c.to-c.pos, 0), n)
+	c.pos += n
+	if start >= end {
+		return nil
+	}
+	return s[start:end]
 }
