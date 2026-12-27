@@ -324,7 +324,7 @@
       "flag": "Takip için işaretlendi"
     },
     "selectMessage": "Okumak için bir mesaj seçin",
-    "import": ".eml içe aktar",
+    "import": ".eml veya .msg içe aktar",
     "imported": "Mesaj içe aktarıldı",
     "importFailed": "Mesaj içe aktarılamadı",
     "addStar": "Yıldız ekle",
@@ -388,6 +388,7 @@
     "failedToRsvp": "Davete yanıt verilemedi",
     "failedToDownload": "Ek indirilemedi",
     "exportEML": "EML olarak dışa aktar",
+    "exportMSG": "MSG olarak dışa aktar",
     "exportICS": "ICS olarak dışa aktar",
     "print": "Yazdır",
     "downloadAll": "Tümünü indir",

@@ -62,6 +62,12 @@ type mcpExportPSTIn struct {
 	Email string `json:"email"`
 }
 
+type mcpExportMSGIn struct {
+	Email  string `json:"email"`
+	Folder string `json:"folder,omitempty"`
+	UID    uint32 `json:"uid"`
+}
+
 type mcpExportContactsIn struct {
 	Email   string `json:"email"`
 	Format  string `json:"format,omitempty" jsonschema:"vcf (default) or csv"`
@@ -79,7 +85,7 @@ type mcpImportContactsIn struct {
 
 type mcpImportArchiveIn struct {
 	Email         string `json:"email"`
-	DataBase64    string `json:"data_base64" jsonschema:"base64-encoded MBOX or PST archive bytes"`
+	DataBase64    string `json:"data_base64" jsonschema:"base64-encoded MBOX, PST, or MSG bytes"`
 	DefaultFolder string `json:"default_folder,omitempty"`
 	DryRun        bool   `json:"dry_run,omitempty"`
 	SkipDedup     bool   `json:"skip_dedup,omitempty"`
@@ -178,29 +184,15 @@ func (s *Server) registerArchiveAndBulkMCPTools(srv *mcp.Server, sess mcpSession
 			path := "/admin/users/" + pathEscape(email) + "/export-pst"
 			return s.mcpExportArchiveResult(ctx, sess, email, "pst", path)
 		})
+	addMCPTool(srv, sess, tierDomainRead, false, "export_msg",
+		"Export a single mailbox message in Outlook MS-OXMSG (.msg) format as base64",
+		func(ctx context.Context, in mcpExportMSGIn) (*mcp.CallToolResult, error) {
+			return s.mcpExportMSGCall(ctx, sess, in)
+		})
 	addMCPTool(srv, sess, tierDomainRead, false, "export_contacts",
 		"Export a user's personal Contacts folder in vCard (.vcf) or Outlook-compatible CSV (.csv) format as base64",
 		func(ctx context.Context, in mcpExportContactsIn) (*mcp.CallToolResult, error) {
-			email := strings.TrimSpace(in.Email)
-			if email == "" {
-				return errResult("email is required"), nil
-			}
-			ext := "vcf"
-			if strings.EqualFold(strings.TrimSpace(in.Format), "csv") {
-				ext = "csv"
-			}
-			q := url.Values{}
-			if strings.TrimSpace(in.Format) != "" {
-				q.Set("format", strings.TrimSpace(in.Format))
-			}
-			if strings.TrimSpace(in.Version) != "" {
-				q.Set("version", strings.TrimSpace(in.Version))
-			}
-			path := "/admin/users/" + pathEscape(email) + "/export-contacts"
-			if encoded := q.Encode(); encoded != "" {
-				path += "?" + encoded
-			}
-			return s.mcpExportArchiveResult(ctx, sess, email, ext, path)
+			return s.mcpExportContactsCall(ctx, sess, in)
 		})
 	addMCPTool(srv, sess, tierDomainWrite, true, "import_mbox",
 		"Import base64-encoded MBOX messages into a user mailbox",
@@ -211,6 +203,11 @@ func (s *Server) registerArchiveAndBulkMCPTools(srv *mcp.Server, sess mcpSession
 		"Import a base64-encoded PST archive (mail and PIM items) into a user mailbox",
 		func(ctx context.Context, in mcpImportArchiveIn) (*mcp.CallToolResult, error) {
 			return s.mcpImportArchiveCall(ctx, sess, "/admin/migrations/import-pst", "archive.pst", in)
+		})
+	addMCPTool(srv, sess, tierDomainWrite, true, "import_msg",
+		"Import a base64-encoded Outlook .msg (MS-OXMSG) message into a user mailbox",
+		func(ctx context.Context, in mcpImportArchiveIn) (*mcp.CallToolResult, error) {
+			return s.mcpImportArchiveCall(ctx, sess, "/admin/migrations/import-msg", "message.msg", in)
 		})
 	addMCPTool(srv, sess, tierDomainWrite, true, "import_contacts",
 		"Import base64-encoded vCard (.vcf) or CSV contacts into a user's Contacts folder",
@@ -344,4 +341,41 @@ func (s *Server) callAPIMultipart(ctx context.Context, sess mcpSession, path, fi
 	rec := httptest.NewRecorder()
 	s.apiMux.ServeHTTP(rec, req)
 	return rec.Code, rec.Body.Bytes(), nil
+}
+
+func (s *Server) mcpExportMSGCall(ctx context.Context, sess mcpSession, in mcpExportMSGIn) (*mcp.CallToolResult, error) {
+	email := strings.TrimSpace(in.Email)
+	if email == "" || in.UID == 0 {
+		return errResult("email and positive uid are required"), nil
+	}
+	q := url.Values{}
+	q.Set("uid", fmt.Sprintf("%d", in.UID))
+	if strings.TrimSpace(in.Folder) != "" {
+		q.Set("folder", strings.TrimSpace(in.Folder))
+	}
+	path := "/admin/users/" + pathEscape(email) + "/export-msg?" + q.Encode()
+	return s.mcpExportArchiveResult(ctx, sess, email, "msg", path)
+}
+
+func (s *Server) mcpExportContactsCall(ctx context.Context, sess mcpSession, in mcpExportContactsIn) (*mcp.CallToolResult, error) {
+	email := strings.TrimSpace(in.Email)
+	if email == "" {
+		return errResult("email is required"), nil
+	}
+	ext := "vcf"
+	if strings.EqualFold(strings.TrimSpace(in.Format), "csv") {
+		ext = "csv"
+	}
+	q := url.Values{}
+	if strings.TrimSpace(in.Format) != "" {
+		q.Set("format", strings.TrimSpace(in.Format))
+	}
+	if strings.TrimSpace(in.Version) != "" {
+		q.Set("version", strings.TrimSpace(in.Version))
+	}
+	path := "/admin/users/" + pathEscape(email) + "/export-contacts"
+	if encoded := q.Encode(); encoded != "" {
+		path += "?" + encoded
+	}
+	return s.mcpExportArchiveResult(ctx, sess, email, ext, path)
 }

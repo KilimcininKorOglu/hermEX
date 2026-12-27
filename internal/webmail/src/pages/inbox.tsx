@@ -487,7 +487,7 @@ function FolderActions({
       <input
         ref={importInputRef}
         type="file"
-        accept=".eml,message/rfc822"
+        accept=".eml,.msg,message/rfc822,application/vnd.ms-outlook"
         className="hidden"
         onChange={(e) => {
           const file = e.target.files?.[0]
@@ -1102,7 +1102,8 @@ export function InboxPage({ folder = "inbox" }: InboxPageProps) {
     try {
       const dataUrl = await readDataUrl(file)
       const base64 = dataUrl.split(",")[1] ?? ""
-      await api.importEml(base64, folder === "starred" ? "inbox" : folder)
+      const format = file.name.toLowerCase().endsWith(".msg") ? "msg" : undefined
+      await api.importEml(base64, folder === "starred" ? "inbox" : folder, format)
       refreshInbox()
       toast.success(t("inbox.imported"))
     } catch {

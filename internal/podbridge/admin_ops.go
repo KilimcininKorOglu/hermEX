@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"hermex/internal/atomicfile"
@@ -18,6 +19,7 @@ import (
 	"hermex/internal/mapi"
 	"hermex/internal/mbox"
 	"hermex/internal/objectstore"
+	"hermex/internal/oxmsg"
 	"hermex/internal/pst"
 	"hermex/internal/ruleconv"
 )
@@ -693,22 +695,62 @@ func (h *Handler) writeAdminExportPayload(w http.ResponseWriter, st *objectstore
 		if _, err := pst.ExportMailbox(st, w); err != nil {
 			h.closeLogged(st, "podbridge.export_pst.fail", err.Error())
 		}
+	case "msg":
+		h.writeAdminExportMSG(w, st, req)
 	case contactio.FormatVCF, contactio.FormatCSV:
-		res, cErr := contactio.Export(st, req.Format, req.Version)
-		if cErr != nil {
-			http.Error(w, cErr.Error(), http.StatusBadRequest)
-			return
-		}
-		w.Header().Set("Content-Type", res.ContentType)
-		if _, wErr := w.Write(res.Data); wErr != nil {
-			h.closeLogged(st, "podbridge.export_contacts.fail", wErr.Error())
-		}
+		h.writeAdminExportContacts(w, st, req)
 	default:
 		w.Header().Set("Content-Type", "application/mbox; charset=utf-8")
 		if err := exportFilteredMBOX(st, req.Folder, w); err != nil {
 			h.closeLogged(st, "podbridge.export_mbox.fail", err.Error())
 		}
 	}
+}
+
+func (h *Handler) writeAdminExportMSG(w http.ResponseWriter, st *objectstore.Store, req ExportParams) {
+	fid, err := resolveExportFolderID(st, req.Folder)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	raw, err := oxmsg.ExportStoreMessage(st, fid, req.UID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "application/vnd.ms-outlook")
+	if _, wErr := w.Write(raw); wErr != nil {
+		h.closeLogged(st, "podbridge.export_msg.fail", wErr.Error())
+	}
+}
+
+func (h *Handler) writeAdminExportContacts(w http.ResponseWriter, st *objectstore.Store, req ExportParams) {
+	res, cErr := contactio.Export(st, req.Format, req.Version)
+	if cErr != nil {
+		http.Error(w, cErr.Error(), http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", res.ContentType)
+	if _, wErr := w.Write(res.Data); wErr != nil {
+		h.closeLogged(st, "podbridge.export_contacts.fail", wErr.Error())
+	}
+}
+
+func resolveExportFolderID(st *objectstore.Store, folder string) (int64, error) {
+	trimmed := strings.TrimSpace(folder)
+	if trimmed == "" {
+		return int64(mapi.PrivateFIDInbox), nil
+	}
+	folders, err := st.ListFolders()
+	if err != nil {
+		return 0, err
+	}
+	for _, f := range folders {
+		if strings.EqualFold(f.DisplayName, trimmed) {
+			return f.ID, nil
+		}
+	}
+	return 0, fmt.Errorf("folder %q not found", trimmed)
 }
 
 func exportFilteredMBOX(st *objectstore.Store, folder string, w io.Writer) error {
@@ -746,19 +788,28 @@ func (h *Handler) handleAdminImport(w http.ResponseWriter, r *http.Request) {
 	dryRun := q.Get("dry_run") == "1"
 	skipDedup := q.Get("skip_dedup") == "1"
 	format := q.Get("format")
-	if format == contactio.FormatVCF || format == contactio.FormatCSV {
+	switch format {
+	case contactio.FormatVCF, contactio.FormatCSV:
 		h.handleAdminContactsImport(w, r, st, format, dryRun)
+	case "pst":
+		h.handleAdminPSTImport(w, r, st, dryRun, skipDedup)
+	case "msg":
+		h.handleAdminMSGImport(w, r, st, dryRun, skipDedup)
+	default:
+		h.handleAdminMBOXImport(w, r, st, dryRun, skipDedup)
+	}
+}
+
+func (h *Handler) handleAdminPSTImport(w http.ResponseWriter, r *http.Request, st *objectstore.Store, dryRun, skipDedup bool) {
+	stats, pErr := h.importPSTFromBody(st, r.Body, dryRun, skipDedup)
+	if pErr != nil {
+		http.Error(w, pErr.Error(), http.StatusBadRequest)
 		return
 	}
-	if format == "pst" {
-		stats, pErr := h.importPSTFromBody(st, r.Body, dryRun, skipDedup)
-		if pErr != nil {
-			http.Error(w, pErr.Error(), http.StatusBadRequest)
-			return
-		}
-		writeJSONResp(w, stats)
-		return
-	}
+	writeJSONResp(w, stats)
+}
+
+func (h *Handler) handleAdminMBOXImport(w http.ResponseWriter, r *http.Request, st *objectstore.Store, dryRun, skipDedup bool) {
 	stats, mErr := mbox.Import(st, 0, r.Body, mbox.ImportOptions{DryRun: dryRun, SkipDedup: skipDedup})
 	if mErr != nil {
 		http.Error(w, mErr.Error(), http.StatusBadRequest)
@@ -766,6 +817,34 @@ func (h *Handler) handleAdminImport(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSONResp(w, ArchiveImportStats{
 		Folders: int(stats.Folders), Total: int(stats.Total), Copied: int(stats.Copied),
+		Skipped: int(stats.Skipped), Failed: int(stats.Failed),
+	})
+}
+
+func (h *Handler) handleAdminMSGImport(w http.ResponseWriter, r *http.Request, st *objectstore.Store, dryRun, skipDedup bool) {
+	raw, rErr := io.ReadAll(io.LimitReader(r.Body, (32<<20)+1))
+	if rErr != nil {
+		http.Error(w, rErr.Error(), http.StatusBadRequest)
+		return
+	}
+	if len(raw) > 32<<20 {
+		http.Error(w, "msg upload exceeds 32 MiB limit", http.StatusRequestEntityTooLarge)
+		return
+	}
+	var defFID int64
+	if rawFID := strings.TrimSpace(r.URL.Query().Get("default_folder")); rawFID != "" {
+		parsed, pErr := strconv.ParseInt(rawFID, 10, 64)
+		if pErr == nil && parsed > 0 {
+			defFID = parsed
+		}
+	}
+	stats, mErr := oxmsg.ImportStoreMessage(st, defFID, raw, oxmsg.ImportOptions{DryRun: dryRun, SkipDedup: skipDedup})
+	if mErr != nil {
+		http.Error(w, mErr.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSONResp(w, ArchiveImportStats{
+		Folders: 1, Total: int(stats.Total), Copied: int(stats.Copied),
 		Skipped: int(stats.Skipped), Failed: int(stats.Failed),
 	})
 }

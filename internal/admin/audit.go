@@ -151,6 +151,7 @@ func isSensitiveExportPath(p string) bool {
 	}
 	return strings.HasSuffix(p, "/export-mbox") ||
 		strings.HasSuffix(p, "/export-pst") ||
+		strings.HasSuffix(p, "/export-msg") ||
 		strings.HasSuffix(p, "/export-contacts") ||
 		p == "/admin/ui/migration/export" ||
 		p == "/admin/ui/migration/export-contacts" ||

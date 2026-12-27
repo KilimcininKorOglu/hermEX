@@ -171,6 +171,15 @@
 <label class="check"><input type="checkbox" name="dry_run" value="1"> {{t "migration.dryRun"}}</label>
 <button type="submit">{{t "migration.importPST"}}</button>
 </form>
+<form class="form-grid" hx-post="/admin/ui/migration/import-msg" hx-encoding="multipart/form-data" hx-target="#migration-archive-result" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "migration.targetUser"}}
+<select name="email" required>
+{{range .Users}}<option value="{{.Username}}">{{.Username}}</option>{{end}}
+</select></label>
+<label>{{t "migration.msgFile"}} ({{.MaxUploadMB}} MB) <input type="file" name="file" accept=".msg,application/vnd.ms-outlook" required></label>
+<label class="check"><input type="checkbox" name="dry_run" value="1"> {{t "migration.dryRun"}}</label>
+<button type="submit">{{t "migration.importMSG"}}</button>
+</form>
 </section>
 
 <section class="card">

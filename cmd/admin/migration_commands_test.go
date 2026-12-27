@@ -23,6 +23,8 @@ func TestCLIMigrationCommandsRegistered(t *testing.T) {
 		"import-mbox",
 		"export-pst",
 		"import-pst",
+		"export-msg",
+		"import-msg",
 		"export-contacts",
 		"import-contacts",
 		"bulk-create-users",
@@ -93,6 +95,7 @@ func verifyCLIArchiveRoundtrip(t *testing.T, env *cliTestEnv, tmp string) {
 	assertContainsAll(t, "import-mbox", impMbox, "copied=1")
 	impPST := runCLICmd(t, env, "import-pst", "dst@migrcli.test", pstPath, "--skip-dedup")
 	assertContainsAll(t, "import-pst", impPST, "copied=1")
+	verifyCLIMSGRoundtrip(t, env, tmp)
 
 	vcfIn := filepath.Join(tmp, "contacts.vcf")
 	if err := os.WriteFile(vcfIn, []byte("BEGIN:VCARD\r\nVERSION:4.0\r\nFN:CLI Contact\r\nEMAIL:cli@migrcli.test\r\nUID:cli-c-1\r\nEND:VCARD\r\n"), 0o600); err != nil {
@@ -106,9 +109,9 @@ func verifyCLIArchiveRoundtrip(t *testing.T, env *cliTestEnv, tmp string) {
 	impDstC := runCLICmd(t, env, "import-contacts", "dst@migrcli.test", csvOut)
 	assertContainsAll(t, "import-contacts csv", impDstC, "format=csv", "created=1")
 
-	uDst, _, err := env.dir.GetUser("dst@migrcli.test")
-	if err != nil {
-		t.Fatalf("GetUser dst: %v", err)
+	uDst, found, err := env.dir.GetUser("dst@migrcli.test")
+	if err != nil || !found {
+		t.Fatalf("GetUser dst: found=%t err=%v", found, err)
 	}
 	stDst, err := objectstore.OpenExisting(uDst.Maildir)
 	if err != nil {
@@ -118,9 +121,22 @@ func verifyCLIArchiveRoundtrip(t *testing.T, env *cliTestEnv, tmp string) {
 	if cErr := stDst.Close(); cErr != nil {
 		t.Errorf("close dst store: %v", cErr)
 	}
-	if lErr != nil || len(msgs) != 2 {
-		t.Fatalf("dst inbox messages = %d err=%v, want 2", len(msgs), lErr)
+	if lErr != nil || len(msgs) != 3 {
+		t.Fatalf("dst inbox messages = %d err=%v, want 3", len(msgs), lErr)
 	}
+}
+
+func verifyCLIMSGRoundtrip(t *testing.T, env *cliTestEnv, tmp string) {
+	t.Helper()
+	msgPath := filepath.Join(tmp, "out.msg")
+	expMSG := runCLICmd(t, env, "export-msg", "src@migrcli.test", "Inbox", "1", msgPath)
+	assertContainsAll(t, "export-msg", expMSG, msgPath)
+	dedupMSG := runCLICmd(t, env, "import-msg", "dst@migrcli.test", msgPath, "--folder=Inbox", "--dry-run")
+	assertContainsAll(t, "import-msg dry-run dedup", dedupMSG, "skipped=1")
+	dryMSG := runCLICmd(t, env, "import-msg", "dst@migrcli.test", msgPath, "--folder=Inbox", "--dry-run", "--skip-dedup")
+	assertContainsAll(t, "import-msg dry-run skip-dedup", dryMSG, "copied=1")
+	impMSG := runCLICmd(t, env, "import-msg", "dst@migrcli.test", msgPath, "--folder=Inbox", "--skip-dedup")
+	assertContainsAll(t, "import-msg", impMSG, "copied=1")
 }
 
 func verifyCLIBulkCSVAndJobs(t *testing.T, env *cliTestEnv, tmp string) {

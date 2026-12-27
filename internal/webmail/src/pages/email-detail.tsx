@@ -20,6 +20,7 @@ import {
   HelpCircle,
   Paperclip,
   Download,
+  FileDown,
   CalendarArrowDown,
   Printer,
   Code,
@@ -929,6 +930,9 @@ function useMessageActions(email: EmailDetail | null, setEmail: (email: EmailDet
   const exportEML = () => run("emailDetail.exportFailed", (m) =>
     downloadBlob(api.withOwner(`/api/v1/mail/export?id=${encodeURIComponent(m.id)}`), (m.subject || "message") + ".eml"))
 
+  const exportMSG = () => run("emailDetail.exportFailed", (m) =>
+    downloadBlob(api.withOwner(`/api/v1/mail/export?id=${encodeURIComponent(m.id)}&format=msg`), (m.subject || "message") + ".msg"))
+
   // exportICS downloads the message's embedded meeting invite as an .ics file
   // (reference mail "Export as" ICS). Only offered when the message is an
   // invite; the backend serves the calendar part verbatim to keep the iTIP
@@ -1007,7 +1011,7 @@ function useMessageActions(email: EmailDetail | null, setEmail: (email: EmailDet
   return {
     handleDelete, handleRecall, handleRecover, handleSnooze, handleUnsnooze,
     handleReply, handleReplyAll, handleForward, handleMarkUnread,
-    handleFollowup, addLabel, removeLabel, exportEML, exportICS, handleMove, handleCopy,
+    handleFollowup, addLabel, removeLabel, exportEML, exportMSG, exportICS, handleMove, handleCopy,
     handleMoveToOnlineArchive, handleSetRetention, handleReportPhishing, handleReportSpam, handleReportNotSpam, copyAddr, copyAddrs,
   }
 }
@@ -1357,9 +1361,14 @@ function SecondaryActions({ email, actions, prefs, hasInvite, onItemData, onOpen
         </IconAction>
       )}
       {(!email.irm?.protected || email.irm.isOwner || email.irm.exportAllowed) && (
-        <IconAction title={t("emailDetail.exportEML")} onClick={actions.exportEML}>
-          <Download className="h-5 w-5" />
-        </IconAction>
+        <>
+          <IconAction title={t("emailDetail.exportEML")} onClick={actions.exportEML}>
+            <Download className="h-5 w-5" />
+          </IconAction>
+          <IconAction title={t("emailDetail.exportMSG")} onClick={actions.exportMSG}>
+            <FileDown className="h-5 w-5" />
+          </IconAction>
+        </>
       )}
       {hasInvite && (
         <IconAction title={t("emailDetail.exportICS")} onClick={actions.exportICS}>

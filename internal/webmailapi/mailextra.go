@@ -24,6 +24,7 @@ import (
 	"hermex/internal/mime"
 	"hermex/internal/mta"
 	"hermex/internal/objectstore"
+	"hermex/internal/oxmsg"
 )
 
 // safeAttachmentName reduces a sender-supplied attachment filename to something
@@ -215,8 +216,13 @@ func isAttachmentPart(p *mime.Part) bool {
 	return p.Disposition == "attachment" || name != ""
 }
 
-// handleExport serves a message as a downloadable .eml file.
+// handleExport serves a message as a downloadable .eml (default) or .msg file.
 func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
+	format, ok := parseExportFormat(r.URL.Query().Get("format"))
+	if !ok {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unsupported export format"})
+		return
+	}
 	msgID := r.URL.Query().Get("id")
 	mb, fid, uid, ok := s.locateMailbox(w, r, msgID, accessRead)
 	if !ok {
@@ -231,15 +237,42 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 	if !s.checkMessageIRMForHTTP(w, r, mb.st, fid, uid, raw, irm.ActionExport) {
 		return
 	}
+	payload, ct, filename, err := formatExportPayload(raw, format)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not export message"})
+		return
+	}
 	s.recordMailboxAction(r, mb, directory.MailboxAuditActionExport, map[string]any{
 		"message_id": msgID,
 		"folder":     slugOf(fid),
-		"format":     "eml",
+		"format":     format,
 	})
-	w.Header().Set("Content-Type", "message/rfc822")
-	w.Header().Set("Content-Disposition", "attachment; filename=\"message.eml\"")
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
 	// #nosec G705 -- the daemon stamps X-Content-Type-Options: nosniff and the Content-Type is set explicitly, so the bytes are never interpreted as a document
-	writeBody(w, raw)
+	writeBody(w, payload)
+}
+
+func parseExportFormat(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "eml":
+		return "eml", true
+	case "msg":
+		return "msg", true
+	default:
+		return "", false
+	}
+}
+
+func formatExportPayload(raw []byte, format string) (payload []byte, ct, filename string, err error) {
+	if format == "msg" {
+		out, mErr := oxmsg.ExportMessage(raw)
+		if mErr != nil {
+			return nil, "", "", mErr
+		}
+		return out, "application/vnd.ms-outlook", "message.msg", nil
+	}
+	return raw, "message/rfc822", "message.eml", nil
 }
 
 // maxBulkExport caps a bulk EML export so one request cannot stream an unbounded zip.
@@ -877,27 +910,12 @@ type searchFolder struct {
 	fid  int64
 }
 
-// handleImport stores an uploaded .eml (base64) into a folder of the caller's
+// handleImport stores an uploaded .eml or .msg (base64) into a folder of the caller's
 // OWN mailbox (default Inbox), the same way AppendMessage imports delivered mail.
 // Importing into a shared mailbox is not supported (mirrors webmail).
 func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) {
-	// A tighter cap than the shared one, sharing its overflow state so an oversized
-	// upload is still answered 413 rather than "malformed".
 	if state := bodyState(r); state != nil {
 		r.Body = boundedBody(w, r.Body, maxImportBytes, state)
-	}
-	var req struct {
-		File   string `json:"file"` // base64-encoded .eml
-		Folder string `json:"folder"`
-	}
-	if err := decodeJSON(r, &req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "upload too large or malformed"})
-		return
-	}
-	raw, ok := decodeImportedEML(req.File)
-	if !ok {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "choose a valid .eml file"})
-		return
 	}
 	mb, ok := s.openMailbox(w, r)
 	if !ok {
@@ -908,7 +926,24 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "import into a shared mailbox is not supported"})
 		return
 	}
-	folder := req.Folder
+	var req struct {
+		File   string `json:"file"` // base64-encoded .eml or .msg
+		Folder string `json:"folder"`
+		Format string `json:"format"` // optional "eml" or "msg"
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "upload too large or malformed"})
+		return
+	}
+	raw, format, errMsg := decodeAndConvertImport(req.File, req.Format)
+	if errMsg != "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": errMsg})
+		return
+	}
+	s.finishHandleImport(w, r, mb, req.Folder, raw, format)
+}
+
+func (s *Server) finishHandleImport(w http.ResponseWriter, r *http.Request, mb *mailboxCtx, folder string, raw []byte, format string) {
 	if folder == "" {
 		folder = "inbox"
 	}
@@ -925,7 +960,29 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not import message"})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"uid": info.UID, "folder": folder})
+	writeJSON(w, http.StatusOK, map[string]any{"uid": info.UID, "folder": folder, "format": format})
+}
+
+func decodeAndConvertImport(file, hint string) ([]byte, string, string) {
+	format, ok := parseExportFormat(hint)
+	if !ok {
+		return nil, "", "unsupported import format"
+	}
+	raw, ok := decodeImportedEML(file)
+	if !ok {
+		if format == "msg" {
+			return nil, "", "choose a valid .msg file"
+		}
+		return nil, "", "choose a valid .eml file"
+	}
+	if format == "msg" || (strings.TrimSpace(hint) == "" && oxmsg.IsMSG(raw)) {
+		eml, err := oxmsg.ParseToEML(raw)
+		if err != nil {
+			return nil, "", "choose a valid .msg file"
+		}
+		return eml, "msg", ""
+	}
+	return raw, "eml", ""
 }
 
 // admitImport reports whether raw may enter st: the mailbox must be under its

@@ -15,12 +15,13 @@ import (
 	"hermex/internal/contactio"
 )
 
-// ExportParams selects the remote user mailbox format and optional folder.
+// ExportParams selects the remote user mailbox format and optional folder/message.
 type ExportParams struct {
 	Email   string `json:"email"`
 	Maildir string `json:"maildir"`
-	Format  string `json:"format"` // "mbox" | "pst" | "vcf" | "csv"
+	Format  string `json:"format"` // "mbox" | "pst" | "msg" | "vcf" | "csv"
 	Folder  string `json:"folder,omitempty"`
+	UID     uint32 `json:"uid,omitempty"`
 	Version string `json:"version,omitempty"`
 }
 
@@ -28,7 +29,7 @@ type ExportParams struct {
 type ImportParams struct {
 	Email           string
 	Maildir         string
-	Format          string // "mbox" | "pst" | "vcf" | "csv"
+	Format          string // "mbox" | "pst" | "msg" | "vcf" | "csv"
 	Filename        string
 	DefaultFolder   int64
 	DryRun          bool

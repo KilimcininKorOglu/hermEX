@@ -2054,23 +2054,7 @@ func (e *contractEnv) runMigrationToolContracts() {
 	e.callOK("cancel_migration", map[string]any{"id": mvJob.ID})
 	e.callOK("delete_server", map[string]any{"id": 9})
 
-	mboxRaw := e.callOK("export_mbox", map[string]any{"email": "alice@contract.test"})
-	var mboxOut struct {
-		DataBase64 string `json:"data_base64"`
-	}
-	if err := json.Unmarshal([]byte(mboxRaw), &mboxOut); err != nil {
-		e.t.Fatalf("export_mbox parse: err=%v body=%s", err, mboxRaw)
-	}
-	e.callOK("import_mbox", map[string]any{"email": "alice@contract.test", "data_base64": mboxOut.DataBase64, "dry_run": true})
-
-	pstRaw := e.callOK("export_pst", map[string]any{"email": "alice@contract.test"})
-	var pstOut struct {
-		DataBase64 string `json:"data_base64"`
-	}
-	if err := json.Unmarshal([]byte(pstRaw), &pstOut); err != nil || pstOut.DataBase64 == "" {
-		e.t.Fatalf("export_pst parse: err=%v body=%s", err, pstRaw)
-	}
-	e.callOK("import_pst", map[string]any{"email": "alice@contract.test", "data_base64": pstOut.DataBase64, "dry_run": true})
+	e.runArchiveToolContracts()
 
 	contactsVCard := base64.StdEncoding.EncodeToString([]byte("BEGIN:VCARD\r\nVERSION:4.0\r\nFN:MCP Contact\r\nEMAIL:mcp@contract.test\r\nEND:VCARD\r\n"))
 	e.callOK("import_contacts", map[string]any{
@@ -2089,6 +2073,36 @@ func (e *contractEnv) runMigrationToolContracts() {
 	e.callOK("bulk_create_aliases", map[string]any{"csv": "alias,main\nbulka@contract.test,alice@contract.test\n", "dry_run": true})
 
 	e.runCloudMigrationMCPContracts()
+}
+
+func (e *contractEnv) runArchiveToolContracts() {
+	e.t.Helper()
+	mboxRaw := e.callOK("export_mbox", map[string]any{"email": "alice@contract.test"})
+	var mboxOut struct {
+		DataBase64 string `json:"data_base64"`
+	}
+	if err := json.Unmarshal([]byte(mboxRaw), &mboxOut); err != nil {
+		e.t.Fatalf("export_mbox parse: err=%v body=%s", err, mboxRaw)
+	}
+	e.callOK("import_mbox", map[string]any{"email": "alice@contract.test", "data_base64": mboxOut.DataBase64, "dry_run": true})
+
+	pstRaw := e.callOK("export_pst", map[string]any{"email": "alice@contract.test"})
+	var pstOut struct {
+		DataBase64 string `json:"data_base64"`
+	}
+	if err := json.Unmarshal([]byte(pstRaw), &pstOut); err != nil || pstOut.DataBase64 == "" {
+		e.t.Fatalf("export_pst parse: err=%v body=%s", err, pstRaw)
+	}
+	e.callOK("import_pst", map[string]any{"email": "alice@contract.test", "data_base64": pstOut.DataBase64, "dry_run": true})
+
+	msgRaw := e.callOK("export_msg", map[string]any{"email": "alice@contract.test", "folder": "Inbox", "uid": 1})
+	var msgOut struct {
+		DataBase64 string `json:"data_base64"`
+	}
+	if err := json.Unmarshal([]byte(msgRaw), &msgOut); err != nil || msgOut.DataBase64 == "" {
+		e.t.Fatalf("export_msg parse: err=%v body=%s", err, msgRaw)
+	}
+	e.callOK("import_msg", map[string]any{"email": "alice@contract.test", "data_base64": msgOut.DataBase64, "dry_run": true})
 }
 
 func (e *contractEnv) runCloudMigrationMCPContracts() {

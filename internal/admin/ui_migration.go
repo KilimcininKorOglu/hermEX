@@ -512,6 +512,10 @@ func (s *Server) handleUIImportPST(w http.ResponseWriter, r *http.Request) {
 	s.handleUIArchiveImport(w, r, "pst")
 }
 
+func (s *Server) handleUIImportMSG(w http.ResponseWriter, r *http.Request) {
+	s.handleUIArchiveImport(w, r, "msg")
+}
+
 func (s *Server) handleUIBulkCSV(w http.ResponseWriter, r *http.Request, aliases bool) {
 	cl, ok := s.uiScopedWriteAuth(w, r)
 	if !ok {

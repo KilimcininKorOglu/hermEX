@@ -3581,10 +3581,12 @@ class API {
     return this.post<{ marked?: number }>(`/mail/mark-all-read${ownerQuery(owner ?? this.mailboxOwner, '?')}`, { folder })
   }
 
-  // importEml stores a base64-encoded .eml into a folder of the caller's own
+  // importEml stores a base64-encoded .eml or .msg into a folder of the caller's own
   // mailbox (default Inbox).
-  async importEml(file: string, folder = 'inbox'): Promise<{ uid?: number; folder?: string }> {
-    return this.post<{ uid?: number; folder?: string }>('/mail/import', { file, folder })
+  async importEml(file: string, folder = 'inbox', format?: 'eml' | 'msg'): Promise<{ uid?: number; folder?: string; format?: string }> {
+    const body: { file: string; folder: string; format?: 'eml' | 'msg' } = { file, folder }
+    if (format) body.format = format
+    return this.post<{ uid?: number; folder?: string; format?: string }>('/mail/import', body)
   }
 
   /** Returns the same-origin download URL for full mailbox MBOX or PST export. */

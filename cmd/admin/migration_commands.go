@@ -17,9 +17,11 @@ import (
 	"hermex/internal/atomicfile"
 	"hermex/internal/contactio"
 	"hermex/internal/directory"
+	"hermex/internal/mapi"
 	"hermex/internal/mbox"
 	"hermex/internal/migrateops"
 	"hermex/internal/objectstore"
+	"hermex/internal/oxmsg"
 	"hermex/internal/podbridge"
 	"hermex/internal/pst"
 )
@@ -87,6 +89,20 @@ var migrationCommands = []command{
 		note:    "import mail and PIM items from an ANSI or Unicode MS-PST archive",
 		minArgs: 3, maxArgs: 5,
 		run: runImportPST,
+	},
+	{
+		name:    "export-msg",
+		args:    "<email> <folder> <uid> <dest-file>",
+		note:    "export a single message in Outlook MS-OXMSG (.msg) format",
+		minArgs: 5, maxArgs: 5,
+		run: runExportMSG,
+	},
+	{
+		name:    "import-msg",
+		args:    "<email> <src-file> [--folder=<name>] [--dry-run] [--skip-dedup]",
+		note:    "import a single Outlook MS-OXMSG (.msg) message into a mailbox",
+		minArgs: 3, maxArgs: 6,
+		run: runImportMSG,
 	},
 	{
 		name:    "export-contacts",
@@ -782,6 +798,105 @@ func runImportPST(c *cmdContext) {
 		log.Fatalf("hermex-admin: import-pst: %v", err)
 	}
 	outf("imported pst copied=%d skipped=%d failed=%d dry_run=%t\n", stats.Copied, stats.Skipped, stats.Failed, *dryRun)
+}
+
+func runExportMSG(c *cmdContext) {
+	email := strings.TrimSpace(c.args[1])
+	folder := strings.TrimSpace(c.args[2])
+	uid64, err := strconv.ParseUint(strings.TrimSpace(c.args[3]), 10, 32)
+	if err != nil || uid64 == 0 {
+		log.Fatalf("hermex-admin: export-msg: positive uid is required")
+	}
+	dest := filepath.Clean(c.args[4])
+	if nodeID, remote := c.maint().remoteUserNode(email); remote {
+		exportRemoteMSG(c, nodeID, email, folder, uint32(uid64), dest)
+		return
+	}
+	st := openCLIUserStore(c, email)
+	defer closeLogged(email, st)
+	fid := resolveCLIMSGFolder(st, folder)
+	raw, err := oxmsg.ExportStoreMessage(st, fid, uint32(uid64))
+	if err != nil {
+		log.Fatalf("hermex-admin: export-msg: %v", err)
+	}
+	if err := atomicfile.WriteFile(dest, raw, 0o600); err != nil {
+		log.Fatalf("hermex-admin: export-msg: %v", err)
+	}
+	outf("exported msg to %s bytes=%d\n", dest, len(raw))
+}
+
+func exportRemoteMSG(c *cmdContext, nodeID int, email, folder string, uid uint32, dest string) {
+	u, found, err := c.dir.GetUser(email)
+	if err != nil || !found {
+		log.Fatalf("hermex-admin: user %q not found (%v)", email, err)
+	}
+	if err := atomicfile.WriteFunc(dest, 0o600, func(w io.Writer) error {
+		return c.bridge.AdminExportStream(context.Background(), nodeID, podbridge.ExportParams{
+			Email: u.Username, Maildir: u.Maildir, Format: "msg", Folder: folder, UID: uid,
+		}, w)
+	}); err != nil {
+		log.Fatalf("hermex-admin: export-msg: %v", err)
+	}
+	outf("exported msg to %s\n", dest)
+}
+
+func resolveCLIMSGFolder(st *objectstore.Store, folder string) int64 {
+	if folder == "" {
+		return int64(mapi.PrivateFIDInbox)
+	}
+	folders, err := st.ListFolders()
+	if err != nil {
+		log.Fatalf("hermex-admin: export-msg: %v", err)
+	}
+	for _, f := range folders {
+		if strings.EqualFold(f.DisplayName, folder) {
+			return f.ID
+		}
+	}
+	log.Fatalf("hermex-admin: export-msg: folder %q not found", folder)
+	return 0
+}
+
+func runImportMSG(c *cmdContext) {
+	fs := newCLIFlagSet("import-msg")
+	folder := fs.String("folder", "", "target folder display name")
+	dryRun := fs.Bool("dry-run", false, "dry run")
+	skipDedup := fs.Bool("skip-dedup", false, "skip deduplication")
+	if err := fs.Parse(c.args[3:]); err != nil {
+		log.Fatalf("hermex-admin: import-msg: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Clean(c.args[2]))
+	if err != nil {
+		log.Fatalf("hermex-admin: import-msg: %v", err)
+	}
+	if nodeID, remote := c.maint().remoteUserNode(c.args[1]); remote {
+		importRemoteMSG(c, nodeID, c.args[1], *folder, raw, *dryRun, *skipDedup)
+		return
+	}
+	st := openCLIUserStore(c, c.args[1])
+	defer closeLogged(c.args[1], st)
+	fid := resolveCLIFolderID(st, *folder)
+	stats, err := oxmsg.ImportStoreMessage(st, fid, raw, oxmsg.ImportOptions{DryRun: *dryRun, SkipDedup: *skipDedup})
+	if err != nil {
+		log.Fatalf("hermex-admin: import-msg: %v", err)
+	}
+	outf("imported msg copied=%d skipped=%d failed=%d dry_run=%t\n", stats.Copied, stats.Skipped, stats.Failed, *dryRun)
+}
+
+func importRemoteMSG(c *cmdContext, nodeID int, email, folder string, raw []byte, dryRun, skipDedup bool) {
+	u, found, err := c.dir.GetUser(strings.TrimSpace(email))
+	if err != nil || !found {
+		log.Fatalf("hermex-admin: user %q not found (%v)", email, err)
+	}
+	defFID := resolveRemoteCLIFolderID(c.mailboxStore(), u.Maildir, folder)
+	stats, iErr := c.bridge.AdminImportStream(context.Background(), nodeID, podbridge.ImportParams{
+		Email: u.Username, Maildir: u.Maildir, Format: "msg", DefaultFolder: defFID,
+		DryRun: dryRun, SkipDedup: skipDedup,
+	}, strings.NewReader(string(raw)))
+	if iErr != nil {
+		log.Fatalf("hermex-admin: import-msg: %v", iErr)
+	}
+	outf("imported msg copied=%d skipped=%d failed=%d dry_run=%t\n", stats.Copied, stats.Skipped, stats.Failed, dryRun)
 }
 
 func runExportContacts(c *cmdContext) {

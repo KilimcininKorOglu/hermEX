@@ -18,9 +18,11 @@ import (
 	"hermex/internal/contactio"
 	"hermex/internal/directory"
 	"hermex/internal/logging"
+	"hermex/internal/mapi"
 	"hermex/internal/mbox"
 	"hermex/internal/migrateops"
 	"hermex/internal/objectstore"
+	"hermex/internal/oxmsg"
 	"hermex/internal/podbridge"
 	"hermex/internal/pst"
 )
@@ -630,6 +632,94 @@ func (s *Server) handleExportUserPST(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (s *Server) handleExportUserMSG(w http.ResponseWriter, r *http.Request) {
+	email := r.PathValue("email")
+	folder := strings.TrimSpace(r.URL.Query().Get("folder"))
+	rawUID := strings.TrimSpace(r.URL.Query().Get("uid"))
+	uid64, err := strconv.ParseUint(rawUID, 10, 32)
+	if err != nil || uid64 == 0 {
+		http.Error(w, "positive uid query parameter is required", http.StatusBadRequest)
+		return
+	}
+	data, ok := s.exportMessageMSGBytes(w, email, folder, uint32(uid64))
+	if !ok {
+		return
+	}
+	w.Header().Set("Content-Type", "application/vnd.ms-outlook")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+sanitizeDownloadName(email, "msg")+`"`)
+	if _, wErr := w.Write(data); wErr != nil {
+		s.logger.Warn(logging.Admin, "export.msg_write", logging.Fields{"email": email, "err": wErr.Error()})
+	}
+}
+
+func (s *Server) exportMessageMSGBytes(w http.ResponseWriter, email, folder string, uid uint32) ([]byte, bool) {
+	u, found, err := s.dir.GetUser(email)
+	if err != nil {
+		s.fail(w, "server error", err, http.StatusInternalServerError)
+		return nil, false
+	}
+	if !found {
+		http.Error(w, "no such user", http.StatusNotFound)
+		return nil, false
+	}
+	if nodeID, remote := s.remoteUserNode(u.Username); remote {
+		return s.exportRemoteMessageMSGBytes(w, nodeID, u, folder, uid)
+	}
+	st, ok := s.openExistingUserStore(w, u.Maildir)
+	if !ok {
+		return nil, false
+	}
+	defer func() {
+		if cErr := st.Close(); cErr != nil {
+			s.logger.Warn(logging.Admin, "export.msg_store_close", logging.Fields{"email": email, "err": cErr.Error()})
+		}
+	}()
+	fid, fErr := resolveMSGFolderID(st, folder)
+	if fErr != nil {
+		http.Error(w, fErr.Error(), http.StatusNotFound)
+		return nil, false
+	}
+	data, eErr := oxmsg.ExportStoreMessage(st, fid, uid)
+	if eErr != nil {
+		http.Error(w, "message not found", http.StatusNotFound)
+		return nil, false
+	}
+	return data, true
+}
+
+func (s *Server) exportRemoteMessageMSGBytes(w http.ResponseWriter, nodeID int, u directory.UserDetail, folder string, uid uint32) ([]byte, bool) {
+	var buf bytes.Buffer
+	err := s.bridge.AdminExportStream(context.Background(), nodeID, podbridge.ExportParams{
+		Email: u.Username, Maildir: u.Maildir, Format: "msg", Folder: folder, UID: uid,
+	}, &buf)
+	if err != nil {
+		if strings.Contains(err.Error(), objectstore.ErrNotProvisioned.Error()) || strings.Contains(err.Error(), "not found") {
+			http.Error(w, "message not found", http.StatusNotFound)
+			return nil, false
+		}
+		s.fail(w, "could not export msg", err, http.StatusInternalServerError)
+		return nil, false
+	}
+	return buf.Bytes(), true
+}
+
+func resolveMSGFolderID(st *objectstore.Store, folder string) (int64, error) {
+	trimmed := strings.TrimSpace(folder)
+	if trimmed == "" {
+		return int64(mapi.PrivateFIDInbox), nil
+	}
+	folders, err := st.ListFolders()
+	if err != nil {
+		return 0, err
+	}
+	for _, f := range folders {
+		if strings.EqualFold(f.DisplayName, trimmed) {
+			return f.ID, nil
+		}
+	}
+	return 0, fmt.Errorf("folder %q not found", trimmed)
+}
+
 func parseMultipartFlags(r *http.Request) (email, folder string, dryRun, skipDedup bool) {
 	email = strings.TrimSpace(r.FormValue("email"))
 	if email == "" {
@@ -760,8 +850,23 @@ func (s *Server) runArchiveImport(u directory.UserDetail, f multipart.File, form
 		defer cleanup()
 		return pst.ImportMailbox(st, ra, size, pst.ImportOptions{DryRun: dryRun, SkipDedup: skipDedup})
 	}
+	if format == "msg" {
+		return importMSGFromReader(st, f, folder, dryRun, skipDedup)
+	}
 	defFID := resolveDefaultImportFolder(st, folder)
 	return mbox.Import(st, defFID, f, mbox.ImportOptions{DryRun: dryRun, SkipDedup: skipDedup})
+}
+
+func importMSGFromReader(st *objectstore.Store, f multipart.File, folder string, dryRun, skipDedup bool) (oxmsg.ImportStats, error) {
+	raw, err := io.ReadAll(io.LimitReader(f, (32<<20)+1))
+	if err != nil {
+		return oxmsg.ImportStats{}, err
+	}
+	if len(raw) > 32<<20 {
+		return oxmsg.ImportStats{}, errors.New("msg upload exceeds 32 MiB limit")
+	}
+	defFID := resolveDefaultImportFolder(st, folder)
+	return oxmsg.ImportStoreMessage(st, defFID, raw, oxmsg.ImportOptions{DryRun: dryRun, SkipDedup: skipDedup})
 }
 
 func (s *Server) handleArchiveImport(w http.ResponseWriter, r *http.Request, format string) {
@@ -793,6 +898,10 @@ func (s *Server) handleImportMBOX(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleImportPST(w http.ResponseWriter, r *http.Request) {
 	s.handleArchiveImport(w, r, "pst")
+}
+
+func (s *Server) handleImportMSG(w http.ResponseWriter, r *http.Request) {
+	s.handleArchiveImport(w, r, "msg")
 }
 
 func (s *Server) exportContactsBytes(w http.ResponseWriter, email, format, version string) (contactio.ExportResult, bool) {
