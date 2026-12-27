@@ -230,6 +230,13 @@ type Directory interface {
 	SetLDAPServerSettings(directory.LDAPServerSettings) error
 	GetLMTPSettings() (directory.LMTPSettings, bool, error)
 	SetLMTPSettings(directory.LMTPSettings) error
+	GetMilterServerSettings() (directory.MilterServerSettings, bool, error)
+	SetMilterServerSettings(directory.MilterServerSettings) error
+	ListMilterFilters() ([]directory.MilterFilter, error)
+	GetMilterFilter(id int64) (directory.MilterFilter, bool, error)
+	CreateMilterFilter(in directory.MilterFilterInput) (directory.MilterFilter, error)
+	UpdateMilterFilter(id int64, in directory.MilterFilterInput) (directory.MilterFilter, bool, error)
+	DeleteMilterFilter(id int64) (bool, error)
 	ListLDAPServiceBinds(orgID, domainID *int64) ([]directory.LDAPServiceBind, error)
 	GetLDAPServiceBind(id int64) (directory.LDAPServiceBind, bool, error)
 	CreateLDAPServiceBind(directory.LDAPServiceBindInput) (directory.LDAPServiceBind, string, error)
@@ -2008,6 +2015,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerApprovalRoutes(mux)
 	s.registerAliasRequestRoutes(mux)
 	s.registerSMTPConnectorRoutes(mux)
+	s.registerMilterRoutes(mux)
 	s.registerDMARCSPFRoutes(mux)
 	s.registerZAPRoutes(mux)
 	s.registerAntiBECRoutes(mux)

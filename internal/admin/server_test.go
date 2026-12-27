@@ -262,6 +262,10 @@ type fakeDir struct {
 	ldapBindings             map[int64]directory.LDAPBinding
 	lmtpSettings             directory.LMTPSettings
 	lmtpSet                  bool
+	milterSettings           directory.MilterServerSettings
+	milterSet                bool
+	milterFilters            map[int64]directory.MilterFilter
+	milterNextID             int64
 	defaultSyncPolicy        easpolicy.Policy
 
 	// domain device-policy override: GetDomainSyncPolicy returns domainSyncPolicy;
@@ -1483,6 +1487,83 @@ func (f *fakeDir) SetLMTPSettings(s directory.LMTPSettings) error {
 	f.lmtpSettings = s
 	f.lmtpSet = true
 	return nil
+}
+func (f *fakeDir) GetMilterServerSettings() (directory.MilterServerSettings, bool, error) {
+	if err := f.readErrs["GetMilterServerSettings"]; err != nil {
+		return directory.MilterServerSettings{}, false, err
+	}
+	if !f.milterSet {
+		return directory.DefaultMilterServerSettings(), false, nil
+	}
+	return directory.NormalizeMilterServerSettings(f.milterSettings), true, nil
+}
+func (f *fakeDir) SetMilterServerSettings(s directory.MilterServerSettings) error {
+	s = directory.NormalizeMilterServerSettings(s)
+	if err := directory.ValidateMilterServerSettings(s); err != nil {
+		return err
+	}
+	f.milterSettings = s
+	f.milterSet = true
+	return nil
+}
+func (f *fakeDir) ListMilterFilters() ([]directory.MilterFilter, error) {
+	if err := f.readErrs["ListMilterFilters"]; err != nil {
+		return nil, err
+	}
+	out := []directory.MilterFilter{}
+	for _, item := range f.milterFilters {
+		out = append(out, item)
+	}
+	return out, nil
+}
+func (f *fakeDir) GetMilterFilter(id int64) (directory.MilterFilter, bool, error) {
+	if err := f.readErrs["GetMilterFilter"]; err != nil {
+		return directory.MilterFilter{}, false, err
+	}
+	item, ok := f.milterFilters[id]
+	return item, ok, nil
+}
+func (f *fakeDir) CreateMilterFilter(in directory.MilterFilterInput) (directory.MilterFilter, error) {
+	in = directory.NormalizeMilterFilterInput(in)
+	if err := directory.ValidateMilterFilterInput(in); err != nil {
+		return directory.MilterFilter{}, err
+	}
+	if f.milterFilters == nil {
+		f.milterFilters = map[int64]directory.MilterFilter{}
+	}
+	f.milterNextID++
+	item := directory.MilterFilter{
+		ID: f.milterNextID, Name: in.Name, Network: in.Network, Address: in.Address,
+		Priority: in.Priority, TimeoutMS: in.TimeoutMS, FailMode: in.FailMode,
+		ApplyInbound: in.ApplyInbound, ApplySubmission: in.ApplySubmission, Enabled: in.Enabled,
+		AllowedActions: in.AllowedActions, Notes: in.Notes,
+	}
+	f.milterFilters[item.ID] = item
+	return item, nil
+}
+func (f *fakeDir) UpdateMilterFilter(id int64, in directory.MilterFilterInput) (directory.MilterFilter, bool, error) {
+	if _, ok := f.milterFilters[id]; !ok {
+		return directory.MilterFilter{}, false, nil
+	}
+	in = directory.NormalizeMilterFilterInput(in)
+	if err := directory.ValidateMilterFilterInput(in); err != nil {
+		return directory.MilterFilter{}, false, err
+	}
+	item := directory.MilterFilter{
+		ID: id, Name: in.Name, Network: in.Network, Address: in.Address,
+		Priority: in.Priority, TimeoutMS: in.TimeoutMS, FailMode: in.FailMode,
+		ApplyInbound: in.ApplyInbound, ApplySubmission: in.ApplySubmission, Enabled: in.Enabled,
+		AllowedActions: in.AllowedActions, Notes: in.Notes,
+	}
+	f.milterFilters[id] = item
+	return item, true, nil
+}
+func (f *fakeDir) DeleteMilterFilter(id int64) (bool, error) {
+	if _, ok := f.milterFilters[id]; !ok {
+		return false, nil
+	}
+	delete(f.milterFilters, id)
+	return true, nil
 }
 func (f *fakeDir) ListLDAPServiceBinds(orgID, domainID *int64) ([]directory.LDAPServiceBind, error) {
 	if err := f.readErrs["ListLDAPServiceBinds"]; err != nil {

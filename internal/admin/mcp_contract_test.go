@@ -620,6 +620,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runVERPToolContracts()
 	env.runLDAPServerToolContracts()
 	env.runLMTPToolContracts()
+	env.runMilterToolContracts()
 	env.runSMTPConnectorToolContracts()
 
 	for i := range listRes.Tools {
@@ -4756,6 +4757,49 @@ func (e *contractEnv) runLMTPToolContracts() {
 	e.callOK("set_lmtp_settings", map[string]any{
 		"enabled": false, "auth_required": true, "require_tls": true, "allowed_cidrs": []string{},
 	})
+}
+
+func (e *contractEnv) runMilterToolContracts() {
+	e.t.Helper()
+	if raw := e.callOK("show_milter_settings", nil); !strings.Contains(raw, `"allowed_cidrs":[]`) {
+		e.t.Fatalf("show_milter_settings unexpected: %s", raw)
+	}
+	callMustFailContaining(e.t, e.sess, "set_milter_settings", map[string]any{
+		"enabled": true, "allowed_cidrs": []string{"bad-cidr"},
+		"run_antispam": true, "run_antivirus": true, "run_dlp": true, "run_antibec": true, "run_transport_rules": true,
+	}, "invalid milter allowed CIDR")
+	e.callOK("set_milter_settings", map[string]any{
+		"enabled": true, "allowed_cidrs": []string{"127.0.0.1/32"},
+		"run_antispam": true, "run_antivirus": false, "run_dlp": true, "run_antibec": true, "run_transport_rules": true,
+	})
+	e.callOK("set_milter_settings", map[string]any{
+		"enabled": false, "allowed_cidrs": []string{},
+		"run_antispam": true, "run_antivirus": true, "run_dlp": true, "run_antibec": true, "run_transport_rules": true,
+	})
+	if raw := e.callOK("list_milter_filters", nil); !strings.Contains(raw, `"filters":[]`) {
+		e.t.Fatalf("list_milter_filters empty unexpected: %s", raw)
+	}
+	callMustFailContaining(e.t, e.sess, "create_milter_filter", map[string]any{
+		"name": "bad!", "network": "tcp", "address": "127.0.0.1:11332",
+		"priority": 10, "timeout_ms": 5000, "fail_mode": "open", "apply_inbound": true, "enabled": true,
+	}, "invalid character")
+	raw := e.callOK("create_milter_filter", map[string]any{
+		"name": "rspamd", "network": "tcp", "address": "127.0.0.1:11332",
+		"priority": 10, "timeout_ms": 5000, "fail_mode": "tempfail",
+		"apply_inbound": true, "apply_submission": false, "enabled": true,
+		"allowed_actions": []string{"add_header", "quarantine"},
+	})
+	var created directory.MilterFilter
+	if err := json.Unmarshal([]byte(raw), &created); err != nil || created.ID == 0 {
+		e.t.Fatalf("create_milter_filter decode: raw=%s err=%v", raw, err)
+	}
+	e.callOK("update_milter_filter", map[string]any{
+		"id": created.ID, "name": "rspamd-v2", "network": "unix", "address": "/run/rspamd.sock",
+		"priority": 20, "timeout_ms": 4000, "fail_mode": "open",
+		"apply_inbound": true, "apply_submission": true, "enabled": false,
+		"allowed_actions": []string{"add_header"},
+	})
+	e.callOK("delete_milter_filter", map[string]any{"id": created.ID})
 }
 
 func (e *contractEnv) runSMTPConnectorToolContracts() {

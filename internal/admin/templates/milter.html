@@ -1,0 +1,90 @@
+{{define "milter.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head"><div><h1>{{t "milter.title"}}</h1><p class="page-desc">{{t "milter.desc"}}</p></div></header>
+<div class="stack">
+{{template "milter-panel" .}}
+</div>
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "milter-panel"}}<div id="milter-panel" class="stack">
+{{template "notice" .Notice}}
+<section class="card">
+{{template "card-head" (dict "Icon" "shield" "Title" "milter.serverTitle" "Desc" "milter.serverDesc")}}
+{{with index .ReadFailed "milterSettings"}}<p class="error">{{t .}}</p>{{else}}
+{{if .System}}
+<form class="form-grid" hx-post="/admin/ui/milter/settings" hx-target="#milter-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label class="check"><input type="checkbox" name="enabled" value="1"{{if .Settings.Enabled}} checked{{end}}> {{t "milter.enabled"}}</label>
+<label class="check"><input type="checkbox" name="run_antispam" value="1"{{if .Settings.RunAntispam}} checked{{end}}> {{t "milter.runAntispam"}}</label>
+<label class="check"><input type="checkbox" name="run_antivirus" value="1"{{if .Settings.RunAntivirus}} checked{{end}}> {{t "milter.runAntivirus"}}</label>
+<label class="check"><input type="checkbox" name="run_dlp" value="1"{{if .Settings.RunDLP}} checked{{end}}> {{t "milter.runDLP"}}</label>
+<label class="check"><input type="checkbox" name="run_antibec" value="1"{{if .Settings.RunAntiBEC}} checked{{end}}> {{t "milter.runAntiBEC"}}</label>
+<label class="check"><input type="checkbox" name="run_transport_rules" value="1"{{if .Settings.RunTransportRules}} checked{{end}}> {{t "milter.runTransportRules"}}</label>
+<label class="full">{{t "milter.allowedCIDRs"}} <input type="text" name="allowed_cidrs" value="{{.AllowedCIDRsText}}" placeholder="127.0.0.1/32, 10.0.0.0/8"></label>
+<div class="full"><button type="submit">{{t "milter.saveSettings"}}</button></div>
+</form>
+{{else}}
+<div class="form-grid">
+<p>{{t "milter.enabled"}}: {{if .Settings.Enabled}}{{t "milter.active"}}{{else}}{{t "milter.disabled"}}{{end}}</p>
+<p>{{t "milter.allowedCIDRs"}}: <code>{{if .AllowedCIDRsText}}{{.AllowedCIDRsText}}{{else}}-{{end}}</code></p>
+</div>
+{{end}}
+{{end}}
+</section>
+
+{{with index .ReadFailed "milterFilters"}}<section class="card"><p class="error">{{t .}}</p></section>{{else}}
+{{if .System}}
+<section class="card">
+{{template "card-head" (dict "Icon" "server" "Title" "milter.addFilterTitle" "Desc" "milter.addFilterDesc")}}
+<form class="form-grid" hx-post="/admin/ui/milter/filters" hx-target="#milter-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "milter.name"}} <input type="text" name="name" maxlength="64" required placeholder="rspamd"></label>
+<label>{{t "milter.network"}} <select name="network">
+<option value="tcp">tcp</option>
+<option value="unix">unix</option>
+</select></label>
+<label>{{t "milter.address"}} <input type="text" name="address" maxlength="255" required placeholder="127.0.0.1:11332"></label>
+<label>{{t "milter.priority"}} <input type="number" name="priority" min="1" max="10000" value="100"></label>
+<label>{{t "milter.timeoutMS"}} <input type="number" name="timeout_ms" min="100" max="60000" value="5000"></label>
+<label>{{t "milter.failMode"}} <select name="fail_mode">
+<option value="open">open</option>
+<option value="tempfail">tempfail</option>
+<option value="closed">closed</option>
+</select></label>
+<label class="full">{{t "milter.actions"}} <input type="text" name="allowed_actions_csv" value="add_header,ins_header,chg_header,chg_body,add_rcpt,del_rcpt,quarantine,chg_from"></label>
+<label class="full">{{t "milter.notes"}} <input type="text" name="notes" maxlength="255"></label>
+<label class="check"><input type="checkbox" name="apply_inbound" value="1" checked> {{t "milter.applyInbound"}}</label>
+<label class="check"><input type="checkbox" name="apply_submission" value="1"> {{t "milter.applySubmission"}}</label>
+<label class="check"><input type="checkbox" name="enabled" value="1" checked> {{t "milter.enabled"}}</label>
+<div class="full"><button type="submit">{{t "milter.createFilter"}}</button></div>
+</form>
+</section>
+{{end}}
+<section class="card">
+{{template "card-head" (dict "Icon" "filter" "Title" "milter.listTitle" "Desc" "milter.listDesc")}}
+<div class="table-wrap"><table class="grid">
+<thead><tr><th>{{t "milter.name"}}</th><th>{{t "milter.endpoint"}}</th><th>{{t "milter.priority"}}</th><th>{{t "milter.failMode"}}</th><th>{{t "milter.scope"}}</th><th>{{t "milter.state"}}</th><th></th></tr></thead>
+<tbody>
+{{range .Filters}}<tr>
+<td>{{.Name}}</td>
+<td><code>{{.Network}}:{{.Address}}</code></td>
+<td>{{.Priority}}</td>
+<td><code>{{.FailMode}}</code></td>
+<td>{{if .ApplyInbound}}<span class="badge">{{t "milter.inbound"}}</span>{{end}} {{if .ApplySubmission}}<span class="badge">{{t "milter.submission"}}</span>{{end}}</td>
+<td>{{if .Enabled}}{{t "milter.active"}}{{else}}<span class="badge">{{t "milter.disabled"}}</span>{{end}}</td>
+<td>{{if $.System}}
+<form hx-post="/admin/ui/milter/filters/{{.ID}}/toggle" hx-target="#milter-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'><button type="submit">{{if .Enabled}}{{t "milter.disable"}}{{else}}{{t "milter.enable"}}{{end}}</button></form>
+<form hx-post="/admin/ui/milter/filters/{{.ID}}/delete" hx-target="#milter-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'><button type="submit" class="danger">{{t "milter.delete"}}</button></form>
+{{end}}</td>
+</tr>
+{{else}}<tr><td colspan="7" class="empty">{{t "milter.none"}}</td></tr>
+{{end}}
+</tbody>
+</table></div>
+</section>
+{{end}}
+</div>{{end}}

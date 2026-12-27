@@ -84,6 +84,7 @@
     "verpBounce": "VERP bounce hygiene",
     "routingMatrix": "Routing matrix",
     "smtpConnectors": "SMTP connectors",
+    "milter": "Milter filters",
     "spamHistory": "Spam History",
     "senderAccess": "Sender allow/block",
     "transportRules": "Transport rules",
@@ -287,7 +288,9 @@
     "declarativeConfig": "declarative config",
     "deliverabilityObservatory": "the deliverability observatory",
     "spamTraps": "spam traps",
-    "lmtpSettings": "the LMTP settings"
+    "lmtpSettings": "the LMTP settings",
+    "milterSettings": "the Milter settings",
+    "milterFilters": "the Milter filters"
   },
   "time": {
     "justNow": "just now",

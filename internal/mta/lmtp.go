@@ -232,7 +232,7 @@ func (s *session) deliverOneLMTPEntry(entry lmtpRcptEntry, consumed map[string]b
 	var okTargets []target
 	for i := entry.targetStart; i < entry.targetEnd; i++ {
 		t := s.targets[i]
-		if consumed[strings.ToLower(strings.TrimSpace(t.addr))] {
+		if s.skipLMTPTarget(t.addr, consumed) {
 			continue
 		}
 		if err := s.deliverOneLMTPTarget(t, sc, avInfo, received); err != nil {
@@ -245,6 +245,11 @@ func (s *session) deliverOneLMTPEntry(entry lmtpRcptEntry, consumed map[string]b
 		firstErr = pickLMTPError(firstErr, fwdErr)
 	}
 	return okTargets, firstErr
+}
+
+func (s *session) skipLMTPTarget(addr string, consumed map[string]bool) bool {
+	key := strings.ToLower(strings.TrimSpace(addr))
+	return consumed[key] || s.milterDeleted[key]
 }
 
 func pickLMTPError(cur, next error) error {

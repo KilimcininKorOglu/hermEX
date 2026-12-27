@@ -84,6 +84,7 @@
     "verpBounce": "VERP bounce yönetimi",
     "routingMatrix": "Yönlendirme matrisi",
     "smtpConnectors": "SMTP connector'ları",
+    "milter": "Milter filtreleri",
     "spamHistory": "Spam geçmişi",
     "senderAccess": "Gönderen izin/engel",
     "transportRules": "Aktarım kuralları",
@@ -287,7 +288,9 @@
     "declarativeConfig": "bildirimsel yapılandırma",
     "deliverabilityObservatory": "teslimat ve TLS gözlemevi",
     "spamTraps": "spam tuzakları",
-    "lmtpSettings": "LMTP ayarları"
+    "lmtpSettings": "LMTP ayarları",
+    "milterSettings": "Milter ayarları",
+    "milterFilters": "Milter filtreleri"
   },
   "time": {
     "justNow": "az önce",

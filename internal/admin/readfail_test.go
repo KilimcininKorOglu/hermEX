@@ -114,6 +114,8 @@ func TestAFailedReadHidesTheFormItFeeds(t *testing.T) {
 		{"GetSieveSettings", "/admin/ui/settings", `/limits/sieve"`, "the Sieve settings"},
 		{"GetJMAPSettings", "/admin/ui/settings", `/limits/jmap"`, "the JMAP limits"},
 		{"GetLMTPSettings", "/admin/ui/settings", `/settings/lmtp"`, "the LMTP settings"},
+		{"GetMilterServerSettings", "/admin/ui/milter", `/admin/ui/milter/settings"`, "the Milter settings"},
+		{"ListMilterFilters", "/admin/ui/milter", `/admin/ui/milter/filters"`, "the Milter filters"},
 		{"GetIRMSettings", "/admin/ui/settings", `/admin/ui/irm/settings"`, "the IRM settings"},
 		{"ListIRMTemplates", "/admin/ui/settings", `/admin/ui/irm/settings"`, "the IRM settings"},
 		{"GetItemVersionSettings", "/admin/ui/settings", `/admin/ui/item-versioning/settings"`, "the item versioning settings"},

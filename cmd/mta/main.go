@@ -41,6 +41,7 @@ import (
 	"hermex/internal/lifecycle"
 	"hermex/internal/logging"
 	"hermex/internal/meeting"
+	"hermex/internal/milter"
 	"hermex/internal/mta"
 	"hermex/internal/mtasts"
 	"hermex/internal/notify"
@@ -112,6 +113,9 @@ func main() {
 	d.wireRuleHooks(lim)
 	srv, provider := d.startServer(scorer, lim, addr, ln)
 	comps := []lifecycle.Component{srv, d.sendLaterLoop(), d.relayLoop(srv), d.moderationExpireLoop(), d.messageTracePruneLoop(), d.spamTrapPruneLoop(), d.safetyNetPurgeLoop(), lifecycle.Loop(d.router.RunMaintenance)}
+	if mComp := d.setupMilter(scorer); mComp != nil {
+		comps = append(comps, mComp)
+	}
 	comps = append(comps, d.reportEndpoint(provider)...)
 	d.run(provider, comps, addr)
 }
@@ -610,6 +614,59 @@ func runLMTPMaintenance(dir *directory.SQLDirectory, logger *logging.Logger, srv
 	defer tick.Stop()
 	for range tick.C {
 		applyLMTPSettings(dir, logger, srv)
+	}
+}
+
+func (d *mtaDaemon) setupMilter(scorer *antispam.Scorer) lifecycle.Component {
+	var mSrv *milter.Server
+	if strings.TrimSpace(d.cfg.MilterAddr) != "" {
+		netw, addr, err := milter.ParseListenAddr(d.cfg.MilterAddr)
+		if err != nil {
+			log.Fatalf("hermex-mta: %v", err)
+		}
+		eval := mta.NewMilterEvaluator(d.dir, scorer, d.cfg.Hostname, d.logger)
+		mSrv = milter.NewServer(netw, addr, eval, d.logger)
+		if _, lErr := mSrv.Listen(); lErr != nil {
+			log.Fatalf("hermex-mta: milter on %s: %v", d.cfg.MilterAddr, lErr)
+		}
+		log.Printf("hermex-mta listening on %s (milter)", d.cfg.MilterAddr)
+	}
+	applyMilterState(d.dir, d.logger, mSrv)
+	go runMilterMaintenance(d.dir, d.logger, mSrv)
+	if mSrv == nil {
+		return nil
+	}
+	return mSrv
+}
+
+func applyMilterState(dir *directory.SQLDirectory, logger *logging.Logger, srv *milter.Server) {
+	filters, err := dir.ListMilterFilters()
+	if err != nil {
+		logging.SettingsReadFailed(logger, daemonName, "milter-filters", "leaving Milter client filters unchanged", err)
+	} else {
+		mta.SetMilterState(filters, dir, logger)
+	}
+	if srv == nil {
+		return
+	}
+	cfg, found, sErr := dir.GetMilterServerSettings()
+	if sErr != nil {
+		logging.SettingsReadFailed(logger, daemonName, "milter-settings", "leaving Milter server policy unchanged", sErr)
+		return
+	}
+	if !found {
+		cfg = directory.DefaultMilterServerSettings()
+	}
+	if pErr := srv.SetPolicy(cfg); pErr != nil {
+		logging.SettingsReadFailed(logger, daemonName, "milter-settings", "leaving Milter server policy unchanged", pErr)
+	}
+}
+
+func runMilterMaintenance(dir *directory.SQLDirectory, logger *logging.Logger, srv *milter.Server) {
+	tick := time.NewTicker(time.Minute)
+	defer tick.Stop()
+	for range tick.C {
+		applyMilterState(dir, logger, srv)
 	}
 }
 

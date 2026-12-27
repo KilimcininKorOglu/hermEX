@@ -181,6 +181,7 @@ func (s *Server) registerLimitsTools(srv *mcp.Server, sess mcpSession) {
 	s.registerRetentionTools(srv, sess)
 	s.registerSieveGlobalTools(srv, sess)
 	s.registerLMTPTools(srv, sess)
+	s.registerMilterMCPTools(srv, sess)
 }
 
 func (s *Server) registerNetworkLimitTools(srv *mcp.Server, sess mcpSession) {

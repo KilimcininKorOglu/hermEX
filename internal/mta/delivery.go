@@ -175,6 +175,7 @@ type session struct {
 	lmtpSecret           []byte
 	lmtpAuthed           bool
 	lmtpEntries          []lmtpRcptEntry
+	milterDeleted        map[string]bool
 }
 
 // addForward adds an external recipient a local domain relays this message to.
@@ -944,6 +945,9 @@ func (s *session) applySessionAutoLabel(sc *scoring, raw *[]byte, received time.
 }
 
 func (s *session) applySessionPolicyGates(sc *scoring, raw *[]byte, received time.Time) (bool, error) {
+	if handled, err := s.applySessionMilter(sc, raw, received); handled {
+		return true, err
+	}
 	s.applySessionAutoLabel(sc, raw, received)
 	if handled, err := s.applySessionDLP(sc, raw, received); handled {
 		return true, err
