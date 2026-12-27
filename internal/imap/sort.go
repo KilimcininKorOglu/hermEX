@@ -87,6 +87,10 @@ func (c *conn) cmdSort(tag string, args []token, byUID bool) {
 		c.no(tag, "no mailbox selected")
 		return
 	}
+	verb := copyMoveVerb("SORT", byUID)
+	if c.checkSortThreadLimit(tag, verb) {
+		return
+	}
 	cur := &tokenCursor{toks: args}
 	crits, ok := parseSortCriteria(cur)
 	if !ok {
@@ -103,16 +107,17 @@ func (c *conn) cmdSort(tag string, args []token, byUID bool) {
 		return
 	}
 	needHdr := sortNeedsHeader(crits)
+	comp := c.effectiveComparator()
 	var keys []sortKeys
 	pr := newProgressReporter(c, tag, len(c.sel.msgs))
 	for i := range c.sel.msgs {
 		pr.tick(i)
-		sc := &searchCtx{seq: uint32(i + 1), msg: c.sel.msgs[i], c: c}
+		sc := &searchCtx{seq: uint32(i + 1), msg: c.sel.msgs[i], c: c, comparator: comp}
 		if m(sc) {
 			keys = append(keys, c.sortKeysFor(i, needHdr))
 		}
 	}
-	sort.SliceStable(keys, func(a, b int) bool { return lessSort(keys[a], keys[b], crits) })
+	sort.SliceStable(keys, func(a, b int) bool { return lessSort(keys[a], keys[b], crits, comp) })
 
 	var out []uint32
 	for _, k := range keys {
@@ -122,10 +127,6 @@ func (c *conn) cmdSort(tag string, args []token, byUID bool) {
 		c.untagged("SORT")
 	} else {
 		c.untagged("SORT %s", ids(out))
-	}
-	verb := "SORT"
-	if byUID {
-		verb = "UID SORT"
 	}
 	c.ok(tag, verb+" completed")
 }
@@ -148,10 +149,10 @@ func (c *conn) sortKeysFor(i int, needHdr bool) sortKeys {
 	if needHdr {
 		// #nosec G115 -- an IMAP sequence number, an index into the selected mailbox's in-memory message list
 		sc := &searchCtx{seq: uint32(i + 1), msg: m, c: c}
-		k.from = sortAddr(sc.header("From"))
-		k.to = sortAddr(sc.header("To"))
-		k.cc = sortAddr(sc.header("Cc"))
-		k.subject = baseSubject(sc.header("Subject"))
+		k.from = sortAddr(decodeMIMEHeaderWords(sc.header("From")))
+		k.to = sortAddr(decodeMIMEHeaderWords(sc.header("To")))
+		k.cc = sortAddr(decodeMIMEHeaderWords(sc.header("Cc")))
+		k.subject = baseSubject(decodeMIMEHeaderWords(sc.header("Subject")))
 		if d, err := mail.ParseDate(sc.header("Date")); err == nil {
 			k.date = d
 		}
@@ -159,22 +160,22 @@ func (c *conn) sortKeysFor(i int, needHdr bool) sortKeys {
 	return k
 }
 
-func lessSort(a, b sortKeys, crits []sortCrit) bool {
+func lessSort(a, b sortKeys, crits []sortCrit, comparator string) bool {
 	for _, cr := range crits {
-		cmp := compareSortKey(a, b, cr.key)
+		cval := compareSortKey(a, b, cr.key, comparator)
 		if cr.reverse {
-			cmp = -cmp
+			cval = -cval
 		}
-		if cmp != 0 {
-			return cmp < 0
+		if cval != 0 {
+			return cval < 0
 		}
 	}
 	return a.idx < b.idx
 }
 
-// compareSortKey compares two messages on one SORT criterion. A criterion this
-// server does not implement compares equal, so the next one decides.
-func compareSortKey(a, b sortKeys, key string) int {
+// compareSortKey compares two messages on one SORT criterion using the active
+// RFC 5255 comparator for text fields.
+func compareSortKey(a, b sortKeys, key, comparator string) int {
 	switch key {
 	case "ARRIVAL":
 		return a.arrival.Compare(b.arrival)
@@ -183,31 +184,33 @@ func compareSortKey(a, b sortKeys, key string) int {
 	case "SIZE":
 		return cmp.Compare(a.size, b.size)
 	case "FROM":
-		return strings.Compare(a.from, b.from)
+		return compCompare(comparator, a.from, b.from)
 	case "TO":
-		return strings.Compare(a.to, b.to)
+		return compCompare(comparator, a.to, b.to)
 	case "CC":
-		return strings.Compare(a.cc, b.cc)
+		return compCompare(comparator, a.cc, b.cc)
 	case "SUBJECT":
-		return strings.Compare(a.subject, b.subject)
+		return compCompare(comparator, a.subject, b.subject)
 	}
 	return 0
 }
 
-// sortAddr extracts the lowercased mailbox address used for FROM/TO/CC sorting,
-// falling back to the raw header when it cannot be parsed.
+// sortAddr extracts the mailbox address used for FROM/TO/CC sorting, falling
+// back to the raw header when it cannot be parsed. Case folding is deferred to
+// the active RFC 5255 comparator.
 func sortAddr(hdr string) string {
 	if hdr == "" {
 		return ""
 	}
 	if addr, err := mail.ParseAddress(hdr); err == nil {
-		return strings.ToLower(addr.Address)
+		return addr.Address
 	}
-	return strings.ToLower(strings.TrimSpace(hdr))
+	return strings.TrimSpace(hdr)
 }
 
 // baseSubject strips leading "Re:"/"Fwd:"/"Fw:" prefixes to the RFC 5256 base
-// subject used for sorting and ORDEREDSUBJECT threading.
+// subject used for sorting and ORDEREDSUBJECT threading. Case folding is
+// deferred to the active RFC 5255 comparator.
 func baseSubject(subj string) string {
 	s := strings.TrimSpace(subj)
 	for {
@@ -220,7 +223,7 @@ func baseSubject(subj string) string {
 		case strings.HasPrefix(low, "fw:"):
 			s = strings.TrimSpace(s[3:])
 		default:
-			return strings.ToLower(s)
+			return s
 		}
 	}
 }
@@ -243,6 +246,10 @@ func (c *conn) cmdThread(tag string, args []token, byUID bool) {
 		c.no(tag, "no mailbox selected")
 		return
 	}
+	verb := copyMoveVerb("THREAD", byUID)
+	if c.checkSortThreadLimit(tag, verb) {
+		return
+	}
 	cur := &tokenCursor{toks: args}
 	algoTok, ok := cur.next()
 	if !ok {
@@ -259,11 +266,12 @@ func (c *conn) cmdThread(tag string, args []token, byUID bool) {
 		c.replySearchParseErr(tag, err, "invalid THREAD criteria")
 		return
 	}
+	comp := c.effectiveComparator()
 	var matched []int
 	pr := newProgressReporter(c, tag, len(c.sel.msgs))
 	for i := range c.sel.msgs {
 		pr.tick(i)
-		sc := &searchCtx{seq: uint32(i + 1), msg: c.sel.msgs[i], c: c}
+		sc := &searchCtx{seq: uint32(i + 1), msg: c.sel.msgs[i], c: c, comparator: comp}
 		if m(sc) {
 			matched = append(matched, i)
 		}
@@ -280,10 +288,6 @@ func (c *conn) cmdThread(tag string, args []token, byUID bool) {
 		return
 	}
 	c.untagged("THREAD %s", structure)
-	verb := "THREAD"
-	if byUID {
-		verb = "UID THREAD"
-	}
 	c.ok(tag, verb+" completed")
 }
 
@@ -308,7 +312,7 @@ func (c *conn) threadMsgs(matched []int) []threadMsg {
 		out = append(out, threadMsg{
 			idx:     i,
 			date:    d,
-			subject: baseSubject(sc.header("Subject")),
+			subject: foldForComparator(c.effectiveComparator(), baseSubject(decodeMIMEHeaderWords(sc.header("Subject")))),
 			msgID:   firstAngle(sc.header("Message-ID")),
 			refs:    allAngles(sc.header("References") + " " + sc.header("In-Reply-To")),
 		})

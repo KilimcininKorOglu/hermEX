@@ -36,7 +36,7 @@ import (
 // LITERAL+ is appended dynamically in caps() because RFC 7888 section 5 forbids
 // advertising both simultaneously. AUTH=PLAIN advertises SASL PLAIN; IDLE
 // (RFC 2177) advertises real-time mailbox updates while a client idles.
-const capabilities = "IMAP4rev1 IMAP4rev2 SASL-IR NAMESPACE AUTH=PLAIN AUTH=LOGIN IDLE CHILDREN ID UNSELECT UIDPLUS MOVE SPECIAL-USE QUOTA ESEARCH SEARCHRES MULTIAPPEND SORT THREAD=ORDEREDSUBJECT THREAD=REFERENCES BINARY ENABLE CONDSTORE QRESYNC ACL RIGHTS=texk UTF8=ACCEPT OBJECTID SAVEDATE PREVIEW STATUS=SIZE LIST-EXTENDED LIST-STATUS LIST-MYRIGHTS PARTIAL METADATA NOTIFY MULTISEARCH REPLACE UIDONLY INPROGRESS"
+const capabilities = "IMAP4rev1 IMAP4rev2 SASL-IR NAMESPACE AUTH=PLAIN AUTH=LOGIN IDLE CHILDREN ID UNSELECT UIDPLUS MOVE SPECIAL-USE QUOTA ESEARCH SEARCHRES MULTIAPPEND SORT THREAD=ORDEREDSUBJECT THREAD=REFERENCES BINARY ENABLE CONDSTORE QRESYNC ACL RIGHTS=texk UTF8=ACCEPT OBJECTID SAVEDATE PREVIEW STATUS=SIZE LIST-EXTENDED LIST-STATUS LIST-MYRIGHTS PARTIAL METADATA NOTIFY MULTISEARCH REPLACE UIDONLY INPROGRESS CONVERT LANGUAGE I18NLEVEL=2"
 
 // idlePollCadence is the fallback poll interval during IDLE when the push relay is
 // absent or a wake is missed, the degradation floor that keeps IDLE emitting
@@ -87,6 +87,8 @@ type Server struct {
 	literalPlus atomic.Bool
 	// inprogressInterval overrides the RFC 9585 notification cadence (0 = 10s).
 	inprogressInterval atomic.Int64
+	// messageLimit caps messages processed per command under RFC 9738 (0 = off).
+	messageLimit atomic.Int64
 
 	waker             notify.Registrar // push wake source for IDLE/NOTIFY; nil keeps poll cadence only
 	notifyPollCadence time.Duration    // optional override for NOTIFY fallback cadence (0 = 30s)
@@ -370,6 +372,8 @@ type conn struct {
 	utf8Accept           bool          // RFC 6855 UTF8=ACCEPT (or rev2) enabled
 	imap4rev2            bool          // RFC 9051 IMAP4rev2 enabled
 	metadataEnabled      bool          // RFC 5464 ENABLE METADATA unsolicited updates
+	lang                 string        // RFC 5255 active language ("i-default", "EN", "TR")
+	comparator           string        // RFC 5255 active comparator ("i;unicode-casemap", etc.)
 	inIMAPSieve          bool          // re-entrancy guard preventing RFC 6785 loops
 	savedSearch          []uint32      // RFC 5182 SEARCHRES saved sequence numbers or UIDs
 	savedSearchValid     bool
@@ -411,6 +415,9 @@ func (c *conn) caps() string {
 		caps += " COMPRESS=DEFLATE"
 	}
 	caps += fmt.Sprintf(" APPENDLIMIT=%d IMAPSIEVE=sieve://%s", c.srv.EffectiveLiteralLimit(), c.srv.sieveAuthority())
+	if ml := c.srv.EffectiveMessageLimit(); ml > 0 {
+		caps += fmt.Sprintf(" MESSAGELIMIT=%d", ml)
+	}
 	if c.xapplePushEnabled() {
 		caps += " XAPPLEPUSHSERVICE"
 	}
@@ -505,6 +512,7 @@ var uidOnlyForbidden = map[string]bool{
 	"COPY":    true,
 	"MOVE":    true,
 	"REPLACE": true,
+	"CONVERT": true,
 }
 
 // dispatch routes one lexed command to its handler.
@@ -592,6 +600,10 @@ var imapCommands = map[string]func(c *conn, tag string, args []token){
 	"UNSELECT":          func(c *conn, tag string, _ []token) { c.cmdUnselect(tag) },
 	"NOTIFY":            (*conn).cmdNotify,
 	"XAPPLEPUSHSERVICE": (*conn).cmdXApplePushService,
+	"LANGUAGE":          (*conn).cmdLanguage,
+	"COMPARATOR":        (*conn).cmdComparator,
+	"CONVERSIONS":       (*conn).cmdConversions,
+	"CONVERT":           func(c *conn, tag string, args []token) { c.cmdConvert(tag, args, false) },
 	"UID":               (*conn).cmdUID,
 }
 
@@ -1685,9 +1697,9 @@ func (c *conn) respond(tag, status, format string, a ...any) {
 	c.flush()
 }
 
-func (c *conn) ok(tag, text string)  { c.respond(tag, "OK", "%s", text) }
-func (c *conn) no(tag, text string)  { c.respond(tag, "NO", "%s", text) }
-func (c *conn) bad(tag, text string) { c.respond(tag, "BAD", "%s", text) }
+func (c *conn) ok(tag, text string)  { c.respond(tag, "OK", "%s", c.localizeResp(text)) }
+func (c *conn) no(tag, text string)  { c.respond(tag, "NO", "%s", c.localizeResp(text)) }
+func (c *conn) bad(tag, text string) { c.respond(tag, "BAD", "%s", c.localizeResp(text)) }
 
 func (c *conn) flush() {
 	if c.werr == nil {

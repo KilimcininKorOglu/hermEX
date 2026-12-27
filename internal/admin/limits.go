@@ -387,6 +387,11 @@ func fillCommandLineLimits(data map[string]any, sl directory.SizeLimits, found b
 	data["POP3CommandLineBytes"] = pop3
 	data["SMTPCommandLineBytes"] = smtp
 	data["IMAPLiteralPlus"] = found && sl.IMAPLiteralPlus
+	if found {
+		data["IMAPMessageLimit"] = sl.IMAPMessageLimit
+	} else {
+		data["IMAPMessageLimit"] = int64(0)
+	}
 }
 
 // handleUISaveLimits persists the protocol size limits (entered in whole MB). Each
@@ -430,6 +435,10 @@ func buildScalarSizeLimits(r *http.Request, dir Directory, mb map[string]int) (d
 	if !okDAV {
 		return directory.SizeLimits{}, "limits.sizeInvalid", false
 	}
+	imapMsgLimit, okMsgLimit := parseIMAPMessageLimit(r, dir)
+	if !okMsgLimit {
+		return directory.SizeLimits{}, "limits.sizeInvalid", false
+	}
 	return directory.SizeLimits{
 		IMAPLiteralBytes:              megabytes(mb["imap_literal_mb"]),
 		EWSRequestBytes:               megabytes(mb["ews_request_mb"]),
@@ -449,7 +458,23 @@ func buildScalarSizeLimits(r *http.Request, dir Directory, mb map[string]int) (d
 		DAVMaxAttachmentBytes:         megabytes(davAttachMB),
 		DAVMaxAttachmentsPerResource:  int64(davAttachCnt),
 		IMAPLiteralPlus:               parseIMAPLiteralPlus(r, dir),
+		IMAPMessageLimit:              imapMsgLimit,
 	}, "", true
+}
+
+func parseIMAPMessageLimit(r *http.Request, dir Directory) (int64, bool) {
+	if _, present := r.PostForm["imap_message_limit"]; present {
+		raw := r.PostFormValue("imap_message_limit")
+		v, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || v < 0 {
+			return 0, false
+		}
+		return v, true
+	}
+	if sl, found, err := dir.GetSizeLimits(); err == nil && found {
+		return sl.IMAPMessageLimit, true
+	}
+	return 0, true
 }
 
 func parseIMAPLiteralPlus(r *http.Request, dir Directory) bool {

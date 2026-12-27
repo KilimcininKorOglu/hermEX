@@ -59,15 +59,20 @@ func (c *conn) cmdFetch(tag string, args []token, byUID bool) {
 		return
 	}
 	threadIDs := c.loadFetchThreadIDs(items)
-	c.writeFetches(tag, set, byUID, items, modseqs, threadIDs, mods)
+	lastUID, limited, refused := c.writeFetches(tag, set, byUID, items, modseqs, threadIDs, mods)
+	if refused {
+		return
+	}
 	c.auditMailboxAction(directory.MailboxAuditActionRead, map[string]any{
 		"folder": c.sel.path,
 		"count":  len(c.sel.msgs),
 	})
 
-	verb := "FETCH"
-	if byUID {
-		verb = "UID FETCH"
+	verb := copyMoveVerb("FETCH", byUID)
+	if limited {
+		lim := c.messageLimitCap()
+		c.ok(tag, messageLimitReply(lim, lastUID, verb, fmt.Sprintf("completed with %d partial results", lim)))
+		return
 	}
 	c.ok(tag, verb+" completed")
 }
@@ -152,9 +157,16 @@ func (c *conn) completeFetchItems(items []fetchItem, byUID bool, changedSince ui
 }
 
 // writeFetches emits one FETCH (or UIDFETCH under UIDONLY) response per message
-// in the set, applying PARTIAL first (RFC 9394 §3.4) and CHANGEDSINCE afterward.
-func (c *conn) writeFetches(tag string, set seqSet, byUID bool, items []fetchItem, modseqs map[uint32]uint64, threadIDs map[int64]string, mods fetchModifiers) {
+// in the set, applying PARTIAL first (RFC 9394 §3.4), then MESSAGELIMIT
+// (RFC 9738 §3.1), and CHANGEDSINCE afterward.
+func (c *conn) writeFetches(tag string, set seqSet, byUID bool, items []fetchItem, modseqs map[uint32]uint64, threadIDs map[int64]string, mods fetchModifiers) (lastUID uint32, limited, refused bool) {
 	idxs := c.matchingFetchIndices(set, byUID, mods)
+	limit := c.messageLimitCap()
+	if limit > 0 && mods.hasPartial && len(idxs) > limit {
+		c.no(tag, messageLimitReply(limit, 0, copyMoveVerb("FETCH", byUID), fmt.Sprintf("exceeds the maximum %d-message limit", limit)))
+		return 0, false, true
+	}
+	idxs, lastUID, limited = capIndicesDesc(c.sel.msgs, idxs, limit)
 	pr := newProgressReporter(c, tag, len(idxs))
 	for pos, i := range idxs {
 		pr.tick(pos)
@@ -165,6 +177,7 @@ func (c *conn) writeFetches(tag string, set seqSet, byUID bool, items []fetchIte
 		}
 		c.writeFetch(seq, i, items, modseqs, threadIDs)
 	}
+	return lastUID, limited, false
 }
 
 func (c *conn) matchingFetchIndices(set seqSet, byUID bool, mods fetchModifiers) []int {
@@ -223,6 +236,7 @@ var uidSubcommands = map[string]func(c *conn, tag string, args []token){
 	"REPLACE": func(c *conn, tag string, args []token) { c.cmdReplace(tag, args, true) },
 	"SORT":    func(c *conn, tag string, args []token) { c.cmdSort(tag, args, true) },
 	"THREAD":  func(c *conn, tag string, args []token) { c.cmdThread(tag, args, true) },
+	"CONVERT": func(c *conn, tag string, args []token) { c.cmdConvert(tag, args, true) },
 }
 
 func hasKind(items []fetchItem, kind string) bool {

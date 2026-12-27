@@ -1334,6 +1334,7 @@ func parseSizeLimitCountFlag(arg string, sl *directory.SizeLimits) error {
 	}{
 		{"--freebusy-max-targets=", &sl.FreeBusyMaxTargets},
 		{"--imap-line-bytes=", &sl.IMAPCommandLineBytes},
+		{"--imap-message-limit=", &sl.IMAPMessageLimit},
 		{"--pop3-line-bytes=", &sl.POP3CommandLineBytes},
 		{"--smtp-line-bytes=", &sl.SMTPCommandLineBytes},
 		{"--ews-sub-timeout=", &sl.EWSSubscriptionTimeoutMinutes},

@@ -109,6 +109,38 @@ func TestSaveLimitsIMAPLiteralPlus(t *testing.T) {
 	wantFalse(t, d.sizeLimits.IMAPLiteralPlus, "LITERAL+ disabled with sentinel")
 }
 
+// TestSaveLimitsIMAPMessageLimit verifies imap_message_limit persists, preserves
+// on legacy posts, and rejects negative numbers.
+func TestSaveLimitsIMAPMessageLimit(t *testing.T) {
+	d := &fakeDir{authOK: true, uid: 7, roles: []directory.AdminRole{{Role: directory.AdminSystem}}}
+	ts := adminServer(t, d)
+	session, csrf := loginCookies(t, ts)
+
+	baseForm := func() url.Values {
+		return url.Values{
+			"imap_literal_mb": {"10"}, "ews_request_mb": {"4"}, "activesync_request_mb": {"2"},
+			"dav_ical_mb": {"3"}, "dav_vcard_mb": {"5"}, "webmail_request_mb": {"20"},
+			"mapi_request_mb": {"16"}, "freebusy_max_targets": {"25"}, "webmail_preview_mb": {"6"}, "tlsrpt_mb": {"7"},
+			"mapi_upload_mb": {"90"}, "imap_line_bytes": {"32768"}, "pop3_line_bytes": {"4096"},
+			"smtp_line_bytes": {"1024"}, "ews_subscription_timeout_min": {"720"},
+		}
+	}
+
+	setForm := baseForm()
+	setForm.Set("imap_message_limit", "1500")
+	wantBody(t, htmxPOST(t, ts, "/admin/ui/limits", session, csrf, setForm), http.StatusOK, "save message limit")
+	wantEq(t, d.sizeLimits.IMAPMessageLimit, int64(1500), "IMAP message limit")
+
+	// Legacy post without field preserves prior limit.
+	wantBody(t, htmxPOST(t, ts, "/admin/ui/limits", session, csrf, baseForm()), http.StatusOK, "legacy post preserves limit")
+	wantEq(t, d.sizeLimits.IMAPMessageLimit, int64(1500), "IMAP message limit preserved")
+
+	badForm := baseForm()
+	badForm.Set("imap_message_limit", "-5")
+	wantBody(t, htmxPOST(t, ts, "/admin/ui/limits", session, csrf, badForm), http.StatusOK, "reject negative message limit")
+	wantEq(t, d.sizeLimits.IMAPMessageLimit, int64(1500), "IMAP message limit unchanged on negative input")
+}
+
 // TestSaveLimitsRejectsAnOverflowingSize enters a request cap of 2^44 MB, whose byte
 // value (2^64) does not fit in 64 bits and would wrap to 0: the save is refused
 // and nothing persists, where the wrapped cap would refuse every request body.

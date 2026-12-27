@@ -40,7 +40,8 @@ func (c *conn) cmdStore(tag string, args []token, byUID bool) {
 		c.bad(tag, problem)
 		return
 	}
-	modified, reported, storeChanges, denied, err := c.applyStore(tag, set, byUID, req)
+	idxs, lastUID, limited := capIndicesDesc(c.sel.msgs, c.countMatchingSelected(set, byUID), c.messageLimitCap())
+	modified, reported, storeChanges, denied, err := c.applyStoreIndices(tag, idxs, req)
 	if err != nil {
 		c.no(tag, "cannot read message modseqs")
 		return
@@ -53,20 +54,22 @@ func (c *conn) cmdStore(tag string, args []token, byUID bool) {
 		return
 	}
 	c.syncNotifyAfterSelfMutation()
-	c.finishStoreReply(tag, byUID, denied, modified)
+	c.finishStoreReply(tag, byUID, denied, modified, lastUID, limited)
 }
 
-func (c *conn) finishStoreReply(tag string, byUID, denied bool, modified []uint32) {
+func (c *conn) finishStoreReply(tag string, byUID, denied bool, modified []uint32, lastUID uint32, limited bool) {
 	if denied {
 		c.no(tag, "[NOPERM] permission denied")
 		return
 	}
-	verb := "STORE"
-	if byUID {
-		verb = "UID STORE"
-	}
+	verb := copyMoveVerb("STORE", byUID)
 	if len(modified) > 0 {
 		c.ok(tag, fmt.Sprintf("[MODIFIED %s] %s completed", uidList(modified), verb))
+		return
+	}
+	if limited {
+		lim := c.messageLimitCap()
+		c.ok(tag, messageLimitReply(lim, lastUID, verb, fmt.Sprintf("completed for the last %d messages", lim)))
 		return
 	}
 	c.ok(tag, verb+" completed")
@@ -149,18 +152,14 @@ type flagChangeItem struct {
 	changedMask int64
 }
 
-func (c *conn) applyStore(tag string, set seqSet, byUID bool, req storeRequest) (modified []uint32, reported []int, changes []flagChangeItem, denied bool, err error) {
+func (c *conn) applyStoreIndices(tag string, idxs []int, req storeRequest) (modified []uint32, reported []int, changes []flagChangeItem, denied bool, err error) {
 	preModseqs, err := c.loadPreModseqs(req.condUsed)
 	if err != nil {
 		return nil, nil, nil, false, err
 	}
-	maxID := c.storeMaxID(byUID)
-	pr := newProgressReporter(c, tag, len(c.sel.msgs))
-	for i := range c.sel.msgs {
-		pr.tick(i)
-		if !set.contains(c.storeMsgKey(i, byUID), maxID) {
-			continue
-		}
+	pr := newProgressReporter(c, tag, len(idxs))
+	for pos, i := range idxs {
+		pr.tick(pos)
 		if isModSeqStale(req, preModseqs, c.sel.msgs[i].UID) {
 			modified = append(modified, c.sel.msgs[i].UID)
 			continue
@@ -199,13 +198,6 @@ func (c *conn) loadPreModseqs(condUsed bool) (map[uint32]uint64, error) {
 		return nil, nil
 	}
 	return c.modseqMap()
-}
-
-func (c *conn) storeMaxID(byUID bool) uint32 {
-	if byUID {
-		return c.sel.maxUID()
-	}
-	return c.sel.maxSeq()
 }
 
 func (c *conn) storeMsgKey(i int, byUID bool) uint32 {
@@ -345,16 +337,33 @@ func (c *conn) cmdUIDExpunge(tag string, args []token) {
 	if !ok {
 		return
 	}
-	max := c.sel.maxUID()
+	idxs, lastUID, limited := capIndicesDesc(c.sel.msgs, c.countDeletedMatchingSelected(set), c.messageLimitCap())
+	allowed := make(map[uint32]bool, len(idxs))
+	for _, i := range idxs {
+		allowed[c.sel.msgs[i].UID] = true
+	}
 	vanished, failed := c.expungeWhere(tag, func(m objectstore.MessageInfo) bool {
-		return isDeleted(m) && set.contains(m.UID, max)
+		return isDeleted(m) && allowed[m.UID]
 	}, true)
 	if c.useVanished() && len(vanished) > 0 {
 		c.untagged("VANISHED %s", esearchSet(vanished))
 	}
 	c.flush()
 	c.syncNotifyAfterSelfMutation()
-	c.answerExpunge(tag, "UID EXPUNGE", failed)
+	c.answerExpungeWithLimit(tag, "UID EXPUNGE", failed, lastUID, limited)
+}
+
+func (c *conn) answerExpungeWithLimit(tag, cmd string, failed int, lastUID uint32, limited bool) {
+	if failed > 0 {
+		c.no(tag, fmt.Sprintf("%s: %d message(s) could not be expunged", cmd, failed))
+		return
+	}
+	if limited {
+		lim := c.messageLimitCap()
+		c.ok(tag, messageLimitReply(lim, lastUID, cmd, fmt.Sprintf("completed for the last %d messages", lim)))
+		return
+	}
+	c.ok(tag, cmd+" completed")
 }
 
 // expungeWhere soft-deletes every message match selects and returns the UIDs that went plus how many the store refused. When
@@ -493,7 +502,13 @@ func (c *conn) cmdCopy(tag string, args []token, byUID bool) {
 	if !tgt.remote && c.refuseOverQuota(tag, tgt.st) {
 		return
 	}
-	srcUIDs, dstUIDs, err := c.copyToTargetWithErr(tag, set, byUID, tgt)
+	matched := c.countMatchingSelected(set, byUID)
+	if limit := c.messageLimitCap(); limit > 0 && len(matched) > limit {
+		lastUID := lowestTopUID(c.sel.msgs, matched, limit)
+		c.no(tag, messageLimitReply(limit, lastUID, copyMoveVerb("COPY", byUID), "Too many messages to copy, try a smaller set"))
+		return
+	}
+	srcUIDs, dstUIDs, err := c.copyIndicesToTarget(tag, matched, tgt)
 	if err != nil {
 		c.no(tag, copyTargetErrText(err, "copy failed"))
 		return
@@ -559,12 +574,10 @@ func (c *conn) cmdMove(tag string, args []token, byUID bool) {
 		return
 	}
 
-	verb := "MOVE"
-	if byUID {
-		verb = "UID MOVE"
-	}
-	// First pass: copy each matching message to the destination.
-	srcUIDs, dstUIDs, err := c.copyToTargetWithErr(tag, set, byUID, tgt)
+	verb := copyMoveVerb("MOVE", byUID)
+	// First pass: copy each matching message to the destination (highest UIDs first under MESSAGELIMIT).
+	idxs, lastUID, limited := capIndicesDesc(c.sel.msgs, c.countMatchingSelected(set, byUID), c.messageLimitCap())
+	srcUIDs, dstUIDs, err := c.copyIndicesToTarget(tag, idxs, tgt)
 	if err != nil {
 		c.no(tag, copyTargetErrText(err, "move failed"))
 		return
@@ -586,7 +599,7 @@ func (c *conn) cmdMove(tag string, args []token, byUID bool) {
 	})
 	c.flush()
 	c.syncNotifyAfterSelfMutation()
-	c.answerExpunge(tag, verb, failed)
+	c.answerExpungeWithLimit(tag, verb, failed, lastUID, limited)
 }
 
 func (c *conn) moveTargetDest(tag string, args []token, byUID bool) (seqSet, appendTarget, bool) {
@@ -610,22 +623,14 @@ func (c *conn) copyToTarget(set seqSet, byUID bool, tgt appendTarget) (srcUIDs, 
 }
 
 func (c *conn) copyToTargetWithErr(tag string, set seqSet, byUID bool, tgt appendTarget) (srcUIDs, dstUIDs []uint32, err error) {
-	max := c.sel.maxSeq()
-	if byUID {
-		max = c.sel.maxUID()
-	}
+	return c.copyIndicesToTarget(tag, c.countMatchingSelected(set, byUID), tgt)
+}
+
+func (c *conn) copyIndicesToTarget(tag string, idxs []int, tgt appendTarget) (srcUIDs, dstUIDs []uint32, err error) {
 	crossOwnStore := !tgt.remote && !c.selRemotePub && !c.selPublic && !tgt.isPublic && c.curStore() != tgt.st
-	pr := newProgressReporter(c, tag, len(c.sel.msgs))
-	for i := range c.sel.msgs {
-		pr.tick(i)
-		// #nosec G115 -- an IMAP sequence number, an index into the selected mailbox's in-memory message list
-		key := uint32(i + 1)
-		if byUID {
-			key = c.sel.msgs[i].UID
-		}
-		if !set.contains(key, max) {
-			continue
-		}
+	pr := newProgressReporter(c, tag, len(idxs))
+	for pos, i := range idxs {
+		pr.tick(pos)
 		info, copyErr := c.copyOneToTarget(tgt, c.sel.msgs[i], crossOwnStore)
 		if copyErr != nil {
 			c.rollbackTarget(tgt, dstUIDs) // RFC 3501 6.4.7: restore the destination
@@ -683,6 +688,10 @@ func (c *conn) cmdAppend(tag string, args []token) {
 	}
 	tgt, ok := c.resolveAppendTargetDest(tag, args[0])
 	if !ok {
+		return
+	}
+	if limit := c.messageLimitCap(); limit > 0 && countAppendGroups(args[1:]) > limit {
+		c.no(tag, messageLimitReply(limit, 0, "APPEND", fmt.Sprintf("exceeds the maximum %d-message limit", limit)))
 		return
 	}
 

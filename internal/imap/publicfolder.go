@@ -900,15 +900,19 @@ func (c *conn) cmdNamespace(tag string) {
 		c.no(tag, "must authenticate first")
 		return
 	}
+	c.emitNamespaceUntagged()
+	c.ok(tag, "NAMESPACE completed")
+}
+
+func (c *conn) emitNamespaceUntagged() {
 	personal := fmt.Sprintf(`(("" "%s"))`, hierarchySep)
 	if _, _, hasArchive := c.openArchive(); hasArchive {
-		personal = fmt.Sprintf(`(("" "%s")("%s" "%s"))`, hierarchySep, c.encodeMailboxName(archiveNamespacePrefix), hierarchySep)
+		personal = fmt.Sprintf(`(("" "%s")%s)`, hierarchySep, c.formatNamespaceEntry(archiveNamespacePrefix, "Çevrimiçi Arşiv/"))
 	}
 	other := "NIL"
 	if len(c.accessibleOtherUsers()) > 0 {
-		other = fmt.Sprintf(`(("%s" "%s"))`, c.encodeMailboxName(otherUsersPrefix), hierarchySep)
+		other = fmt.Sprintf(`(%s)`, c.formatNamespaceEntry(otherUsersPrefix, "Diğer Kullanıcılar/"))
 	}
-	shared := fmt.Sprintf(`(("%s" "%s"))`, c.encodeMailboxName(publicNamespacePrefix), hierarchySep)
+	shared := fmt.Sprintf(`(%s)`, c.formatNamespaceEntry(publicNamespacePrefix, "Genel Klasörler/"))
 	c.untagged("NAMESPACE %s %s %s", personal, other, shared)
-	c.ok(tag, "NAMESPACE completed")
 }

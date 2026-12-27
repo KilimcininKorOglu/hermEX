@@ -37,6 +37,7 @@ func TestSizeLimitsRoundTrip(t *testing.T) {
 		IMAPCommandLineBytes: 32768, POP3CommandLineBytes: 4096, SMTPCommandLineBytes: 1024,
 		EWSSubscriptionTimeoutMinutes: 720, TLSReportBytes: 6291456, MapiUploadMessageBytes: 73400320,
 		DAVMaxAttachmentBytes: 26214400, DAVMaxAttachmentsPerResource: 15, IMAPLiteralPlus: true,
+		IMAPMessageLimit: 2500,
 	}
 	if err := d.SetSizeLimits(want); err != nil {
 		t.Fatal(err)
@@ -76,6 +77,7 @@ func TestSizeLimitsRefuseANegativeValue(t *testing.T) {
 		{MapiUploadMessageBytes: -1048576},
 		{DAVMaxAttachmentBytes: -1},
 		{DAVMaxAttachmentsPerResource: -1},
+		{IMAPMessageLimit: -1},
 	} {
 		wantErr(t, "SetSizeLimits accepted a negative limit", d.SetSizeLimits(bad))
 		got, found, err := d.GetSizeLimits()
@@ -88,18 +90,18 @@ func TestSizeLimitsRefuseANegativeValue(t *testing.T) {
 // TestSizeLimitsUpsert proves a second save replaces the single row.
 func TestSizeLimitsUpsert(t *testing.T) {
 	d := setupSizeLimits(t)
-	if err := d.SetSizeLimits(SizeLimits{IMAPLiteralBytes: 52428800, EWSRequestBytes: 8388608, ActiveSyncRequestBytes: 4194304, IMAPLiteralPlus: true}); err != nil {
+	if err := d.SetSizeLimits(SizeLimits{IMAPLiteralBytes: 52428800, EWSRequestBytes: 8388608, ActiveSyncRequestBytes: 4194304, IMAPLiteralPlus: true, IMAPMessageLimit: 1000}); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.SetSizeLimits(SizeLimits{IMAPLiteralBytes: 1048576, EWSRequestBytes: 2097152, ActiveSyncRequestBytes: 3145728, IMAPLiteralPlus: false}); err != nil {
+	if err := d.SetSizeLimits(SizeLimits{IMAPLiteralBytes: 1048576, EWSRequestBytes: 2097152, ActiveSyncRequestBytes: 3145728, IMAPLiteralPlus: false, IMAPMessageLimit: 500}); err != nil {
 		t.Fatal(err)
 	}
 	got, found, err := d.GetSizeLimits()
 	if err != nil || !found {
 		t.Fatalf("Get after upsert = found %v err %v", found, err)
 	}
-	if got.IMAPLiteralBytes != 1048576 || got.EWSRequestBytes != 2097152 || got.ActiveSyncRequestBytes != 3145728 || got.IMAPLiteralPlus {
-		t.Errorf("after upsert = %+v, want 1048576 / 2097152 / 3145728 / false", got)
+	if got.IMAPLiteralBytes != 1048576 || got.EWSRequestBytes != 2097152 || got.ActiveSyncRequestBytes != 3145728 || got.IMAPLiteralPlus || got.IMAPMessageLimit != 500 {
+		t.Errorf("after upsert = %+v, want 1048576 / 2097152 / 3145728 / false / 500", got)
 	}
 	wantRows(t, d.db, "limits rows after two saves", 1, `SELECT COUNT(*) FROM size_limits`)
 }

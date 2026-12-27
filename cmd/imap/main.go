@@ -102,6 +102,7 @@ func main() {
 		srv.SetMaxLiteralSize(s.IMAPLiteralBytes)
 		srv.SetMaxCommandLine(s.IMAPCommandLineBytes)
 		srv.SetLiteralPlus(s.IMAPLiteralPlus)
+		srv.SetMessageLimit(s.IMAPMessageLimit)
 	}
 	applyIMAPSizeLimit(logger, dir.GetSizeLimits, applyIMAP)
 	go runIMAPSizeMaintenance(logger, dir.GetSizeLimits, applyIMAP)

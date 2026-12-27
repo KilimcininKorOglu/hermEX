@@ -15,6 +15,7 @@
     },
     "limits": {
       "imapLiteral": "Bir IMAP istemcisinin tek komutta gönderebileceği en büyük literal, örneğin APPEND ile yüklediği ileti. Aynı zamanda IMAP APPENDLIMIT (RFC 7889) limiti olarak ilan edilir.",
+      "imapMessageLimit": "Tek bir IMAP FETCH, SEARCH, STORE, COPY, MOVE, APPEND veya UID EXPUNGE komutunda işlenen en fazla ileti sayısı (RFC 9738). Kapatmak için 0 girin.",
       "webmailPreview": "Bir ileti açılınca webmail'in kendiliğinden önizlediği en büyük ek. Daha büyüğü yalnızca okuyucu isteyince önizlenir.",
       "freebusy": "Tek bir uygunluk isteğinin sorgulayabileceği posta kutusu sayısı. Her posta kutusu tam bir takvim taraması gerektirir. Bu yüzden bu değer tek isteğin işini sınırlar."
     },

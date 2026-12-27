@@ -58,6 +58,19 @@ func TestParseSizeLimitFlags(t *testing.T) {
 	}
 }
 
+func TestParseSizeLimitMessageLimitFlags(t *testing.T) {
+	var sl directory.SizeLimits
+	if err := parseSizeLimitFlag("--imap-message-limit=1000", &sl); err != nil || sl.IMAPMessageLimit != 1000 {
+		t.Errorf("parseSizeLimitFlag message limit failed: %v, %d", err, sl.IMAPMessageLimit)
+	}
+	if err := parseSizeLimitFlag("--imap-message-limit=0", &sl); err != nil || sl.IMAPMessageLimit != 0 {
+		t.Errorf("parseSizeLimitFlag message limit reset failed: %v, %d", err, sl.IMAPMessageLimit)
+	}
+	if err := parseSizeLimitFlag("--imap-message-limit=-1", &sl); err == nil {
+		t.Error("parseSizeLimitFlag should fail on negative message limit")
+	}
+}
+
 func TestParseSizeLimitBoolFlags(t *testing.T) {
 	var sl directory.SizeLimits
 	if err := parseSizeLimitFlag("--imap-literal-plus=on", &sl); err != nil || !sl.IMAPLiteralPlus {

@@ -240,6 +240,7 @@
     "fetchDesc": "Bir fetchmail kaynağının iç bir adresi gösterip gösteremeyeceği.",
     "imapLiteral": "IMAP en büyük literal (MB)",
     "imapLiteralPlus": "IMAP LITERAL+ aç (4096 bayt üstü non-synchronizing literal kabul et)",
+    "imapMessageLimit": "IMAP komut başına ileti sınırı (0 = kapalı)",
     "ewsRequest": "EWS en büyük SOAP isteği (MB)",
     "easRequest": "ActiveSync en büyük istek (MB)",
     "mapiRequest": "MAPI/HTTP en büyük istek (MB)",

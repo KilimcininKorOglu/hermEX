@@ -78,6 +78,7 @@ type searchCtx struct {
 	hdr             textproto.MIMEHeader
 	body            []byte
 	loaded          bool
+	comparator      string
 	threadIDs       *map[int64]string
 	threadIDsLoaded *bool
 }
@@ -192,8 +193,8 @@ func (c *conn) cmdSearch(tag string, args []token, byUID bool) {
 	if !c.selRemotePub {
 		candIDs = c.searchFTSCandidateIDs(rawKeys)
 	}
-	results := c.searchMatches(tag, m, byUID, candIDs)
-	c.emitSearchReply(tag, byUID, ro, results)
+	results, lastUID, limited := c.searchMatchesLimited(tag, rawKeys, m, byUID, candIDs)
+	c.emitSearchReply(tag, byUID, ro, results, lastUID, limited)
 }
 
 func (c *conn) replySearchParseErr(tag string, err error, fallback string) {
@@ -231,51 +232,73 @@ func (c *conn) validateSearchCharsetValue(cs string) (string, string) {
 	return "", ""
 }
 
-func (c *conn) emitSearchReply(tag string, byUID bool, ro searchReturnOpts, results []uint32) {
+func (c *conn) emitSearchReply(tag string, byUID bool, ro searchReturnOpts, results []uint32, lastUID uint32, limited bool) {
+	ascResults := results
+	if limited {
+		ascResults = slices.Clone(results)
+		slices.Sort(ascResults)
+	}
 	if ro.save {
-		c.saveSearchResults(results, byUID, ro)
+		c.saveSearchResults(ascResults, byUID, ro)
 	}
 	if ro.present {
 		if ro.hasOutput() {
-			c.writeESearch(tag, byUID, ro, results)
+			c.writeESearch(tag, byUID, ro, ascResults)
 		}
 	} else if c.imap4rev2 {
-		c.writeESearch(tag, byUID, searchReturnOpts{all: true}, results)
+		c.writeESearch(tag, byUID, searchReturnOpts{all: true}, ascResults)
 	} else if len(results) == 0 {
 		c.untagged("SEARCH")
 	} else {
 		c.untagged("SEARCH %s", ids(results))
 	}
-	verb := "SEARCH"
-	if byUID {
-		verb = "UID SEARCH"
+	verb := copyMoveVerb("SEARCH", byUID)
+	if limited {
+		lim := c.messageLimitCap()
+		c.ok(tag, messageLimitReply(lim, lastUID, verb, fmt.Sprintf("completed with %d partial results", lim)))
+		return
 	}
 	c.ok(tag, verb+" completed")
 }
 
-// searchMatches runs the criteria over the selected mailbox and returns the
-// matching UIDs (byUID) or message numbers.
-func (c *conn) searchMatches(tag string, m matcher, byUID bool, candIDs map[int64]bool) []uint32 {
-	return c.searchMatchesInTarget(tag, c.selectedSearchTarget(), m, byUID, candIDs)
+func (c *conn) searchMatchesLimited(tag string, rawKeys []token, m matcher, byUID bool, candIDs map[int64]bool) ([]uint32, uint32, bool) {
+	tgt := c.selectedSearchTarget()
+	if tgt == nil {
+		return nil, 0, false
+	}
+	idxs, lastUID, limited := searchCandidateIndices(tgt, rawKeys, c.messageLimitCap())
+	if limited {
+		candIDs = nil
+	}
+	return c.evalSearchIndices(tag, tgt, idxs, m, byUID, candIDs), lastUID, limited
 }
 
 func (c *conn) searchMatchesInTarget(tag string, tgt *searchTarget, m matcher, byUID bool, candIDs map[int64]bool) []uint32 {
 	if tgt == nil {
 		return nil
 	}
+	idxs := make([]int, len(tgt.msgs))
+	for i := range tgt.msgs {
+		idxs[i] = i
+	}
+	return c.evalSearchIndices(tag, tgt, idxs, m, byUID, candIDs)
+}
+
+func (c *conn) evalSearchIndices(tag string, tgt *searchTarget, idxs []int, m matcher, byUID bool, candIDs map[int64]bool) []uint32 {
 	var results []uint32
 	var cachedThreads map[int64]string
 	var threadsLoaded bool
-	pr := newProgressReporter(c, tag, len(tgt.msgs))
-	for i := range tgt.msgs {
-		pr.tick(i)
+	comp := c.effectiveComparator()
+	pr := newProgressReporter(c, tag, len(idxs))
+	for pos, i := range idxs {
+		pr.tick(pos)
 		if candIDs != nil && !candIDs[tgt.msgs[i].ID] {
 			continue
 		}
 		// #nosec G115 -- an IMAP sequence number, an index into the target mailbox's in-memory message list
 		sc := &searchCtx{
 			seq: uint32(i + 1), msg: tgt.msgs[i], c: c, target: tgt,
-			threadIDs: &cachedThreads, threadIDsLoaded: &threadsLoaded,
+			comparator: comp, threadIDs: &cachedThreads, threadIDsLoaded: &threadsLoaded,
 		}
 		if !m(sc) {
 			continue
@@ -355,7 +378,7 @@ func stepIMAPFTSToken(cur *tokenCursor, key string, q *objectstore.SearchQuery) 
 
 func isIMAPFTSOneArgSkipKey(key string) bool {
 	switch key {
-	case "KEYWORD", "UNKEYWORD", "UID", "LARGER", "SMALLER", "SINCE", "BEFORE", "ON",
+	case "KEYWORD", "UNKEYWORD", "UID", "UIDAFTER", "UIDBEFORE", "LARGER", "SMALLER", "SINCE", "BEFORE", "ON",
 		"SENTSINCE", "SENTBEFORE", "SENTON", "EMAILID", "THREADID", "SAVEDBEFORE", "SAVEDON", "SAVEDSINCE":
 		return true
 	}
@@ -797,6 +820,8 @@ var searchKeyParsers = map[string]func(*tokenCursor, string) (matcher, error){
 	"KEYWORD":     parseKeywordKey,
 	"UNKEYWORD":   parseKeywordKey,
 	"UID":         func(cur *tokenCursor, _ string) (matcher, error) { return seqMatch(cur, true) },
+	"UIDAFTER":    parseUIDAfterKey,
+	"UIDBEFORE":   parseUIDBeforeKey,
 	"FROM":        headerMatch,
 	"TO":          headerMatch,
 	"CC":          headerMatch,
@@ -861,17 +886,23 @@ func parseHeaderKey(cur *tokenCursor, _ string) (matcher, error) {
 }
 
 // parseTextKey matches a substring against the body (BODY) or the whole message
-// including its headers (TEXT).
+// including its headers (TEXT) using the active RFC 5255 comparator.
 func parseTextKey(cur *tokenCursor, key string) (matcher, error) {
 	v, ok := cur.next()
 	if !ok {
 		return nil, errProtocol
 	}
-	needle := strings.ToLower(v.val)
+	needle := v.val
 	if key == "BODY" {
-		return func(s *searchCtx) bool { s.load(); return strings.Contains(strings.ToLower(string(s.body)), needle) }, nil
+		return func(s *searchCtx) bool {
+			s.load()
+			return compContains(s.comparator, string(s.body), needle)
+		}, nil
 	}
-	return func(s *searchCtx) bool { s.load(); return strings.Contains(strings.ToLower(string(s.raw)), needle) }, nil
+	return func(s *searchCtx) bool {
+		s.load()
+		return compContains(s.comparator, decodeMIMEHeaderWords(string(s.raw)), needle)
+	}, nil
 }
 
 // parseSizeKey matches messages above (LARGER) or below (SMALLER) a byte count.
@@ -932,18 +963,17 @@ func headerMatch(cur *tokenCursor, field string) (matcher, error) {
 	return headerContains(field, v.val), nil
 }
 
-// headerContains matches messages whose header field contains needle,
-// case-insensitively. Per RFC 3501, an empty needle matches any message that
-// merely HAS the field, so an absent field never matches.
+// headerContains matches messages whose MIME-decoded header field contains
+// needle using the active RFC 5255 comparator. Per RFC 3501, an empty needle
+// matches any message that merely HAS the field.
 func headerContains(field, needle string) matcher {
-	low := strings.ToLower(needle)
 	return func(s *searchCtx) bool {
 		s.load()
 		vals := s.hdr.Values(field)
 		if len(vals) == 0 {
 			return false
 		}
-		return strings.Contains(strings.ToLower(strings.Join(vals, " ")), low)
+		return compContains(s.comparator, decodeMIMEHeaderWords(strings.Join(vals, " ")), needle)
 	}
 }
 

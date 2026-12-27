@@ -1410,10 +1410,11 @@ func (e *contractEnv) verifySizeLimitsContract() {
 		"dav_max_attachment_bytes":         10485760,
 		"dav_max_attachments_per_resource": 12,
 		"imap_literal_plus":                true,
+		"imap_message_limit":               1200,
 	}})
 	sl, found, err := e.dir.GetSizeLimits()
-	if err != nil || !found || !sl.IMAPLiteralPlus {
-		e.t.Fatalf("set_size_limits imap_literal_plus mismatch: found=%v err=%v sl=%+v", found, err, sl)
+	if err != nil || !found || !sl.IMAPLiteralPlus || sl.IMAPMessageLimit != 1200 {
+		e.t.Fatalf("set_size_limits imap_literal_plus/imap_message_limit mismatch: found=%v err=%v sl=%+v", found, err, sl)
 	}
 }
 
