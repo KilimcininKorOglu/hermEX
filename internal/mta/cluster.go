@@ -38,10 +38,11 @@ type routeResolver interface {
 }
 
 type clusterRuntime struct {
-	router *cluster.Router
-	secret []byte
-	logger *logging.Logger
-	client *http.Client
+	router   *cluster.Router
+	secret   []byte
+	hostname string
+	logger   *logging.Logger
+	client   *http.Client
 }
 
 var (
@@ -62,14 +63,21 @@ func DisablePodBridge() {
 // EnableClusterDelivery installs the shared cluster router and HMAC secret used
 // by MTA delivery and quota checks across nodes.
 func EnableClusterDelivery(router *cluster.Router, secret []byte, logger *logging.Logger) {
+	EnableClusterDeliveryWithHostname(router, secret, "", logger)
+}
+
+// EnableClusterDeliveryWithHostname installs the shared cluster router, HMAC
+// secret, and local LHLO hostname for cross-pod LMTP hops with HTTP fallback.
+func EnableClusterDeliveryWithHostname(router *cluster.Router, secret []byte, hostname string, logger *logging.Logger) {
 	if router == nil {
 		clusterHook.Store(nil)
 		return
 	}
 	rt := &clusterRuntime{
-		router: router,
-		secret: append([]byte(nil), secret...),
-		logger: logger,
+		router:   router,
+		secret:   append([]byte(nil), secret...),
+		hostname: strings.TrimSpace(hostname),
+		logger:   logger,
 		client: &http.Client{
 			Timeout: clusterHTTPTimeout,
 			Transport: &http.Transport{
@@ -195,8 +203,9 @@ func appendRemoteBatchWithMeta(batches map[int][]DeliverItem, t target, raw, sto
 }
 
 func flushRemoteBatches(batches map[int][]DeliverItem, from string, received time.Time) error {
+	rt := clusterHook.Load()
 	for nodeID, items := range batches {
-		if err := deliverRemoteBatch(nodeID, from, received, items); err != nil {
+		if err := deliverBatchViaLMTP(rt, nodeID, from, received, items); err != nil {
 			return err
 		}
 	}

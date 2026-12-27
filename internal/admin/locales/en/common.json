@@ -286,7 +286,8 @@
     "dnsblReputation": "the DNSBL reputation monitor",
     "declarativeConfig": "declarative config",
     "deliverabilityObservatory": "the deliverability observatory",
-    "spamTraps": "spam traps"
+    "spamTraps": "spam traps",
+    "lmtpSettings": "the LMTP settings"
   },
   "time": {
     "justNow": "just now",

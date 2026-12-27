@@ -180,6 +180,7 @@ func (s *Server) registerLimitsTools(srv *mcp.Server, sess mcpSession) {
 	s.registerNetworkLimitTools(srv, sess)
 	s.registerRetentionTools(srv, sess)
 	s.registerSieveGlobalTools(srv, sess)
+	s.registerLMTPTools(srv, sess)
 }
 
 func (s *Server) registerNetworkLimitTools(srv *mcp.Server, sess mcpSession) {

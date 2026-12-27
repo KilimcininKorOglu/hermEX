@@ -101,6 +101,7 @@ type Server struct {
 	futureReleaseCfg atomic.Pointer[FutureReleaseConfig]
 	deliverByCfg     atomic.Pointer[DeliverByConfig]
 	limitsCfg        atomic.Pointer[LimitsConfig]
+	lmtpPolicy       atomic.Pointer[compiledLMTPPolicy]
 
 	conns lifecycle.ConnGroup
 }
@@ -231,8 +232,9 @@ type smtpConn struct {
 	sess    Session
 	canAuth bool
 	// submission marks a connection on the message submission port (RFC 6409),
-	// where MAIL requires a prior successful AUTH; authed records that AUTH.
+	// where MAIL requires a prior successful AUTH; lmtp marks RFC 2033 LMTP.
 	submission bool
+	lmtp       bool
 	authed     bool
 
 	// greeted records that the client has sent HELO/EHLO. RFC 5321 §4.1.4: a
@@ -279,6 +281,7 @@ type smtpConn struct {
 var commandTable = map[string]func(*smtpConn, string) bool{
 	"HELO":     (*smtpConn).cmdHELO,
 	"EHLO":     (*smtpConn).cmdEHLO,
+	"LHLO":     (*smtpConn).cmdLHLO,
 	"AUTH":     (*smtpConn).cmdAUTH,
 	"STARTTLS": (*smtpConn).cmdSTARTTLS,
 	"MAIL":     (*smtpConn).cmdMAIL,
@@ -295,40 +298,49 @@ var commandTable = map[string]func(*smtpConn, string) bool{
 
 func (s *Server) handle(conn net.Conn) {
 	remote := conn.RemoteAddr().String()
+	conn, submission, isLMTP := unwrapListenerConn(conn)
 	if _, blocked := ipdefense.CheckBlocked("smtp", remote); blocked {
 		s.rejectBlockedConn(conn, remote)
 		return
 	}
-	sess, err := s.Backend.NewSession(remote)
-	if err != nil {
-		s.Logger.Emit(logging.Event{
-			Level: logging.LevelWarn, Subsystem: logging.SMTP, Name: "conn.reject",
-			RemoteAddr: remote, Fields: logging.Fields{"reason": err.Error()},
-		})
-		w := &ew{out: bufio.NewWriter(conn)}
-		reply(w, 421, s.hostname()+" service not available")
-		if w.err != nil {
-			s.Logger.Emit(logging.Event{
-				Level: logging.LevelWarn, Subsystem: logging.SMTP, Name: "conn.reject_reply.fail",
-				RemoteAddr: remote, Fields: logging.Fields{"error": w.err.Error()},
-			})
-		}
-		if cerr := conn.Close(); cerr != nil && !errors.Is(cerr, net.ErrClosed) {
-			s.Logger.Emit(logging.Event{
-				Level: logging.LevelWarn, Subsystem: logging.SMTP, Name: "conn.close.fail",
-				RemoteAddr: remote, Fields: logging.Fields{"error": cerr.Error()},
-			})
-		}
+	if isLMTP && !s.checkLMTPConn(conn, remote) {
 		return
 	}
-	// A session that can validate credentials enables AUTH, but only over TLS,
-	// so the EHLO advertisement is also gated on the link being secured.
+	sess, err := s.newBackendSession(remote, isLMTP)
+	if err != nil {
+		s.rejectUnavailableConn(conn, remote, err)
+		return
+	}
+	s.serveSession(conn, remote, sess, submission, isLMTP)
+}
+
+func (s *Server) rejectUnavailableConn(conn net.Conn, remote string, err error) {
+	s.Logger.Emit(logging.Event{
+		Level: logging.LevelWarn, Subsystem: logging.SMTP, Name: "conn.reject",
+		RemoteAddr: remote, Fields: logging.Fields{"reason": err.Error()},
+	})
+	w := &ew{out: bufio.NewWriter(conn)}
+	reply(w, 421, s.hostname()+" service not available")
+	if w.err != nil {
+		s.Logger.Emit(logging.Event{
+			Level: logging.LevelWarn, Subsystem: logging.SMTP, Name: "conn.reject_reply.fail",
+			RemoteAddr: remote, Fields: logging.Fields{"error": w.err.Error()},
+		})
+	}
+	if cerr := conn.Close(); cerr != nil && !errors.Is(cerr, net.ErrClosed) {
+		s.Logger.Emit(logging.Event{
+			Level: logging.LevelWarn, Subsystem: logging.SMTP, Name: "conn.close.fail",
+			RemoteAddr: remote, Fields: logging.Fields{"error": cerr.Error()},
+		})
+	}
+}
+
+func (s *Server) serveSession(conn net.Conn, remote string, sess Session, submission, isLMTP bool) {
 	_, canAuth := sess.(Authenticator)
 	tc, isTLS := conn.(*tls.Conn)
 	if isTLS {
 		notifyTLSObserver(sess, tc)
 	}
-	_, submission := conn.(submissionConn)
 	c := &smtpConn{
 		srv:        s,
 		conn:       conn,
@@ -339,12 +351,17 @@ func (s *Server) handle(conn net.Conn) {
 		sess:       sess,
 		canAuth:    canAuth,
 		submission: submission,
+		lmtp:       isLMTP,
 	}
 	defer func() { c.closeErr("conn.close.fail", c.conn.Close()) }() // closes the upgraded conn after a STARTTLS swap
 	defer func() { c.closeErr("session.logout.fail", sess.Logout()) }()
 
-	c.reply(220, s.hostname()+" ESMTP hermEX")
-	c.event(logging.LevelInfo, "conn.accept", logging.Fields{"tls": isTLS})
+	greeting := " ESMTP hermEX"
+	if isLMTP {
+		greeting = " LMTP hermEX"
+	}
+	c.reply(220, s.hostname()+greeting)
+	c.event(logging.LevelInfo, "conn.accept", logging.Fields{"tls": isTLS, "lmtp": isLMTP})
 	c.loop()
 }
 
@@ -416,6 +433,10 @@ func (c *smtpConn) resetTxn() {
 }
 
 func (c *smtpConn) cmdHELO(arg string) bool {
+	if c.lmtp {
+		c.reply(500, "5.5.1 command not allowed in LMTP; use LHLO")
+		return true
+	}
 	c.resetTxn()
 	c.greeted, c.helo = true, arg
 	c.reply(250, c.srv.hostname())
@@ -423,13 +444,13 @@ func (c *smtpConn) cmdHELO(arg string) bool {
 }
 
 func (c *smtpConn) cmdEHLO(arg string) bool {
+	if c.lmtp {
+		c.reply(500, "5.5.1 command not allowed in LMTP; use LHLO")
+		return true
+	}
 	c.resetTxn()
 	c.greeted, c.helo = true, arg
-	oauthAvail := false
-	if oa, ok := c.sess.(OAuthAuthenticator); ok && oa.OAuthAvailable() {
-		oauthAvail = true
-	}
-	c.srv.greetEHLO(c.w, arg, c.tls, c.canAuth && c.tls, oauthAvail, c.submission)
+	c.srv.greetEHLO(c.w, arg, c.tls, c.canAuth && c.tls, c.oauthAvailable(), c.submission, false)
 	return true
 }
 
@@ -467,7 +488,9 @@ func (c *smtpConn) cmdSTARTTLS(string) bool {
 	}
 	c.reply(220, "ready to start TLS")
 	proto := "smtp"
-	if c.submission {
+	if c.lmtp {
+		proto = "lmtp"
+	} else if c.submission {
 		proto = "submission"
 	}
 	tc := tls.Server(c.conn, c.srv.TLSConfig)
@@ -517,8 +540,9 @@ func notifyTLSObserver(sess Session, tc *tls.Conn) {
 }
 
 func (c *smtpConn) cmdMAIL(arg string) bool {
-	if !c.admitMailCommand() {
-		return true
+	allowed, keepOpen := c.admitMailCommand()
+	if !allowed {
+		return keepOpen
 	}
 	addr, ok := extractPath(arg, "FROM:")
 	if !ok {
@@ -546,24 +570,33 @@ func (c *smtpConn) cmdMAIL(arg string) bool {
 	return true
 }
 
-func (c *smtpConn) admitMailCommand() bool {
+func (c *smtpConn) admitMailCommand() (allowed, keepOpen bool) {
 	if !c.greeted {
+		if c.lmtp {
+			c.reply(503, "5.5.1 send LHLO first")
+			return false, true
+		}
 		c.reply(503, "5.5.1 send HELO/EHLO first")
-		return false
+		return false, true
+	}
+	if c.lmtp {
+		if ok, open := c.admitLMTPMail(); !ok {
+			return false, open
+		}
 	}
 	// RFC 6409 §4.3 and RFC 4954 §6: the submission port takes mail only from an
 	// authenticated client, so it cannot serve as a second, unauthenticated MX.
 	if c.submission && !c.authed {
 		c.reply(530, "5.7.0 Authentication required")
-		return false
+		return false, true
 	}
 	// RFC 9422 §4.1: MAILMAX counts every MAIL FROM command in the session.
 	c.mailCmdCount++
 	if lim := c.srv.limitsConfig(); lim.MailMax > 0 && c.mailCmdCount > lim.MailMax {
 		c.reply(452, "4.5.3 too many mail transactions")
-		return false
+		return false, true
 	}
-	return true
+	return true, true
 }
 
 func (c *smtpConn) finishMailCommand(addr string, params map[string]string, mailDSN MailParams, wantsUTF8 bool) {
@@ -729,6 +762,9 @@ func (c *smtpConn) cmdDATA(string) bool {
 		c.reply(503, "need RCPT before DATA")
 		return true
 	}
+	if c.lmtp {
+		return c.consumeLMTPData()
+	}
 	c.reply(354, "end data with <CR><LF>.<CR><LF>")
 	err := c.srv.consumeData(c.tp, c.sess, c.trace())
 	if errors.Is(err, errBodyUnreadable) {
@@ -828,6 +864,10 @@ func (c *smtpConn) bufferChunk(size, limit int64) bool {
 func (c *smtpConn) replyBDAT(size int64, last bool, limit int64) {
 	switch {
 	case !c.greeted:
+		if c.lmtp {
+			c.reply(503, "5.5.1 send LHLO first")
+			return
+		}
 		c.reply(503, "5.5.1 send HELO/EHLO first")
 	case c.rcptCount == 0:
 		c.reply(503, "5.5.1 need MAIL and RCPT before BDAT")
@@ -840,7 +880,11 @@ func (c *smtpConn) replyBDAT(size int64, last bool, limit int64) {
 		c.reply(250, fmt.Sprintf("2.0.0 %d octets received", size))
 	default:
 		body := io.MultiReader(strings.NewReader(c.trace()), bytes.NewReader(c.bdatBuf.Bytes()))
-		c.reportBody(c.sess.Data(body))
+		if c.lmtp {
+			c.dispatchLMTPBody(body)
+		} else {
+			c.reportBody(c.sess.Data(body))
+		}
 		c.resetTxn()
 	}
 }
@@ -895,6 +939,10 @@ func (c *smtpConn) cmdEXPN(arg string) bool {
 
 // cmdHELP answers RFC 5321 §4.1.1.8 with a 214, recognized rather than 500.
 func (c *smtpConn) cmdHELP(string) bool {
+	if c.lmtp {
+		c.reply(214, "2.0.0 hermEX LMTP; supported: LHLO MAIL RCPT DATA BDAT RSET NOOP QUIT (RFC 2033)")
+		return true
+	}
 	c.reply(214, "2.0.0 hermEX ESMTP; supported: HELO EHLO MAIL RCPT DATA BDAT RSET NOOP QUIT (RFC 5321)")
 	return true
 }
@@ -1117,7 +1165,19 @@ func truncated(err error) error {
 	return err
 }
 
-func (s *Server) greetEHLO(w *ew, arg string, isTLS, authAvailable, oauthAvailable, submission bool) {
+func (s *Server) greetEHLO(w *ew, arg string, isTLS, authAvailable, oauthAvailable, submission, lmtp bool) {
+	lines := s.ehloLines(arg, isTLS, authAvailable, oauthAvailable, submission && !lmtp)
+	for i, l := range lines {
+		sep := "-"
+		if i == len(lines)-1 {
+			sep = " "
+		}
+		w.printf("250%s%s\r\n", sep, l)
+	}
+	w.flush()
+}
+
+func (s *Server) ehloLines(arg string, isTLS, authAvailable, oauthAvailable, submission bool) []string {
 	lines := []string{
 		fmt.Sprintf("%s Hello %s", s.hostname(), strings.TrimSpace(arg)),
 		"PIPELINING",
@@ -1130,8 +1190,8 @@ func (s *Server) greetEHLO(w *ew, arg string, isTLS, authAvailable, oauthAvailab
 		"DSN",
 	}
 	lines = s.appendExtensionEHLOLines(lines, submission)
-	if max := s.maxSize.Load(); max > 0 {
-		lines = append(lines, fmt.Sprintf("SIZE %d", max))
+	if maxSize := s.maxSize.Load(); maxSize > 0 {
+		lines = append(lines, fmt.Sprintf("SIZE %d", maxSize))
 	}
 	if s.TLSConfig != nil && !isTLS {
 		lines = append(lines, "STARTTLS")
@@ -1146,14 +1206,7 @@ func (s *Server) greetEHLO(w *ew, arg string, isTLS, authAvailable, oauthAvailab
 		}
 		lines = append(lines, authLine)
 	}
-	for i, l := range lines {
-		sep := "-"
-		if i == len(lines)-1 {
-			sep = " "
-		}
-		w.printf("250%s%s\r\n", sep, l)
-	}
-	w.flush()
+	return lines
 }
 
 func (s *Server) appendExtensionEHLOLines(lines []string, submission bool) []string {

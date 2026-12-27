@@ -228,6 +228,8 @@ type Directory interface {
 	DeleteSieveExtList(domainID int64, name string) (bool, error)
 	GetLDAPServerSettings() (directory.LDAPServerSettings, bool, error)
 	SetLDAPServerSettings(directory.LDAPServerSettings) error
+	GetLMTPSettings() (directory.LMTPSettings, bool, error)
+	SetLMTPSettings(directory.LMTPSettings) error
 	ListLDAPServiceBinds(orgID, domainID *int64) ([]directory.LDAPServiceBind, error)
 	GetLDAPServiceBind(id int64) (directory.LDAPServiceBind, bool, error)
 	CreateLDAPServiceBind(directory.LDAPServiceBindInput) (directory.LDAPServiceBind, string, error)
@@ -1316,6 +1318,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /admin/ldap/bindings/{id}/sync", s.protect(http.HandlerFunc(s.handleSyncLDAPBinding)))
 	mux.Handle("GET /admin/ldap-server/settings", s.protect(s.requireSystem(s.handleGetLDAPServerSettings)))
 	mux.Handle("PUT /admin/ldap-server/settings", s.protect(s.requireSystem(s.handlePutLDAPServerSettings)))
+	mux.Handle("GET /admin/lmtp/settings", s.protect(s.requireSystem(s.handleGetLMTPSettings)))
+	mux.Handle("PUT /admin/lmtp/settings", s.protect(s.requireSystem(s.handlePutLMTPSettings)))
 	mux.Handle("GET /admin/ldap-server/binds", s.protect(http.HandlerFunc(s.handleListLDAPServiceBinds)))
 	mux.Handle("POST /admin/ldap-server/binds", s.protect(http.HandlerFunc(s.handleCreateLDAPServiceBind)))
 	mux.Handle("PUT /admin/ldap-server/binds/{id}", s.protect(http.HandlerFunc(s.handleUpdateLDAPServiceBind)))
@@ -1705,6 +1709,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("DELETE /admin/user-mcp-tokens/{id}", s.protect(s.requireSystem(s.handleAdminRevokeUserMCPToken)))
 	mux.HandleFunc("POST /admin/ui/user-mcp/settings", s.handleUISaveUserMCPSettings)
 	mux.HandleFunc("POST /admin/ui/user-mcp/tokens/{id}/revoke", s.handleUIRevokeUserMCPToken)
+	mux.HandleFunc("POST /admin/ui/settings/lmtp", s.handleUISaveLMTPSettings)
 	mux.HandleFunc("GET /admin/ui/settings", s.handleUISettings)
 	mux.HandleFunc("GET /admin/ui/tls", s.handleUITLSCerts)
 	mux.HandleFunc("POST /admin/ui/tls/upload", s.handleUITLSCertUpload)

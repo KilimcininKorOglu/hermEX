@@ -54,7 +54,9 @@ type Config struct {
 	// SubmissionAddr is the message submission listener (RFC 6409, e.g. ":587"):
 	// STARTTLS, and MAIL only after AUTH. Empty disables it.
 	SubmissionAddr string `json:"submission_addr"`
-	DaneResolver   string `json:"dane_resolver"` // address of a DNSSEC-validating resolver for outbound DANE/TLSA (RFC 7672); bare host gets :53, empty disables DANE (opportunistic TLS only)
+	LMTPAddr       string `json:"lmtp_addr,omitempty"`  // LMTP plaintext + STARTTLS listen address (RFC 2033, e.g. "127.0.0.1:24"); empty disables, port 25 rejected
+	LMTPSAddr      string `json:"lmtps_addr,omitempty"` // LMTP implicit-TLS listen address (e.g. "127.0.0.1:2400"); empty disables, port 25 rejected
+	DaneResolver   string `json:"dane_resolver"`        // address of a DNSSEC-validating resolver for outbound DANE/TLSA (RFC 7672); bare host gets :53, empty disables DANE (opportunistic TLS only)
 
 	// Gateway front door. Only the gateway daemon reads these; every other daemon
 	// ignores them, so they stay optional in the one shared config. Each empty field

@@ -619,6 +619,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runSensitivityLabelToolContracts()
 	env.runVERPToolContracts()
 	env.runLDAPServerToolContracts()
+	env.runLMTPToolContracts()
 	env.runSMTPConnectorToolContracts()
 
 	for i := range listRes.Tools {
@@ -4738,6 +4739,22 @@ func (e *contractEnv) runLDAPServerToolContracts() {
 	e.callOK("set_ldap_server_settings", map[string]any{
 		"enabled": false, "require_tls": true, "allow_user_bind": false,
 		"allow_anonymous": false, "max_results": 500, "max_search_seconds": 15,
+	})
+}
+
+func (e *contractEnv) runLMTPToolContracts() {
+	e.t.Helper()
+	if raw := e.callOK("show_lmtp_settings", nil); !strings.Contains(raw, `"allowed_cidrs":[]`) {
+		e.t.Fatalf("show_lmtp_settings unexpected: %s", raw)
+	}
+	callMustFailContaining(e.t, e.sess, "set_lmtp_settings", map[string]any{
+		"enabled": true, "auth_required": true, "require_tls": true, "allowed_cidrs": []string{"not-a-cidr"},
+	}, "invalid lmtp allowed CIDR")
+	e.callOK("set_lmtp_settings", map[string]any{
+		"enabled": true, "auth_required": false, "require_tls": true, "allowed_cidrs": []string{"127.0.0.1/32"},
+	})
+	e.callOK("set_lmtp_settings", map[string]any{
+		"enabled": false, "auth_required": true, "require_tls": true, "allowed_cidrs": []string{},
 	})
 }
 

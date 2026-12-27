@@ -1632,5 +1632,16 @@
     "colLocation": "Location",
     "colDevice": "Device",
     "colAlert": "Alert"
+  },
+  "lmtp": {
+    "title": "LMTP server",
+    "desc": "Runtime policy for RFC 2033 local and cluster mailbox delivery.",
+    "enabled": "Enable LMTP listener",
+    "authRequired": "Require authentication",
+    "requireTLS": "Require STARTTLS",
+    "allowedCIDRs": "Allowed client CIDRs",
+    "save": "Save LMTP settings",
+    "saved": "LMTP settings saved; the MTA applies them within a minute.",
+    "saveFailed": "Could not save LMTP settings."
   }
 }

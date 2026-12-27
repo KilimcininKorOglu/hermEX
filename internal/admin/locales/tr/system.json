@@ -1632,5 +1632,16 @@
     "colLocation": "Konum",
     "colDevice": "Cihaz",
     "colAlert": "Uyarı"
+  },
+  "lmtp": {
+    "title": "LMTP sunucusu",
+    "desc": "RFC 2033 yerel ve küme posta kutusu teslimatı için çalışma zamanı ilkesi.",
+    "enabled": "LMTP dinleyicisini etkinleştir",
+    "authRequired": "Kimlik doğrulama zorunlu",
+    "requireTLS": "STARTTLS zorunlu",
+    "allowedCIDRs": "İzin verilen istemci CIDR adresleri",
+    "save": "LMTP ayarlarını kaydet",
+    "saved": "LMTP ayarları kaydedildi; MTA bir dakika içinde uygular.",
+    "saveFailed": "LMTP ayarları kaydedilemedi."
   }
 }

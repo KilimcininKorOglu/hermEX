@@ -207,7 +207,7 @@ var cleanTableNames = []string{
 	"dlp_incidents", "dlp_rules",
 	"sensitivity_auto_label_rules",
 	"oab_oals", "oab_tenants", "oab_settings",
-	"ldap_service_binds", "ldap_server_settings", "alias_request_settings", "smtp_connector_usage", "smtp_connectors",
+	"ldap_service_binds", "ldap_server_settings", "lmtp_settings", "alias_request_settings", "smtp_connector_usage", "smtp_connectors",
 	"sieve_ext_list_members", "sieve_ext_lists",
 	"sieve_global_scripts", "imap_server_metadata",
 	"sieve_settings", "jmap_settings", "jmap_push_subscriptions",

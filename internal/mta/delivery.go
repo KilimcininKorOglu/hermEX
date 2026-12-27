@@ -95,6 +95,7 @@ type Backend struct {
 	BIMIResolver    bimi.Resolver
 	BIMIHTTPClient  *http.Client
 	ConnectorQuota  ConnectorQuotaStore
+	LMTPSecret      []byte // optional shared secret accepted on LMTP listeners for hermex-lmtp / lmtp auth
 }
 
 // NewSession implements smtp.Backend.
@@ -170,6 +171,10 @@ type session struct {
 	moderatedLists       []moderatedListHold
 	verpSources          map[string]string
 	verpEnvelopes        []directory.VERPEnvelope
+	lmtp                 bool
+	lmtpSecret           []byte
+	lmtpAuthed           bool
+	lmtpEntries          []lmtpRcptEntry
 }
 
 // addForward adds an external recipient a local domain relays this message to.
@@ -188,38 +193,37 @@ func (s *session) addForward(domain string, rcpt relay.DSNRecipient) {
 // the directory and records the authenticated identity for send authorization. It
 // reports false when the directory cannot authenticate or the credentials fail.
 func (s *session) Auth(username, password string) bool {
+	if s.lmtp {
+		return s.authLMTP(username, password)
+	}
 	if handled, ok := s.tryAuthTransactionalKey(username, password); handled {
 		return ok
 	}
 	authn, ok := s.accounts.(directory.Authenticator)
-	if !ok {
-		return false
-	}
-	// Throttle online guessing: a client address that has piled up failed logins,
-	// or an account that has, is refused before the password is checked, so the
-	// directory's 600k-round hash never runs for it. Submission is a direct
-	// connection, so the address axis is the real client's.
-	if s.limiter != nil && !s.limiter.Allowed(s.remoteAddr, username) {
+	if !ok || (s.limiter != nil && !s.limiter.Allowed(s.remoteAddr, username)) {
 		return false
 	}
 	path, ok := directory.AuthenticateClientContext(authn, username, password, "smtp", s.remoteAddr)
 	if !ok {
-		directory.RecordProtocolLogin(authn, directory.LoginEventInput{Email: username, Protocol: "smtp", AuthMethod: "password", Outcome: directory.LoginOutcomeFailure, ClientIP: s.remoteAddr})
-		if s.limiter != nil {
-			s.limiter.Fail(s.remoteAddr, username)
-		}
-		// Record the attempt with the user it tried, never the password.
-		s.logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.MTA, Name: "auth.fail", User: username, RemoteAddr: s.remoteAddr})
-		return false
+		return s.failSMTPAuth(authn, username)
 	}
+	return s.succeedSMTPAuth(authn, username, path)
+}
+
+func (s *session) failSMTPAuth(authn directory.Authenticator, username string) bool {
+	directory.RecordProtocolLogin(authn, directory.LoginEventInput{Email: username, Protocol: "smtp", AuthMethod: "password", Outcome: directory.LoginOutcomeFailure, ClientIP: s.remoteAddr})
+	if s.limiter != nil {
+		s.limiter.Fail(s.remoteAddr, username)
+	}
+	s.logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.MTA, Name: "auth.fail", User: username, RemoteAddr: s.remoteAddr})
+	return false
+}
+
+func (s *session) succeedSMTPAuth(authn directory.Authenticator, username, path string) bool {
 	directory.RecordProtocolLogin(authn, directory.LoginEventInput{Email: username, Protocol: "smtp", AuthMethod: "password", Outcome: directory.LoginOutcomeSuccess, ClientIP: s.remoteAddr})
 	if s.limiter != nil {
 		s.limiter.Succeed(s.remoteAddr, username)
 	}
-	// The SMTP privilege gates authenticated submission only; inbound intake never
-	// authenticates, so a user whose SMTP privilege is revoked can still receive
-	// mail but cannot submit. Fail closed: a directory that cannot name the
-	// account's privileges grants none.
 	if privs, known := authn.Privileges(username); !known || !privs.SMTP {
 		return false
 	}
@@ -252,6 +256,10 @@ func (s *session) AuthBearer(user, token string) bool {
 	}
 	if privs, known := authn.Privileges(canon); !known || !privs.SMTP {
 		return false
+	}
+	if s.lmtp {
+		s.lmtpAuthed = true
+		return true
 	}
 	s.authUser, s.authMailbox = canon, path
 	return true
@@ -394,6 +402,9 @@ func (s *session) checkFutureReleaseQuota(from string, releaseAt time.Time) erro
 }
 
 func (s *session) validateMailSender(from string) error {
+	if s.lmtp {
+		return nil
+	}
 	if err := s.enforceInboundPartnerConnector(from); err != nil {
 		return err
 	}
@@ -532,6 +543,20 @@ func (s *session) authorizeHeaderFrom(raw []byte) error {
 // user-unknown that must never be relayed (it would loop straight back), unless
 // the domain is split and another host serves that address.
 func (s *session) Rcpt(to string, params smtp.RcptParams) error {
+	tStart := len(s.targets)
+	modStart := len(s.moderatedLists)
+	trapStart := len(s.spamTraps)
+	virtStart := len(s.inboundVirtual)
+	verpStart := len(s.verpEnvelopes)
+	fwdStart := totalForwardRcpts(s.forwards)
+	err := s.rcptInner(to, params)
+	if err == nil && s.lmtp {
+		s.recordLMTPRcpt(to, tStart, modStart, trapStart, virtStart, verpStart, fwdStart)
+	}
+	return err
+}
+
+func (s *session) rcptInner(to string, params smtp.RcptParams) error {
 	// A distribution-list recipient expands to its members. The posting-privilege
 	// gate refuses here (a 550, no message accepted, no backscatter, exactly like
 	// the receive-quota gate); members are then routed leniently, since a stale
@@ -619,6 +644,9 @@ func (s *session) routeUnmatchedRecipient(to, notify, orcpt string) error {
 	}
 	if handled, err := s.verpBounce(to); handled {
 		return err
+	}
+	if s.lmtp {
+		return &smtp.PermError{Code: 550, Message: fmt.Sprintf("5.7.1 relay denied for <%s>", to)}
 	}
 	if handled, err := s.routeDirectSendExternal(to, notify, orcpt); handled {
 		return err
@@ -1178,10 +1206,14 @@ func (s *session) deliverSessionPublicFolder(t target, sc scoring, received time
 }
 
 func (s *session) emitLocalSuccessDSNs(when time.Time) {
+	s.emitTargetSuccessDSNs(s.targets, when)
+}
+
+func (s *session) emitTargetSuccessDSNs(targets []target, when time.Time) {
 	if s.from == "" {
 		return
 	}
-	for _, t := range s.targets {
+	for _, t := range targets {
 		if !NotifySuccessWanted(t.notify) {
 			continue
 		}
@@ -1499,6 +1531,7 @@ func (s *session) Reset() {
 	s.moderatedLists = nil
 	s.verpSources = nil
 	s.verpEnvelopes = nil
+	s.lmtpEntries = nil
 }
 func (s *session) Logout() error { return nil }
 

@@ -286,7 +286,8 @@
     "dnsblReputation": "DNSBL itibar izleyicisi",
     "declarativeConfig": "bildirimsel yapılandırma",
     "deliverabilityObservatory": "teslimat ve TLS gözlemevi",
-    "spamTraps": "spam tuzakları"
+    "spamTraps": "spam tuzakları",
+    "lmtpSettings": "LMTP ayarları"
   },
   "time": {
     "justNow": "az önce",

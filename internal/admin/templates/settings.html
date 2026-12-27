@@ -28,6 +28,7 @@
 {{template "message-size-card" .}}
 {{template "outbound-card" .}}
 {{template "relay-card" .}}
+{{template "lmtp-card" .}}
 {{template "gateway-card" .}}
 {{template "digest-card" .}}
 {{template "autoreply-card" .}}
@@ -129,6 +130,24 @@
 <form class="narrow" hx-post="/admin/ui/recoverable-retention" hx-target="#recoverable-retention-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <label>{{t "settings.daysToKeep"}} <input type="number" name="recoverable_retention_days" value="{{.RecoverableRetentionDays}}" min="0"></label>
 <button type="submit">{{t "settings.saveRecoverable"}}</button>
+</form>
+{{end}}
+</div>{{end}}
+
+{{define "lmtp-card"}}<section class="card">
+{{template "card-head" (dict "Icon" "server" "Title" "lmtp.title" "Desc" "lmtp.desc")}}
+{{template "lmtp-panel" .}}
+</section>{{end}}
+
+{{define "lmtp-panel"}}<div id="lmtp-panel">
+{{template "notice" .Notice}}
+{{with index .ReadFailed "lmtp"}}<p class="error">{{t .}}</p>{{else}}
+<form class="form-grid" hx-post="/admin/ui/settings/lmtp" hx-target="#lmtp-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label class="check"><input type="checkbox" name="lmtp_enabled" value="1"{{if .LMTPEnabled}} checked{{end}}> {{t "lmtp.enabled"}}</label>
+<label class="check"><input type="checkbox" name="lmtp_auth_required" value="1"{{if .LMTPAuthRequired}} checked{{end}}> {{t "lmtp.authRequired"}}</label>
+<label class="check"><input type="checkbox" name="lmtp_require_tls" value="1"{{if .LMTPRequireTLS}} checked{{end}}> {{t "lmtp.requireTLS"}}</label>
+<label class="full">{{t "lmtp.allowedCIDRs"}} <input type="text" name="lmtp_allowed_cidrs" value="{{.LMTPAllowedCIDRs}}" placeholder="127.0.0.1/32, 10.0.0.0/8"></label>
+<button type="submit">{{t "lmtp.save"}}</button>
 </form>
 {{end}}
 </div>{{end}}

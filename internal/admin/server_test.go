@@ -260,6 +260,8 @@ type fakeDir struct {
 	senderInt, senderExt     string
 	ldapConns                map[int64]directory.LDAPConnection
 	ldapBindings             map[int64]directory.LDAPBinding
+	lmtpSettings             directory.LMTPSettings
+	lmtpSet                  bool
 	defaultSyncPolicy        easpolicy.Policy
 
 	// domain device-policy override: GetDomainSyncPolicy returns domainSyncPolicy;
@@ -1462,6 +1464,24 @@ func (f *fakeDir) SetLDAPServerSettings(s directory.LDAPServerSettings) error {
 	}
 	f.ldapServerSettings = s
 	f.ldapServerSet = true
+	return nil
+}
+func (f *fakeDir) GetLMTPSettings() (directory.LMTPSettings, bool, error) {
+	if err := f.readErrs["GetLMTPSettings"]; err != nil {
+		return directory.LMTPSettings{}, false, err
+	}
+	if !f.lmtpSet {
+		return directory.DefaultLMTPSettings(), false, nil
+	}
+	return directory.NormalizeLMTPSettings(f.lmtpSettings), true, nil
+}
+func (f *fakeDir) SetLMTPSettings(s directory.LMTPSettings) error {
+	s = directory.NormalizeLMTPSettings(s)
+	if err := directory.ValidateLMTPSettings(s); err != nil {
+		return err
+	}
+	f.lmtpSettings = s
+	f.lmtpSet = true
 	return nil
 }
 func (f *fakeDir) ListLDAPServiceBinds(orgID, domainID *int64) ([]directory.LDAPServiceBind, error) {

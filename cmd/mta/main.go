@@ -241,7 +241,7 @@ func (d *mtaDaemon) wireDelivery() {
 	health.SetDrainStateProvider(d.router.LocalDrainState)
 	d.router.SetDomainLookup(d.dir)
 	d.router.SetHealthProber(d.cfg.InternalPodSecretBytes(), d.dir)
-	mta.EnableClusterDelivery(d.router, d.cfg.InternalPodSecretBytes(), d.logger)
+	mta.EnableClusterDeliveryWithHostname(d.router, d.cfg.InternalPodSecretBytes(), d.cfg.Hostname, d.logger)
 	bridge := podbridge.NewClient(d.router, d.cfg.InternalPodSecretBytes(), d.logger)
 	d.router.SetFailoverHandler(replication.NewEngine(d.dir, d.router, bridge, d.cfg, d.cfg.NodeIDValue(), d.logger).TryAutoFailover)
 	d.dir.SetClusterHooks(bridge)
@@ -474,7 +474,7 @@ func (d *mtaDaemon) startServer(scorer *antispam.Scorer, lim limiters, addr stri
 	go runDigest(dir, cfg.NodeIDValue(), []byte(cfg.DigestSecret), cfg.Hostname, d.lockPass(directory.NodeLockName(directory.LockDigest, cfg.NodeIDValue())), logger)
 	go runQuotaWarnings(dir, d.spool, cfg.NodeIDValue(), cfg.Hostname, d.lockPass(directory.NodeLockName(directory.LockQuotaWarn, cfg.NodeIDValue())), logger)
 	bimiLoader := newBIMIRootCache(dir, logger)
-	srv := &smtp.Server{Backend: &mta.Backend{Accounts: dir, Spool: d.spool, Logger: logger, Scorer: scorer, History: dir, Greylist: lim.greylist, RateLimit: lim.rate, Thresholds: dir, RecipientAccess: dir, Outbound: lim.outbound, Limiter: lim.login, Reports: dir, DMARC: gatedDMARC{sw: d.dmarc, rec: d.spool}, AuthServID: cfg.Hostname, Forwarding: d.forward, BIMIRootCAs: bimiLoader.Roots, ConnectorQuota: dir}, Hostname: cfg.Hostname, Logger: logger}
+	srv := &smtp.Server{Backend: &mta.Backend{Accounts: dir, Spool: d.spool, Logger: logger, Scorer: scorer, History: dir, Greylist: lim.greylist, RateLimit: lim.rate, Thresholds: dir, RecipientAccess: dir, Outbound: lim.outbound, Limiter: lim.login, Reports: dir, DMARC: gatedDMARC{sw: d.dmarc, rec: d.spool}, AuthServID: cfg.Hostname, Forwarding: d.forward, BIMIRootCAs: bimiLoader.Roots, ConnectorQuota: dir, LMTPSecret: cfg.InternalPodSecretBytes()}, Hostname: cfg.Hostname, Logger: logger}
 	// The built-in ceiling holds from the first accepted connection, so a settings
 	// read that fails at startup still leaves inbound DATA bounded.
 	srv.SetMaxSize(directory.DefaultMaxInboundBytes)
@@ -518,6 +518,7 @@ func (d *mtaDaemon) startServer(scorer *antispam.Scorer, lim limiters, addr stri
 	log.Printf("hermex-mta listening on %s", addr)
 	d.addImplicitTLS(srv, provider)
 	d.addSubmission(srv, provider)
+	d.addLMTP(srv, provider)
 	return srv, provider
 }
 
@@ -551,6 +552,65 @@ func (d *mtaDaemon) addImplicitTLS(srv *smtp.Server, provider *tlscert.Provider)
 	}
 	srv.AddListener(tln)
 	log.Printf("hermex-mta listening on %s (implicit TLS)", d.cfg.SMTPSAddr)
+}
+
+// addLMTP attaches the optional RFC 2033 LMTP plaintext+STARTTLS and implicit-TLS
+// listeners, rejecting TCP port 25 fail-fast per RFC 2033 section 5.
+func (d *mtaDaemon) addLMTP(srv *smtp.Server, provider *tlscert.Provider) {
+	if err := smtp.ValidateLMTPListenAddr(d.cfg.LMTPAddr); err != nil {
+		log.Fatalf("hermex-mta: %v", err)
+	}
+	if err := smtp.ValidateLMTPListenAddr(d.cfg.LMTPSAddr); err != nil {
+		log.Fatalf("hermex-mta: %v", err)
+	}
+	applyLMTPSettings(d.dir, d.logger, srv)
+	go runLMTPMaintenance(d.dir, d.logger, srv)
+	if d.cfg.LMTPAddr != "" {
+		ln, err := net.Listen("tcp", d.cfg.LMTPAddr)
+		if err != nil {
+			log.Fatalf("hermex-mta: lmtp on %s: %v", d.cfg.LMTPAddr, err)
+		}
+		srv.AddLMTPListener(proxyproto.WrapListener(ln, mustProxyConfig(d.cfg)))
+		log.Printf("hermex-mta listening on %s (LMTP)", d.cfg.LMTPAddr)
+	}
+	if d.cfg.LMTPSAddr != "" {
+		if !provider.TLSEnabled() {
+			log.Fatalf("hermex-mta: lmtps on %s needs TLS, and none is configured", d.cfg.LMTPSAddr)
+		}
+		tln, err := serve.TLSListenerWithProxy(d.cfg.LMTPSAddr, provider, mustProxyConfig(d.cfg))
+		if err != nil {
+			log.Fatalf("hermex-mta: lmtps on %s: %v", d.cfg.LMTPSAddr, err)
+		}
+		srv.AddLMTPListener(tln)
+		log.Printf("hermex-mta listening on %s (LMTPS implicit TLS)", d.cfg.LMTPSAddr)
+	}
+}
+
+func applyLMTPSettings(dir *directory.SQLDirectory, logger *logging.Logger, srv *smtp.Server) {
+	cfg, found, err := dir.GetLMTPSettings()
+	if err != nil {
+		logging.SettingsReadFailed(logger, daemonName, "lmtp-settings", "leaving the LMTP policy unchanged", err)
+		return
+	}
+	if !found {
+		cfg = directory.DefaultLMTPSettings()
+	}
+	if err := srv.SetLMTPPolicy(smtp.LMTPPolicy{
+		Enabled:      cfg.Enabled,
+		AuthRequired: cfg.AuthRequired,
+		RequireTLS:   cfg.RequireTLS,
+		AllowedCIDRs: cfg.AllowedCIDRs,
+	}); err != nil {
+		logging.SettingsReadFailed(logger, daemonName, "lmtp-settings", "leaving the LMTP policy unchanged", err)
+	}
+}
+
+func runLMTPMaintenance(dir *directory.SQLDirectory, logger *logging.Logger, srv *smtp.Server) {
+	tick := time.NewTicker(time.Minute)
+	defer tick.Stop()
+	for range tick.C {
+		applyLMTPSettings(dir, logger, srv)
+	}
 }
 
 // applySMTPLineLimit reads the stored SMTP command-line cap and applies it to the

@@ -23,6 +23,7 @@ func (s *Server) settingsPageData(r *http.Request, notice panelNotice) map[strin
 	// antispamPageData always sets ReadFailed; the other cards record into it too.
 	failed := data["ReadFailed"].(readFailures)
 	s.addLimitSettings(data, failed)
+	s.fillLMTPSettings(data, failed)
 	s.fillDKIMRotationDefaults(data, failed)
 	s.fillIRMSettings(data, failed)
 	s.fillItemVersionSettings(data, failed)

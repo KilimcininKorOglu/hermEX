@@ -423,6 +423,7 @@ func (s *Server) collectSystemSettings() (map[string]any, error) {
 		{"size_limits", optSetting(s.dir.GetSizeLimits)},
 		{"sieve_settings", optSetting(s.dir.GetSieveSettings)},
 		{"jmap_settings", optSetting(s.dir.GetJMAPSettings)},
+		{"lmtp_settings", optSetting(s.dir.GetLMTPSettings)},
 		{"irm_settings", optSetting(s.dir.GetIRMSettings)},
 		{"item_version_settings", optSetting(s.dir.GetItemVersionSettings)},
 		{"user_mcp_settings", optSetting(s.dir.GetUserMCPSettings)},
