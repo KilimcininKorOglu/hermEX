@@ -118,6 +118,8 @@ def main() -> int:
     ahdr = {"X-CSRF-Token": csrf}
 
     wop, _ = make_opener(args.insecure)
+    st, _, _ = http_req(wop, f"{args.webmail_base}/api/v1/mail/export?id=inbox:1&format=tar")
+    record("webmail_export_unauth_bad_format_401", st == 401, f"HTTP {st}")
     st, _ = http_json(wop, f"{args.webmail_base}/api/v1/auth/login", "POST", {"email": args.mail_user, "password": args.mail_pass})
     record("webmail_login", st == 200, f"HTTP {st}")
     if st != 200:

@@ -218,17 +218,17 @@ func isAttachmentPart(p *mime.Part) bool {
 
 // handleExport serves a message as a downloadable .eml (default) or .msg file.
 func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
-	format, ok := parseExportFormat(r.URL.Query().Get("format"))
-	if !ok {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unsupported export format"})
-		return
-	}
 	msgID := r.URL.Query().Get("id")
 	mb, fid, uid, ok := s.locateMailbox(w, r, msgID, accessRead)
 	if !ok {
 		return
 	}
 	defer closeStore(mb.st)
+	format, ok := parseExportFormat(r.URL.Query().Get("format"))
+	if !ok {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unsupported export format"})
+		return
+	}
 	raw, err := mb.st.GetMessageRaw(fid, uid)
 	if err != nil {
 		http.Error(w, "not found", http.StatusNotFound)

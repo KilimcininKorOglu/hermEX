@@ -31,6 +31,11 @@ func assertMSGUnauthRejected(t *testing.T, srv *Server) {
 	if recExp.Code != http.StatusUnauthorized {
 		t.Fatalf("unauth export-msg status = %d, want 401", recExp.Code)
 	}
+	recBadFmt := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recBadFmt, httptest.NewRequest(http.MethodGet, "/api/v1/mail/export?id=inbox:1&format=tar", nil))
+	if recBadFmt.Code != http.StatusUnauthorized {
+		t.Fatalf("unauth export bad format status = %d, want 401", recBadFmt.Code)
+	}
 	recImp := httptest.NewRecorder()
 	reqImp := httptest.NewRequest(http.MethodPost, "/api/v1/mail/import", strings.NewReader(`{"file":"AAAA","format":"msg"}`))
 	reqImp.Header.Set("Content-Type", "application/json")
