@@ -196,7 +196,7 @@ func TestContactExport(t *testing.T) {
 }
 
 // TestContactExportDistributionList proves a contact group (IPM.DistList)
-// exports as a multi-vCard document: one minimal vCard per member address.
+// exports as an RFC 6350 KIND:group vCard carrying its MEMBER addresses.
 func TestContactExportDistributionList(t *testing.T) {
 	do := apiDo(t)
 
@@ -209,10 +209,11 @@ func TestContactExportDistributionList(t *testing.T) {
 	rec := do(http.MethodGet, "/api/v1/contacts/"+created.Contact.ID+"/vcard", "")
 	wantStatus(t, "export", rec, http.StatusOK)
 	body := rec.Body.String()
-	// One BEGIN:VCARD per member.
-	wantEq(t, "exported vCard count", strings.Count(body, "BEGIN:VCARD"), 2)
-	wantContains(t, "export body", body, "EMAIL:eng-a@hermex.test")
-	wantContains(t, "export body", body, "EMAIL:eng-b@hermex.test")
+	wantEq(t, "exported vCard count", strings.Count(body, "BEGIN:VCARD"), 1)
+	wantContains(t, "export body", body, "KIND:group")
+	wantContains(t, "export body", body, "FN:Engineering")
+	wantContains(t, "export body", body, "MEMBER:mailto:eng-a@hermex.test")
+	wantContains(t, "export body", body, "MEMBER:mailto:eng-b@hermex.test")
 
 	// Expand the distribution list into its member addresses, the compose
 	// recipient-picker path: a non-group id must be rejected, the group id returns

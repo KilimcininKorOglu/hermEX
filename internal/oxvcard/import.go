@@ -41,6 +41,9 @@ func Import(raw []byte, opt Options) (*oxcmail.Message, error) {
 	if err != nil {
 		return nil, err
 	}
+	if isGroupCard(card) {
+		return buildDistListFromCard(card, opt, uidTag)
+	}
 	return buildMessageFromCard(card, opt, named, uidTag), nil
 }
 

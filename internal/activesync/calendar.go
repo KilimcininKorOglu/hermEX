@@ -9,6 +9,7 @@ import (
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
 	"hermex/internal/oxcical"
+	"hermex/internal/oxvcard"
 	"hermex/internal/wbxml"
 )
 
@@ -421,25 +422,44 @@ func pendingObjectChangesFiltered(st *objectstore.Store, className string, ft in
 	var pending []objectChange
 	live := make(map[string]bool, len(objs))
 	for _, o := range objs {
-		sid := strconv.FormatInt(o.ID, 10)
-		prev, synced := cstate.Items[sid]
-		if ft != filterTypeAll && !objectMatchesFilter(st, className, o.ID, ft, now) {
-			if synced {
-				live[sid] = true
-				pending = append(pending, objectChange{kind: changeSoftDelete, sid: sid, id: o.ID})
+		if ch, keep, ok := classifyObjectChange(st, className, ft, now, o, cstate); ok {
+			if keep {
+				live[ch.sid] = true
 			}
-			continue
-		}
-		live[sid] = true
-		// #nosec G115 -- a store id crosses SQLite's signed 64-bit column; both widths hold the same bits and the value round-trips exactly
-		cn := int64(o.ChangeNumber)
-		switch {
-		case !synced:
-			pending = append(pending, objectChange{changeAdd, sid, o.ID, cn})
-		case prev != cn:
-			pending = append(pending, objectChange{changeChange, sid, o.ID, cn})
+			pending = append(pending, ch)
+		} else if keep {
+			live[strconv.FormatInt(o.ID, 10)] = true
 		}
 	}
+	return appendObjectDeletes(pending, cstate, live)
+}
+
+func classifyObjectChange(st *objectstore.Store, className string, ft int, now time.Time,
+	o objectstore.FolderObject, cstate *collectionState) (objectChange, bool, bool) {
+	if className == "Contacts" && isDistListObject(st, o.ID) {
+		return objectChange{}, false, false
+	}
+	sid := strconv.FormatInt(o.ID, 10)
+	prev, synced := cstate.Items[sid]
+	if ft != filterTypeAll && !objectMatchesFilter(st, className, o.ID, ft, now) {
+		if synced {
+			return objectChange{kind: changeSoftDelete, sid: sid, id: o.ID}, true, true
+		}
+		return objectChange{}, false, false
+	}
+	// #nosec G115 -- a store id crosses SQLite's signed 64-bit column; both widths hold the same bits and the value round-trips exactly
+	cn := int64(o.ChangeNumber)
+	switch {
+	case !synced:
+		return objectChange{changeAdd, sid, o.ID, cn}, true, true
+	case prev != cn:
+		return objectChange{changeChange, sid, o.ID, cn}, true, true
+	default:
+		return objectChange{}, true, false
+	}
+}
+
+func appendObjectDeletes(pending []objectChange, cstate *collectionState, live map[string]bool) []objectChange {
 	var deletes []string
 	for sid := range cstate.Items {
 		if !live[sid] {
@@ -451,6 +471,17 @@ func pendingObjectChangesFiltered(st *objectstore.Store, className string, ft in
 		pending = append(pending, objectChange{kind: changeDelete, sid: sid})
 	}
 	return pending
+}
+
+// isDistListObject reports whether objectID is a personal distribution list
+// (IPM.DistList), which MS-ASCNTC has no schema to represent and Exchange
+// ActiveSync omits from Contacts Sync and Fetch.
+func isDistListObject(st *objectstore.Store, objectID int64) bool {
+	pv, err := st.GetMessageProperties(objectID, mapi.PrMessageClass)
+	if err != nil {
+		return false
+	}
+	return oxvcard.IsDistListClass(stringProp(pv, mapi.PrMessageClass))
 }
 
 // renderObjectChange builds one change's command and records it in the snapshot.

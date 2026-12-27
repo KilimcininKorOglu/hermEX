@@ -1,7 +1,6 @@
 package webmailapi
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -24,62 +23,59 @@ import (
 // fields (title, department, phones, birthday, home address, IM, web page) round-
 // trip through oxvcard's vCard import/export, the same path every protocol reads.
 type contactJSON struct {
-	ID                string   `json:"id"`
-	Name              string   `json:"name"`                 // FN (formatted name)
-	Prefix            string   `json:"prefix,omitempty"`     // PrDisplayNamePrefix (N component 3: Dr./Mr./...)
-	FirstName         string   `json:"firstName,omitempty"`  // PrGivenName (N component 1)
-	MiddleName        string   `json:"middleName,omitempty"` // PrMiddleName (N component 2)
-	LastName          string   `json:"lastName,omitempty"`   // PrSurname (N component 0)
-	Suffix            string   `json:"suffix,omitempty"`     // PrGeneration (N component 4: Jr./Sr./...)
-	Email             string   `json:"email"`
-	Email2            string   `json:"email2,omitempty"` // PidLidEmail2EmailAddress (vCard 2nd EMAIL)
-	Email3            string   `json:"email3,omitempty"` // PidLidEmail3EmailAddress (vCard 3rd EMAIL)
-	Phone             string   `json:"phone,omitempty"`  // business telephone
-	Company           string   `json:"company,omitempty"`
-	JobTitle          string   `json:"jobTitle,omitempty"`
-	Department        string   `json:"department,omitempty"`
-	MobilePhone       string   `json:"mobilePhone,omitempty"`
-	HomePhone         string   `json:"homePhone,omitempty"`
-	BusinessFax       string   `json:"businessFax,omitempty"` // PrBusinessFaxNumber (vCard TEL;TYPE=fax,work)
-	Birthday          string   `json:"birthday,omitempty"`    // YYYY-MM-DD
-	Nickname          string   `json:"nickname,omitempty"`    // PrNickname (vCard NICKNAME)
-	FileAs            string   `json:"fileAs,omitempty"`      // PidLidFileAs (PSETID_Address named prop)
-	Profession        string   `json:"profession,omitempty"`  // PrProfession
-	Spouse            string   `json:"spouse,omitempty"`      // PrSpouseName
-	HomeStreet        string   `json:"homeStreet,omitempty"`
-	HomeCity          string   `json:"homeCity,omitempty"`
-	HomeState         string   `json:"homeState,omitempty"`
-	HomePostal        string   `json:"homePostal,omitempty"`
-	HomeCountry       string   `json:"homeCountry,omitempty"`
-	WorkStreet        string   `json:"workStreet,omitempty"`
-	WorkCity          string   `json:"workCity,omitempty"`
-	WorkState         string   `json:"workState,omitempty"`
-	WorkPostal        string   `json:"workPostal,omitempty"`
-	WorkCountry       string   `json:"workCountry,omitempty"`
-	OtherStreet       string   `json:"otherStreet,omitempty"`
-	OtherCity         string   `json:"otherCity,omitempty"`
-	OtherState        string   `json:"otherState,omitempty"`
-	OtherPostal       string   `json:"otherPostal,omitempty"`
-	OtherCountry      string   `json:"otherCountry,omitempty"`
-	IMAddress         string   `json:"imAddress,omitempty"`
-	WebPage           string   `json:"webPage,omitempty"`
-	Anniversary       string   `json:"anniversary,omitempty"` // YYYY-MM-DD (PrWeddingAnniversary, direct prop)
-	Billing           string   `json:"billing,omitempty"`     // PidLidBilling (PSETID_Common named prop)
-	Assistant         string   `json:"assistant,omitempty"`   // PrAssistant
-	Manager           string   `json:"manager,omitempty"`     // PrManagerName
-	Office            string   `json:"office,omitempty"`      // PrOfficeLocation
-	Categories        []string `json:"categories,omitempty"`  // PidNameKeywords, shared category list
-	IsGroup           bool     `json:"is_group,omitempty"`
-	Members           []string `json:"members,omitempty"`
-	ETag              string   `json:"etag,omitempty"`
-	ChangeKey         string   `json:"changeKey,omitempty"`
-	ExpectedETag      string   `json:"expectedEtag,omitempty"`
-	ExpectedChangeKey string   `json:"expectedChangeKey,omitempty"`
-}
-
-// distListBody is the JSON payload stored in a contact group's message body.
-type distListBody struct {
-	Members []string `json:"members"`
+	ID                string                   `json:"id"`
+	Name              string                   `json:"name"`                 // FN (formatted name)
+	Prefix            string                   `json:"prefix,omitempty"`     // PrDisplayNamePrefix (N component 3: Dr./Mr./...)
+	FirstName         string                   `json:"firstName,omitempty"`  // PrGivenName (N component 1)
+	MiddleName        string                   `json:"middleName,omitempty"` // PrMiddleName (N component 2)
+	LastName          string                   `json:"lastName,omitempty"`   // PrSurname (N component 0)
+	Suffix            string                   `json:"suffix,omitempty"`     // PrGeneration (N component 4: Jr./Sr./...)
+	Email             string                   `json:"email"`
+	Email2            string                   `json:"email2,omitempty"` // PidLidEmail2EmailAddress (vCard 2nd EMAIL)
+	Email3            string                   `json:"email3,omitempty"` // PidLidEmail3EmailAddress (vCard 3rd EMAIL)
+	Phone             string                   `json:"phone,omitempty"`  // business telephone
+	Company           string                   `json:"company,omitempty"`
+	JobTitle          string                   `json:"jobTitle,omitempty"`
+	Department        string                   `json:"department,omitempty"`
+	MobilePhone       string                   `json:"mobilePhone,omitempty"`
+	HomePhone         string                   `json:"homePhone,omitempty"`
+	BusinessFax       string                   `json:"businessFax,omitempty"` // PrBusinessFaxNumber (vCard TEL;TYPE=fax,work)
+	Birthday          string                   `json:"birthday,omitempty"`    // YYYY-MM-DD
+	Nickname          string                   `json:"nickname,omitempty"`    // PrNickname (vCard NICKNAME)
+	FileAs            string                   `json:"fileAs,omitempty"`      // PidLidFileAs (PSETID_Address named prop)
+	Profession        string                   `json:"profession,omitempty"`  // PrProfession
+	Spouse            string                   `json:"spouse,omitempty"`      // PrSpouseName
+	HomeStreet        string                   `json:"homeStreet,omitempty"`
+	HomeCity          string                   `json:"homeCity,omitempty"`
+	HomeState         string                   `json:"homeState,omitempty"`
+	HomePostal        string                   `json:"homePostal,omitempty"`
+	HomeCountry       string                   `json:"homeCountry,omitempty"`
+	WorkStreet        string                   `json:"workStreet,omitempty"`
+	WorkCity          string                   `json:"workCity,omitempty"`
+	WorkState         string                   `json:"workState,omitempty"`
+	WorkPostal        string                   `json:"workPostal,omitempty"`
+	WorkCountry       string                   `json:"workCountry,omitempty"`
+	OtherStreet       string                   `json:"otherStreet,omitempty"`
+	OtherCity         string                   `json:"otherCity,omitempty"`
+	OtherState        string                   `json:"otherState,omitempty"`
+	OtherPostal       string                   `json:"otherPostal,omitempty"`
+	OtherCountry      string                   `json:"otherCountry,omitempty"`
+	IMAddress         string                   `json:"imAddress,omitempty"`
+	WebPage           string                   `json:"webPage,omitempty"`
+	Anniversary       string                   `json:"anniversary,omitempty"` // YYYY-MM-DD (PrWeddingAnniversary, direct prop)
+	Billing           string                   `json:"billing,omitempty"`     // PidLidBilling (PSETID_Common named prop)
+	Assistant         string                   `json:"assistant,omitempty"`   // PrAssistant
+	Manager           string                   `json:"manager,omitempty"`     // PrManagerName
+	Office            string                   `json:"office,omitempty"`      // PrOfficeLocation
+	Categories        []string                 `json:"categories,omitempty"`  // PidNameKeywords, shared category list
+	Notes             string                   `json:"notes,omitempty"`       // PrBody (non-legacy notes on groups)
+	IsGroup           bool                     `json:"is_group,omitempty"`
+	Members           []string                 `json:"members,omitempty"`
+	MemberEntries     []oxvcard.DistListMember `json:"member_entries,omitempty"`
+	ETag              string                   `json:"etag,omitempty"`
+	ChangeKey         string                   `json:"changeKey,omitempty"`
+	ExpectedETag      string                   `json:"expectedEtag,omitempty"`
+	ExpectedChangeKey string                   `json:"expectedChangeKey,omitempty"`
 }
 
 // buildVCard renders a vCard 4.0 for the proven oxvcard import path. The rich
@@ -295,8 +291,8 @@ func (s *Server) handleGetContacts(w http.ResponseWriter, r *http.Request) {
 		}
 		// A contact group is an IPM.DistList: its members live as JSON in the body,
 		// with the group name in PR_SUBJECT.
-		if propString(msg, mapi.PrMessageClass) == "IPM.DistList" {
-			item := distListContact(o.ID, msg)
+		if oxvcard.IsDistListClass(propString(msg, mapi.PrMessageClass)) {
+			item := distListContact(st, o.ID, msg)
 			item.ETag, item.ChangeKey = itemETagFields(st, o.ID)
 			contacts = append(contacts, item)
 			continue
@@ -312,14 +308,27 @@ func (s *Server) handleGetContacts(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"contacts": contacts, "total": len(contacts)})
 }
 
-// distListContact renders a contact group for the listing: its members live as
-// JSON in the body, with the group name in PR_SUBJECT.
-func distListContact(id int64, msg *oxcmail.Message) contactJSON {
+// distListContact renders a contact group for the listing using canonical
+// MS-OXOCNTC properties (falling back to legacy JSON PrBody read-only).
+func distListContact(st *objectstore.Store, id int64, msg *oxcmail.Message) contactJSON {
+	opt := oxvcard.Options{Resolver: st.GetNamedPropIDs}
+	entries := oxvcard.ReadDistListMembers(msg, opt)
+	emails := make([]string, 0, len(entries))
+	for _, m := range entries {
+		emails = append(emails, m.Email)
+	}
+	notes := propString(msg, mapi.PrBody)
+	if oxvcard.IsLegacyDistListJSON(notes) {
+		notes = ""
+	}
 	return contactJSON{
-		ID:      strconv.FormatInt(id, 10),
-		Name:    propString(msg, mapi.PrSubject),
-		IsGroup: true,
-		Members: distListMembers(id, msg),
+		ID:            strconv.FormatInt(id, 10),
+		Name:          oxvcard.ReadDistListName(msg, opt),
+		Notes:         notes,
+		Categories:    storedCategories(st, id),
+		IsGroup:       true,
+		Members:       emails,
+		MemberEntries: entries,
 	}
 }
 
@@ -641,14 +650,21 @@ func (s *Server) handleExpandDistList(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 		return
 	}
-	if propString(msg, mapi.PrMessageClass) != "IPM.DistList" {
+	if !oxvcard.IsDistListClass(propString(msg, mapi.PrMessageClass)) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "not a distribution list"})
 		return
 	}
+	opt := oxvcard.Options{Resolver: st.GetNamedPropIDs}
+	entries := oxvcard.ReadDistListMembers(msg, opt)
+	emails := make([]string, 0, len(entries))
+	for _, m := range entries {
+		emails = append(emails, m.Email)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"id":      strconv.FormatInt(id, 10),
-		"name":    propString(msg, mapi.PrSubject),
-		"members": distListMembers(id, msg),
+		"id":             strconv.FormatInt(id, 10),
+		"name":           oxvcard.ReadDistListName(msg, opt),
+		"members":        emails,
+		"member_entries": entries,
 	})
 }
 
@@ -689,7 +705,7 @@ func storeContact(st *objectstore.Store, c contactJSON) (int64, error) {
 	// A contact group has no vCard contact shape; store it as an IPM.DistList with
 	// the members as a JSON body (the shape handleGetContacts reads back).
 	if c.IsGroup {
-		return storeJSONItem(st, mapi.PrivateFIDContacts, "IPM.DistList", c.Name, distListBody{Members: c.Members})
+		return storeDistList(st, c)
 	}
 	msg, err := oxvcard.Import(buildVCard(c), oxvcard.Options{Resolver: st.GetNamedPropIDs})
 	if err != nil {
@@ -822,10 +838,10 @@ func updateContactInPlaceLocked(st *objectstore.Store, id int64, c contactJSON, 
 	class := propString(msg, mapi.PrMessageClass)
 	meta := objectstore.RevisionMeta{Actor: actor, Source: "webmail"}
 	if c.IsGroup {
-		if class != "IPM.DistList" {
+		if !oxvcard.IsDistListClass(class) {
 			return false, nil
 		}
-		return true, updateDistListLocked(st, id, c, lock, meta)
+		return true, updateDistListLocked(st, id, msg, c, lock, meta)
 	}
 	if !strings.EqualFold(class, "IPM.Contact") {
 		return false, nil
@@ -844,16 +860,66 @@ func updateContactInPlaceLocked(st *objectstore.Store, id int64, c contactJSON, 
 	return true, st.SetCategories(id, c.Categories)
 }
 
-func updateDistListLocked(st *objectstore.Store, id int64, c contactJSON, lock lockExpectation, meta objectstore.RevisionMeta) error {
-	b, err := json.Marshal(distListBody{Members: c.Members})
+func storeDistList(st *objectstore.Store, c contactJSON) (int64, error) {
+	opt := oxvcard.Options{Resolver: st.GetNamedPropIDs}
+	msg := &oxcmail.Message{}
+	if err := oxvcard.WriteDistListProps(msg, opt, c.Name, contactJSONMembers(c), nil); err != nil {
+		return 0, err
+	}
+	if strings.TrimSpace(c.Notes) != "" {
+		msg.Props.Set(mapi.PrBody, c.Notes)
+	}
+	id, err := st.CreateMessage(mapi.PrivateFIDContacts, msg)
 	if err != nil {
+		return 0, err
+	}
+	if len(c.Categories) > 0 {
+		if err := st.SetCategories(id, c.Categories); err != nil {
+			st.LogSwallowedError("contact.group_categories", err)
+		}
+	}
+	return id, nil
+}
+
+func contactJSONMembers(c contactJSON) []oxvcard.DistListMember {
+	if len(c.MemberEntries) > 0 {
+		return c.MemberEntries
+	}
+	out := make([]oxvcard.DistListMember, 0, len(c.Members))
+	for _, m := range c.Members {
+		addr := strings.TrimSpace(m)
+		if addr != "" {
+			out = append(out, oxvcard.DistListMember{Name: addr, Email: addr})
+		}
+	}
+	return out
+}
+
+func updateDistListLocked(st *objectstore.Store, id int64, prev *oxcmail.Message, c contactJSON, lock lockExpectation, meta objectstore.RevisionMeta) error {
+	opt := oxvcard.Options{Resolver: st.GetNamedPropIDs}
+	existing := oxvcard.ReadDistListMembers(prev, opt)
+	tmp := &oxcmail.Message{}
+	if err := oxvcard.WriteDistListProps(tmp, opt, c.Name, contactJSONMembers(c), existing); err != nil {
 		return err
 	}
-	var props mapi.PropertyValues
-	props.Set(mapi.PrSubject, c.Name)
-	props.Set(mapi.PrBody, string(b))
-	_, err = st.ModifyMessagePropertiesIfMatchWithRevision(id, lock.CN, lock.HasLock, meta, props)
-	return err
+	if strings.TrimSpace(c.Notes) != "" {
+		tmp.Props.Set(mapi.PrBody, c.Notes)
+	}
+	var remove []mapi.PropTag
+	if managed, mErr := oxvcard.DistListManagedTags(opt); mErr == nil {
+		for _, tag := range managed {
+			if tag != mapi.PrBody && tag != mapi.PrMessageClass && !tmp.Props.Has(tag) {
+				remove = append(remove, tag)
+			}
+		}
+	}
+	if _, err := st.ModifyMessagePropertiesIfMatchWithRevision(id, lock.CN, lock.HasLock, meta, tmp.Props, remove...); err != nil {
+		return err
+	}
+	if c.Categories != nil {
+		return st.SetCategories(id, c.Categories)
+	}
+	return nil
 }
 
 // setIfPresent stamps a string property, skipping an empty value.
@@ -1162,49 +1228,16 @@ func (s *Server) handleExportContact(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such contact"})
 		return
 	}
-	// A distribution list exports as a multi-vCard document: one minimal vCard per
-	// member (FN + EMAIL), the shape Outlook saves for a personal DL.
-	var vcf []byte
-	if propString(msg, mapi.PrMessageClass) == "IPM.DistList" {
-		vcf = distListVCards(id, msg)
-	} else {
-		vcf, err = oxvcard.Export(msg, oxvcard.Options{Resolver: st.GetNamedPropIDs})
-		if err != nil {
-			logError("contact-export", err, logging.Fields{"id": id})
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not export"})
-			return
-		}
+	vcf, err := oxvcard.Export(msg, oxvcard.Options{Resolver: st.GetNamedPropIDs})
+	if err != nil {
+		logError("contact-export", err, logging.Fields{"id": id})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not export"})
+		return
 	}
 	w.Header().Set("Content-Type", "text/vcard; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+contactFilename(msg)+`.vcf"`)
 	// #nosec G705 -- the daemon stamps X-Content-Type-Options: nosniff and the Content-Type is set explicitly, so the bytes are never interpreted as a document
 	writeBody(w, vcf)
-}
-
-// distListVCards renders a distribution list as one minimal vCard per member.
-func distListVCards(id int64, msg *oxcmail.Message) []byte {
-	var out []byte
-	for _, m := range distListMembers(id, msg) {
-		out = append(out, "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:"+m+"\r\nEMAIL:"+m+"\r\nEND:VCARD\r\n"...)
-	}
-	return out
-}
-
-// distListMembers decodes a contact group's members from the JSON body webmail
-// writes. A group another client wrote (Outlook keeps its notes in the body) has
-// no such list, so it shows no members rather than failing; the body that did not
-// decode is recorded.
-func distListMembers(id int64, msg *oxcmail.Message) []string {
-	text := propString(msg, mapi.PrBody)
-	if text == "" {
-		return nil
-	}
-	var body distListBody
-	if err := json.Unmarshal([]byte(text), &body); err != nil {
-		logError("contact-group-body", err, logging.Fields{"id": id})
-		return nil
-	}
-	return body.Members
 }
 
 // contactFilename is the contact's (or list's) name reduced to the characters

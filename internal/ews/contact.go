@@ -2,7 +2,6 @@ package ews
 
 import (
 	"encoding/base64"
-	"encoding/json"
 	"slices"
 	"strings"
 	"time"
@@ -226,19 +225,17 @@ func contactItemResponse(st *objectstore.Store, id oxews.ItemID, itemID string, 
 }
 
 func buildDistListItem(st *objectstore.Store, id oxews.ItemID, itemID string, msg *oxcmail.Message, fields []extField, includeMime bool) oxews.DistributionList {
-	name := strProp(msg.Props, mapi.PrDisplayName)
-	if name == "" {
-		name = strProp(msg.Props, mapi.PrSubject)
-	}
+	opt := oxvcard.Options{Resolver: st.GetNamedPropIDs}
+	name := oxvcard.ReadDistListName(msg, opt)
 	meta := oxews.ItemMeta{
 		ItemID:    itemID,
 		ChangeKey: changeKey(st, id.MessageID),
 		ItemClass: itemClass(msg.Props),
 	}
-	dl := oxews.BuildDistributionList(meta, name, distListMembersFromBody(msg))
+	dl := oxews.BuildDistributionList(meta, name, distListMembersFromMsg(msg, opt))
 	dl.ExtendedProperties = readExtended(st, id.MessageID, fields)
 	if includeMime {
-		vcf := distListVCardBytes(name, dl.Members)
+		vcf := distListVCardBytes(msg, st)
 		dl.MimeContent = &oxews.MimeContent{
 			CharacterSet: "UTF-8",
 			Content:      base64.StdEncoding.EncodeToString(vcf),
@@ -247,26 +244,21 @@ func buildDistListItem(st *objectstore.Store, id oxews.ItemID, itemID string, ms
 	return dl
 }
 
-func distListMembersFromBody(msg *oxcmail.Message) []oxews.DLMember {
-	raw := strings.TrimSpace(strProp(msg.Props, mapi.PrBody))
-	if raw == "" {
-		return nil
-	}
-	var payload struct {
-		Members []string `json:"members"`
-	}
-	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
-		return nil
-	}
-	members := make([]oxews.DLMember, 0, len(payload.Members))
-	for _, m := range payload.Members {
-		addr := strings.TrimSpace(m)
+func distListMembersFromMsg(msg *oxcmail.Message, opt oxvcard.Options) []oxews.DLMember {
+	entries := oxvcard.ReadDistListMembers(msg, opt)
+	members := make([]oxews.DLMember, 0, len(entries))
+	for _, m := range entries {
+		addr := strings.TrimSpace(m.Email)
 		if addr == "" {
 			continue
 		}
+		disp := strings.TrimSpace(m.Name)
+		if disp == "" {
+			disp = addr
+		}
 		members = append(members, oxews.DLMember{
 			Mailbox: oxews.DLMailbox{
-				Name:         addr,
+				Name:         disp,
 				EmailAddress: addr,
 				RoutingType:  "SMTP",
 				MailboxType:  "OneOff",
@@ -276,22 +268,12 @@ func distListMembersFromBody(msg *oxcmail.Message) []oxews.DLMember {
 	return members
 }
 
-func distListVCardBytes(name string, list *oxews.DLMemberList) []byte {
-	var b []byte
-	if list == nil || len(list.Member) == 0 {
-		b = append(b, "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:"...)
-		b = append(b, name...)
-		b = append(b, "\r\nEND:VCARD\r\n"...)
-		return b
+func distListVCardBytes(msg *oxcmail.Message, st *objectstore.Store) []byte {
+	vcf, err := oxvcard.Export(msg, oxvcard.Options{Resolver: st.GetNamedPropIDs, Version3: true})
+	if err != nil {
+		return nil
 	}
-	for _, m := range list.Member {
-		b = append(b, "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:"...)
-		b = append(b, m.Mailbox.EmailAddress...)
-		b = append(b, "\r\nEMAIL:"...)
-		b = append(b, m.Mailbox.EmailAddress...)
-		b = append(b, "\r\nEND:VCARD\r\n"...)
-	}
-	return b
+	return vcf
 }
 
 func readContactItem(st *objectstore.Store, id oxews.ItemID, itemID string, msg *oxcmail.Message, fields []extField, includeMime, includePhoto bool) oxews.Contact {

@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
 	"hermex/internal/wbxml"
 )
@@ -243,6 +244,9 @@ func fetchObjectItem(st *objectstore.Store, cls objectClass, collID, serverID, l
 		return wbxml.Elem(wbxml.IOFetch, wbxml.Str(wbxml.IOStatus, ioStatusProtocol))
 	}
 	if fid, ferr := st.MessageFolder(objectID); ferr != nil || fid != cls.folderID {
+		return fetchIdentityError(ioStatusNotFound, collID, serverID, longID)
+	}
+	if cls.base == int64(mapi.PrivateFIDContacts) && isDistListObject(st, objectID) {
 		return fetchIdentityError(ioStatusNotFound, collID, serverID, longID)
 	}
 	pref := parseBodyPrefFromOptions(opts)

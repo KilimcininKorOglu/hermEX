@@ -2,7 +2,6 @@ package contactio
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -354,19 +353,17 @@ func storeItemCreate(st *objectstore.Store, item oxvcard.ImportedItem) (int64, e
 }
 
 func buildDistListMessage(st *objectstore.Store, item oxvcard.ImportedItem) (*oxcmail.Message, error) {
-	raw, err := json.Marshal(distListBody{Members: item.Members})
-	if err != nil {
+	opt := oxvcard.Options{Resolver: st.GetNamedPropIDs}
+	msg := &oxcmail.Message{}
+	members := make([]oxvcard.DistListMember, 0, len(item.Members))
+	for _, m := range item.Members {
+		members = append(members, oxvcard.DistListMember{Name: m, Email: m})
+	}
+	if err := oxvcard.WriteDistListProps(msg, opt, item.GroupName, members, nil); err != nil {
 		return nil, err
 	}
-	msg := &oxcmail.Message{
-		Props: mapi.PropertyValues{
-			{Tag: mapi.PrMessageClass, Value: "IPM.DistList"},
-			{Tag: mapi.PrSubject, Value: item.GroupName},
-			{Tag: mapi.PrBody, Value: string(raw)},
-		},
-	}
 	if item.ExplicitUID != "" {
-		if err := oxvcard.SetVCardUID(msg, oxvcard.Options{Resolver: st.GetNamedPropIDs}, item.ExplicitUID); err != nil {
+		if err := oxvcard.SetVCardUID(msg, opt, item.ExplicitUID); err != nil {
 			return nil, err
 		}
 	}
@@ -375,22 +372,25 @@ func buildDistListMessage(st *objectstore.Store, item oxvcard.ImportedItem) (*ox
 
 func storeItemUpdate(st *objectstore.Store, id int64, item oxvcard.ImportedItem) error {
 	if item.IsGroup {
-		raw, err := json.Marshal(distListBody{Members: item.Members})
-		if err != nil {
+		opt := oxvcard.Options{Resolver: st.GetNamedPropIDs}
+		var existing []oxvcard.DistListMember
+		if prevMsg, err := st.OpenMessage(id); err == nil {
+			existing = oxvcard.ReadDistListMembers(prevMsg, opt)
+		}
+		tmp := &oxcmail.Message{}
+		members := make([]oxvcard.DistListMember, 0, len(item.Members))
+		for _, m := range item.Members {
+			members = append(members, oxvcard.DistListMember{Name: m, Email: m})
+		}
+		if err := oxvcard.WriteDistListProps(tmp, opt, item.GroupName, members, existing); err != nil {
 			return err
 		}
-		props := mapi.PropertyValues{
-			{Tag: mapi.PrSubject, Value: item.GroupName},
-			{Tag: mapi.PrBody, Value: string(raw)},
-		}
 		if item.ExplicitUID != "" {
-			tmp := &oxcmail.Message{Props: props}
-			if err := oxvcard.SetVCardUID(tmp, oxvcard.Options{Resolver: st.GetNamedPropIDs}, item.ExplicitUID); err != nil {
+			if err := oxvcard.SetVCardUID(tmp, opt, item.ExplicitUID); err != nil {
 				return err
 			}
-			props = tmp.Props
 		}
-		return st.SetMessageProperties(id, props)
+		return st.SetMessageProperties(id, tmp.Props)
 	}
 	return updateIndividualContact(st, id, item.Message, item.ExplicitUID != "")
 }

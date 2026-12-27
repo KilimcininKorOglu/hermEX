@@ -17,6 +17,7 @@ import (
 	"hermex/internal/mapi"
 	"hermex/internal/mta"
 	"hermex/internal/objectstore"
+	"hermex/internal/oxvcard"
 	"hermex/internal/signature"
 )
 
@@ -139,14 +140,12 @@ func (s *Server) loadContactGroupSources(mailbox string) []mailMergeSourceItem {
 	var out []mailMergeSourceItem
 	for i := range objs {
 		msg, gErr := st.OpenMessage(objs[i].ID)
-		if gErr != nil || msg == nil || !strings.EqualFold(propString(msg, mapi.PrMessageClass), "IPM.DistList") {
+		if gErr != nil || msg == nil || !oxvcard.IsDistListClass(propString(msg, mapi.PrMessageClass)) {
 			continue
 		}
-		name := strings.TrimSpace(propString(msg, mapi.PrDisplayName))
-		if name == "" {
-			name = strings.TrimSpace(propString(msg, mapi.PrSubject))
-		}
-		members := distListMembers(objs[i].ID, msg)
+		opt := oxvcard.Options{Resolver: st.GetNamedPropIDs}
+		name := oxvcard.ReadDistListName(msg, opt)
+		members := oxvcard.ReadDistListMemberEmails(msg, opt)
 		out = append(out, mailMergeSourceItem{
 			Type:    "contact_group",
 			ID:      strconv.FormatInt(objs[i].ID, 10),
@@ -207,14 +206,15 @@ func (s *Server) resolveContactGroupMerge(mailbox, rawID string, maxRows int) (s
 	}
 	defer closeStore(st)
 	msg, err := st.OpenMessage(id)
-	if err != nil || msg == nil || !strings.EqualFold(propString(msg, mapi.PrMessageClass), "IPM.DistList") {
+	if err != nil || msg == nil || !oxvcard.IsDistListClass(propString(msg, mapi.PrMessageClass)) {
 		return signature.ParsedCSV{}, "", errors.New("contact group not found")
 	}
-	label := strings.TrimSpace(propString(msg, mapi.PrDisplayName))
+	opt := oxvcard.Options{Resolver: st.GetNamedPropIDs}
+	label := oxvcard.ReadDistListName(msg, opt)
 	if label == "" {
 		label = rawID
 	}
-	return buildMergeFromAddrs(distListMembers(id, msg), maxRows), label, nil
+	return buildMergeFromAddrs(oxvcard.ReadDistListMemberEmails(msg, opt), maxRows), label, nil
 }
 
 func (s *Server) resolveMListMerge(callerEmail, listAddr string, maxRows int) (signature.ParsedCSV, string, error) {

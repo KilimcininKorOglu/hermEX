@@ -249,8 +249,8 @@ func loadCurrentContactJSON(st *objectstore.Store, id int64) (contactJSON, bool)
 		return contactJSON{}, false
 	}
 	var c contactJSON
-	if propString(msg, mapi.PrMessageClass) == "IPM.DistList" {
-		c = distListContact(id, msg)
+	if oxvcard.IsDistListClass(propString(msg, mapi.PrMessageClass)) {
+		c = distListContact(st, id, msg)
 	} else {
 		parsed, ok := contactFromMessage(st, id, msg, oxvcard.Options{Resolver: st.GetNamedPropIDs})
 		if !ok {

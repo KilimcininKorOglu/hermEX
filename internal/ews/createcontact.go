@@ -595,3 +595,139 @@ func contactPhotoProps(content []byte) mapi.PropertyValues {
 		{Tag: mapi.PrAttachDataBin, Value: content},
 	}
 }
+
+// createDistList represents <t:DistributionList> in CreateItem and UpdateItem requests ([MS-OXWSDLIST]).
+type createDistList struct {
+	MimeContent *oxews.MimeContent       `xml:"MimeContent"`
+	ItemClass   string                   `xml:"ItemClass"`
+	Subject     string                   `xml:"Subject"`
+	Body        contactBodyInput         `xml:"Body"`
+	Categories  contactCategoriesInput   `xml:"Categories"`
+	DisplayName string                   `xml:"DisplayName"`
+	Members     *oxews.DLMemberList      `xml:"Members"`
+	Extended    []oxews.ExtendedProperty `xml:"ExtendedProperty"`
+}
+
+func (s *Server) createDistributionLists(st *objectstore.Store, req createItemRequest) []itemResponseMessage {
+	if len(req.Items.DistributionLists) == 0 {
+		return nil
+	}
+	fid, folderCode := contactSaveFolder(st, req.SavedItemFolderID)
+	msgs := make([]itemResponseMessage, 0, len(req.Items.DistributionLists))
+	for _, item := range req.Items.DistributionLists {
+		if folderCode != "" {
+			msgs = append(msgs, itemError(folderCode))
+			continue
+		}
+		msgs = append(msgs, createOneDistList(st, fid, item))
+	}
+	return msgs
+}
+
+func createOneDistList(st *objectstore.Store, fid int64, item createDistList) itemResponseMessage {
+	msg, code := buildDistListMessage(st, item)
+	if code != "" {
+		return itemError(code)
+	}
+	id, err := st.CreateMessage(fid, msg)
+	if err != nil {
+		return itemError("ErrorItemSave")
+	}
+	ref := oxews.EncodeItemID(oxews.ItemID{FolderID: fid, MessageID: id})
+	return itemFound(&itemsWrap{DistributionLists: []oxews.DistributionList{{
+		ItemID: oxews.ItemIDElem{ID: ref, ChangeKey: changeKey(st, id)},
+	}}})
+}
+
+func buildDistListMessage(st *objectstore.Store, item createDistList) (*oxcmail.Message, string) {
+	opt := oxvcard.Options{Resolver: st.GetNamedPropIDs}
+	msg, code := initDistListMsg(opt, item.MimeContent)
+	if code != "" {
+		return nil, code
+	}
+	if item.ItemClass != "" && !isDistListClass(item.ItemClass) {
+		return nil, "ErrorObjectTypeChanged"
+	}
+	name := distListRequestName(item, oxvcard.ReadDistListName(msg, opt))
+	if name == "" {
+		return nil, "ErrorInvalidPropertySet"
+	}
+	members := oxvcard.ReadDistListMembers(msg, opt)
+	if item.Members != nil {
+		members = dlMembersFromXML(item.Members)
+	}
+	if err := oxvcard.WriteDistListProps(msg, opt, name, members, nil); err != nil {
+		return nil, "ErrorItemSave"
+	}
+	return finishDistListMsg(st, msg, item)
+}
+
+func initDistListMsg(opt oxvcard.Options, mc *oxews.MimeContent) (*oxcmail.Message, string) {
+	if mc == nil {
+		return &oxcmail.Message{}, ""
+	}
+	raw, ok := decodeMimeBase64(mc.Content)
+	if !ok {
+		return nil, "ErrorMimeContentInvalidBase64String"
+	}
+	imported, err := oxvcard.Import(raw, opt)
+	if err != nil {
+		return nil, "ErrorMimeContentConversionFailed"
+	}
+	if !isDistListClass(itemClass(imported.Props)) {
+		return nil, "ErrorMimeContentConversionFailed"
+	}
+	return imported, ""
+}
+
+func finishDistListMsg(st *objectstore.Store, msg *oxcmail.Message, item createDistList) (*oxcmail.Message, string) {
+	now := mapi.UnixToNTTime(time.Now())
+	if !msg.Props.Has(mapi.PrCreationTime) {
+		msg.Props.Set(mapi.PrCreationTime, now)
+	}
+	msg.Props.Set(mapi.PrLastModificationTime, now)
+	if item.Body.Content != "" {
+		msg.Props.Set(mapi.PrBody, oxews.ToCRLF(item.Body.Content))
+	}
+	if len(item.Categories.String) > 0 {
+		if err := setNamedContactValue(st, &msg.Props, mapi.NameKeywords, mapi.PtMvUnicode, item.Categories.String); err != nil {
+			return nil, "ErrorInvalidPropertySet"
+		}
+	}
+	ext, code := extendedValues(st, item.Extended)
+	if code != "" {
+		return nil, code
+	}
+	for _, pv := range ext {
+		msg.Props.Set(pv.Tag, pv.Value)
+	}
+	return msg, ""
+}
+
+func distListRequestName(item createDistList, fallback string) string {
+	for _, s := range []string{item.DisplayName, item.Subject, fallback} {
+		if t := strings.TrimSpace(s); t != "" {
+			return t
+		}
+	}
+	return ""
+}
+
+func dlMembersFromXML(list *oxews.DLMemberList) []oxvcard.DistListMember {
+	if list == nil {
+		return nil
+	}
+	out := make([]oxvcard.DistListMember, 0, len(list.Member))
+	for _, m := range list.Member {
+		addr := strings.TrimSpace(m.Mailbox.EmailAddress)
+		if addr == "" {
+			continue
+		}
+		disp := strings.TrimSpace(m.Mailbox.Name)
+		if disp == "" {
+			disp = addr
+		}
+		out = append(out, oxvcard.DistListMember{Name: disp, Email: addr})
+	}
+	return out
+}

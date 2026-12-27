@@ -1,7 +1,6 @@
 package webmailapi
 
 import (
-	"encoding/json"
 	"errors"
 	"math"
 	"net/http"
@@ -202,21 +201,6 @@ func formatDue(t time.Time) string {
 		return t.Format("2006-01-02")
 	}
 	return t.Format(time.RFC3339)
-}
-
-// storeJSONItem stores a JSON payload as a message (class + subject for display,
-// body = the JSON), returning the new object id. Used for the contact distribution
-// list, whose member array has no scalar property model.
-func storeJSONItem(st *objectstore.Store, folderID int64, class, subject string, payload any) (int64, error) {
-	b, err := json.Marshal(payload)
-	if err != nil {
-		return 0, err
-	}
-	var props mapi.PropertyValues
-	props.Set(mapi.PrMessageClass, class)
-	props.Set(mapi.PrSubject, subject)
-	props.Set(mapi.PrBody, string(b))
-	return st.CreateMessage(folderID, &oxcmail.Message{Props: props})
 }
 
 // storeTask writes a task as the canonical named properties, returning the new id.

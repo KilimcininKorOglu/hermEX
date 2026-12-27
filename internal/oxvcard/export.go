@@ -8,11 +8,14 @@ import (
 	"hermex/internal/oxcmail"
 )
 
-// Export renders an IPM.Contact message as a vCard 4.0, or 3.0 with
+// Export renders an IPM.Contact or IPM.DistList message as a vCard 4.0, or 3.0 with
 // opt.Version3. Named properties (email slots, work address, IM, has-picture, the
-// preserved UID) are resolved through opt.Resolver with create=false: a property
-// never stored simply does not appear.
+// preserved UID, and MS-OXOCNTC distribution list members) are resolved through
+// opt.Resolver with create=false: a property never stored simply does not appear.
 func Export(msg *oxcmail.Message, opt Options) ([]byte, error) {
+	if IsDistListClass(getStr(&msg.Props, mapi.PrMessageClass)) {
+		return exportDistList(msg, opt)
+	}
 	named, err := namedTags(opt, false)
 	if err != nil {
 		return nil, err

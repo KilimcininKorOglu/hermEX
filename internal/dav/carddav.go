@@ -225,9 +225,14 @@ func etagPrecondition(r *http.Request, existing objectstore.FolderObject, found 
 }
 
 // replaceContactWithActor stores a vCard PUT in place, preserving stored photo
-// metadata when omitted and recording actor/source history.
+// metadata (or opaque WrappedEntryId member entries for IPM.DistList) when
+// omitted and recording actor/source history.
 func replaceContactWithActor(st *objectstore.Store, fid int64, msg *oxcmail.Message, existing objectstore.FolderObject, found bool, actor string) error {
-	managed, err := oxvcard.ManagedTags(vcardOptions(st))
+	opt := vcardOptions(st)
+	if isDistListMessage(msg) {
+		return replaceDistListWithActor(st, fid, msg, existing, found, opt, actor)
+	}
+	managed, err := oxvcard.ManagedTags(opt)
 	if err != nil {
 		return err
 	}
@@ -240,6 +245,36 @@ func replaceContactWithActor(st *objectstore.Store, fid int64, msg *oxcmail.Mess
 		return err
 	}
 	return replacePhoto(st, existing.ID, msg.Attachments)
+}
+
+func isDistListMessage(msg *oxcmail.Message) bool {
+	if msg == nil {
+		return false
+	}
+	v, ok := msg.Props.Get(mapi.PrMessageClass)
+	if !ok {
+		return false
+	}
+	s, isStr := v.(string)
+	return isStr && oxvcard.IsDistListClass(s)
+}
+
+func replaceDistListWithActor(st *objectstore.Store, fid int64, msg *oxcmail.Message, existing objectstore.FolderObject, found bool, opt oxvcard.Options, actor string) error {
+	managed, err := oxvcard.DistListManagedTags(opt)
+	if err != nil {
+		return err
+	}
+	if found {
+		if prevMsg, oErr := st.OpenMessage(existing.ID); oErr == nil {
+			prevMembers := oxvcard.ReadDistListMembers(prevMsg, opt)
+			curMembers := oxvcard.ReadDistListMembers(msg, opt)
+			name := oxvcard.ReadDistListName(msg, opt)
+			if wErr := oxvcard.WriteDistListProps(msg, opt, name, curMembers, prevMembers); wErr != nil {
+				return wErr
+			}
+		}
+	}
+	return replaceObjectWithMeta(st, fid, msg, existing, found, managed, objectstore.RevisionMeta{Actor: actor, Source: "carddav"})
 }
 
 // hasPictureID is the store's id for PidLidHasPicture, or 0 when it has none.

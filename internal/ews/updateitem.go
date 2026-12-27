@@ -70,6 +70,8 @@ type setItemField struct {
 	CalendarItem createCalendarItem `xml:"CalendarItem"`
 	// Contact carries the value of a field set on a contact.
 	Contact createContact `xml:"Contact"`
+	// DistributionList carries the value of a field set on a distribution list.
+	DistributionList createDistList `xml:"DistributionList"`
 	// Task carries the value of a field set on a task.
 	Task createTask `xml:"Task"`
 	// Item carries the value of a field set on a base item: a sticky note, or an

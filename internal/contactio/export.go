@@ -1,7 +1,6 @@
 package contactio
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -23,10 +22,6 @@ type ExportResult struct {
 	ContentType string
 	Ext         string
 	Count       int
-}
-
-type distListBody struct {
-	Members []string `json:"members"`
 }
 
 // NormalizeExportFormat validates and canonicalizes export format ("vcf" or "csv").
@@ -112,12 +107,9 @@ func exportAllVCF(st *objectstore.Store, objs []objectstore.FolderObject, opt ox
 			continue
 		}
 		if isDistList(msg) {
-			name := propStr(msg, mapi.PrSubject)
-			if strings.TrimSpace(name) == "" {
-				name = propStr(msg, mapi.PrDisplayName)
-			}
+			name := oxvcard.ReadDistListName(msg, opt)
 			uid := uniqueUID(oxvcard.VCardUID(msg, opt), fmt.Sprintf("hermex-group-%d", o.ID), seenUID)
-			out = append(out, oxvcard.ExportGroup(name, decodeDistListMembers(msg), uid, opt.Version3)...)
+			out = append(out, oxvcard.ExportGroup(name, oxvcard.ReadDistListMemberEmails(msg, opt), uid, opt.Version3)...)
 			count++
 			continue
 		}
@@ -162,19 +154,7 @@ func uniqueUID(cur, fallback string, seen map[string]bool) string {
 }
 
 func isDistList(msg *oxcmail.Message) bool {
-	return msg != nil && strings.EqualFold(propStr(msg, mapi.PrMessageClass), "IPM.DistList")
-}
-
-func decodeDistListMembers(msg *oxcmail.Message) []string {
-	raw := propStr(msg, mapi.PrBody)
-	if raw == "" {
-		return nil
-	}
-	var body distListBody
-	if err := json.Unmarshal([]byte(raw), &body); err != nil {
-		return nil
-	}
-	return body.Members
+	return msg != nil && oxvcard.IsDistListClass(propStr(msg, mapi.PrMessageClass))
 }
 
 func propStr(msg *oxcmail.Message, tag mapi.PropTag) string {

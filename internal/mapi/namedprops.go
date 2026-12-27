@@ -115,6 +115,13 @@ var (
 	NameInstantMessagingAddress3 = PropertyName{Kind: MnidString, GUID: PsPublicStrings, Name: "ImAddress3"}
 	NameHasPicture               = PropertyName{Kind: MnidID, GUID: PsetidAddress, LID: 0x8015} // PtBoolean, contact photo present
 
+	// Personal distribution list named properties (PSETID_Address, [MS-OXOCNTC] 2.2.2).
+	NameDistListChecksum      = PropertyName{Kind: MnidID, GUID: PsetidAddress, LID: 0x804C} // PtLong, IEEE CRC-32 seed 0
+	NameDistListName          = PropertyName{Kind: MnidID, GUID: PsetidAddress, LID: 0x8053} // PtUnicode
+	NameDistListOneOffMembers = PropertyName{Kind: MnidID, GUID: PsetidAddress, LID: 0x8054} // PtMvBinary
+	NameDistListMembers       = PropertyName{Kind: MnidID, GUID: PsetidAddress, LID: 0x8055} // PtMvBinary
+	NameDistListStream        = PropertyName{Kind: MnidID, GUID: PsetidAddress, LID: 0x8064} // PtBinary
+
 	// Calendar (appointment) named properties (PSETID_Appointment). DTSTART/DTEND
 	// map to the "whole" start/end as a UTC PtSysTime; the time zone is carried
 	// separately (deferred). NameAppointmentSubType true marks an all-day event.
