@@ -13,7 +13,7 @@ def recv_until_tag(sock: ssl.SSLSocket, tag: str) -> list[str]:
     """Read IMAP response lines until the matching tagged completion line arrives."""
     lines: list[str] = []
     buf = b""
-    prefix = f"{tag} ".encode("ascii")
+    prefix = f"{tag} "
     while True:
         chunk = sock.recv(4096)
         if not chunk:
