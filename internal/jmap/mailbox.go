@@ -11,17 +11,18 @@ import (
 )
 
 type jmapMailbox struct {
-	ID            string          `json:"id"`
-	Name          string          `json:"name"`
-	ParentID      *string         `json:"parentId"`
-	Role          *string         `json:"role"`
-	SortOrder     int             `json:"sortOrder"`
-	TotalEmails   int             `json:"totalEmails"`
-	UnreadEmails  int             `json:"unreadEmails"`
-	TotalThreads  int             `json:"totalThreads"`
-	UnreadThreads int             `json:"unreadThreads"`
-	MyRights      map[string]bool `json:"myRights"`
-	IsSubscribed  bool            `json:"isSubscribed"`
+	ID            string                     `json:"id"`
+	Name          string                     `json:"name"`
+	ParentID      *string                    `json:"parentId"`
+	Role          *string                    `json:"role"`
+	SortOrder     int                        `json:"sortOrder"`
+	TotalEmails   int                        `json:"totalEmails"`
+	UnreadEmails  int                        `json:"unreadEmails"`
+	TotalThreads  int                        `json:"totalThreads"`
+	UnreadThreads int                        `json:"unreadThreads"`
+	MyRights      map[string]bool            `json:"myRights"`
+	IsSubscribed  bool                       `json:"isSubscribed"`
+	ShareWith     map[string]map[string]bool `json:"shareWith"`
 }
 
 func parseMailboxID(id string) (int64, bool) {
@@ -102,7 +103,7 @@ func buildAllMailboxes(st *objectstore.Store, c caller, reqAcct string) ([]jmapM
 		if rights&mapi.FrightsReadAny == 0 {
 			continue
 		}
-		mb, berr := buildOneJMAPMailbox(st, p, rights)
+		mb, berr := buildOneJMAPMailbox(st, p, rights, accountOwnerEmail(c, reqAcct))
 		if berr != nil {
 			return nil, berr
 		}
@@ -117,7 +118,7 @@ func buildAllMailboxes(st *objectstore.Store, c caller, reqAcct string) ([]jmapM
 	return out, nil
 }
 
-func buildOneJMAPMailbox(st *objectstore.Store, p objectstore.FolderPathInfo, rights uint32) (jmapMailbox, error) {
+func buildOneJMAPMailbox(st *objectstore.Store, p objectstore.FolderPathInfo, rights uint32, ownerEmail string) (jmapMailbox, error) {
 	msgs, merr := st.ListMessages(p.ID)
 	if merr != nil {
 		return jmapMailbox{}, merr
@@ -146,6 +147,7 @@ func buildOneJMAPMailbox(st *objectstore.Store, p objectstore.FolderPathInfo, ri
 		UnreadThreads: unread,
 		MyRights:      rightsFromMAPI(rights),
 		IsSubscribed:  p.Subscribed,
+		ShareWith:     buildShareWith(st, ownerEmail, p.ID, "Mailbox", isBuiltinMailbox(p.ID)),
 	}, nil
 }
 
@@ -475,18 +477,32 @@ func updateOneMailbox(ctx *methodCtx, st *objectstore.Store, reqAcct, mbID strin
 		notUpdated[mbID] = *serr
 		return
 	}
-	if sub, hasSub := patch["isSubscribed"].(bool); hasSub {
-		if !requireFolderRight(st, ctx.caller, reqAcct, fid, mapi.FrightsReadAny) {
-			notUpdated[mbID] = SetError{Type: "forbidden"}
-			return
-		}
-		if serr := st.SetSubscribed(fid, sub); serr != nil {
-			notUpdated[mbID] = SetError{Type: "serverFail", Description: serr.Error()}
+	if serr := applyMailboxSubscribed(ctx, st, reqAcct, fid, patch); serr != nil {
+		notUpdated[mbID] = *serr
+		return
+	}
+	if rawShare, hasShare := patch["shareWith"]; hasShare {
+		if serr := applyShareWithPatch(ctx, st, reqAcct, "Mailbox", mbID, info.DisplayName, fid, isBuiltinMailbox(fid), rawShare); serr != nil {
+			notUpdated[mbID] = *serr
 			return
 		}
 	}
 	recordChange(st, "Mailbox", mbID, "update")
 	updated[mbID] = nil
+}
+
+func applyMailboxSubscribed(ctx *methodCtx, st *objectstore.Store, reqAcct string, fid int64, patch map[string]any) *SetError {
+	sub, hasSub := patch["isSubscribed"].(bool)
+	if !hasSub {
+		return nil
+	}
+	if !requireFolderRight(st, ctx.caller, reqAcct, fid, mapi.FrightsReadAny) {
+		return &SetError{Type: "forbidden"}
+	}
+	if err := st.SetSubscribed(fid, sub); err != nil {
+		return &SetError{Type: "serverFail", Description: err.Error()}
+	}
+	return nil
 }
 
 func applyMailboxStructuralPatch(ctx *methodCtx, st *objectstore.Store, reqAcct string, fid int64, info objectstore.FolderInfo, patch map[string]any) *SetError {
@@ -540,6 +556,7 @@ func destroyMailboxes(ctx *methodCtx, st *objectstore.Store, reqAcct string, arg
 				continue
 			}
 		}
+		notifyShareesOnDestroy(ctx, st, reqAcct, "Mailbox", ids[i], folderNameOr(st, fid, ids[i]), fid, false)
 		if err := st.DeleteFolder(fid); err != nil {
 			notDestroyed[ids[i]] = SetError{Type: "notFound"}
 			continue

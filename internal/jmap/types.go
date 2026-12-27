@@ -19,6 +19,8 @@ const (
 	CapCalendars        = "urn:ietf:params:jmap:calendars"
 	CapPrincipals       = "urn:ietf:params:jmap:principals"
 	CapPrincipalsOwner  = "urn:ietf:params:jmap:principals:owner"
+	CapTasks            = "urn:ietf:params:jmap:tasks"
+	CapTasksParse       = "urn:ietf:params:jmap:tasks:parse"
 	CapMaskedEmail      = "https://www.fastmail.com/dev/maskedemail"
 )
 

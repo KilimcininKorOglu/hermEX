@@ -63,6 +63,7 @@ func buildAllCalendars(st *objectstore.Store, c caller, reqAcct string) ([]map[s
 			"isVisible":    isVisible,
 			"isSubscribed": p.Subscribed,
 			"isDefault":    isDefault,
+			"shareWith":    buildShareWith(st, accountOwnerEmail(c, reqAcct), p.ID, "Calendar", isDefault),
 			"myRights": map[string]bool{
 				"mayReadFreeBusy": rights&(mapi.FrightsFreeBusySimple|mapi.FrightsReadAny) != 0,
 				"mayReadItems":    rights&mapi.FrightsReadAny != 0,
@@ -200,6 +201,12 @@ func updateOneCalendar(ctx *methodCtx, st *objectstore.Store, reqAcct, calID str
 		notUpdated[calID] = *serr
 		return
 	}
+	if rawShare, hasShare := patch["shareWith"]; hasShare {
+		if serr := applyShareWithPatch(ctx, st, reqAcct, "Calendar", calID, folderNameOr(st, fid, calID), fid, fid == int64(mapi.PrivateFIDCalendar), rawShare); serr != nil {
+			notUpdated[calID] = *serr
+			return
+		}
+	}
 	applySimpleCollectionPref(prefs, calID, patch)
 	recordChange(st, "Calendar", calID, "update")
 	updated[calID] = nil
@@ -232,6 +239,7 @@ func destroyCalendars(ctx *methodCtx, st *objectstore.Store, reqAcct string, arg
 			notDestroyed[ids[i]] = SetError{Type: "forbidden"}
 			continue
 		}
+		notifyShareesOnDestroy(ctx, st, reqAcct, "Calendar", ids[i], folderNameOr(st, fid, ids[i]), fid, false)
 		if err := st.DeleteFolder(fid); err != nil {
 			notDestroyed[ids[i]] = SetError{Type: "notFound"}
 			continue

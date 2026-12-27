@@ -62,7 +62,8 @@ func findUnknownCapability(using []string, jcfg directory.JMAPSettings, maskedEn
 	for i := range using {
 		switch using[i] {
 		case CapCore, CapMail, CapSubmission, CapVacationResponse, CapSieve, CapQuota,
-			CapMDN, CapBlob, CapContacts, CapCalendars, CapPrincipals, CapPrincipalsOwner:
+			CapMDN, CapBlob, CapContacts, CapCalendars, CapPrincipals, CapPrincipalsOwner,
+			CapTasks, CapTasksParse:
 			continue
 		case CapWebSocket:
 			if !jcfg.WebSocketEnabled {
@@ -212,6 +213,10 @@ func sharedSupportsMethod(sh sharedAccount, methodName string) *SetError {
 		if !sh.hasCalendars {
 			return &SetError{Type: "accountNotSupportedByMethod"}
 		}
+	case "TaskList", "Task":
+		if !sh.hasTasks {
+			return &SetError{Type: "accountNotSupportedByMethod"}
+		}
 	default:
 		return &SetError{Type: "accountNotSupportedByMethod"}
 	}
@@ -290,6 +295,26 @@ func lookupMethod(name string) methodHandler {
 		"CalendarEventNotification/query":        handleCalendarNotificationQuery,
 		"CalendarEventNotification/queryChanges": handleCalendarNotificationQueryChanges,
 		"CalendarEventNotification/set":          handleCalendarNotificationSet,
+		"Principal/get":                          handlePrincipalGet,
+		"Principal/changes":                      handlePrincipalChanges,
+		"Principal/set":                          handlePrincipalSet,
+		"Principal/query":                        handlePrincipalQuery,
+		"Principal/queryChanges":                 handlePrincipalQueryChanges,
+		"ShareNotification/get":                  handleShareNotificationGet,
+		"ShareNotification/changes":              handleShareNotificationChanges,
+		"ShareNotification/set":                  handleShareNotificationSet,
+		"ShareNotification/query":                handleShareNotificationQuery,
+		"ShareNotification/queryChanges":         handleShareNotificationQueryChanges,
+		"TaskList/get":                           handleTaskListGet,
+		"TaskList/changes":                       handleTaskListChanges,
+		"TaskList/set":                           handleTaskListSet,
+		"Task/get":                               handleTaskGet,
+		"Task/changes":                           handleTaskChanges,
+		"Task/set":                               handleTaskSet,
+		"Task/copy":                              handleTaskCopy,
+		"Task/query":                             handleTaskQuery,
+		"Task/queryChanges":                      handleTaskQueryChanges,
+		"Task/parse":                             handleTaskParse,
 		"MaskedEmail/get":                        handleMaskedEmailGet,
 		"MaskedEmail/set":                        handleMaskedEmailSet,
 	}

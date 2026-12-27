@@ -61,10 +61,13 @@ func modSeqSumForType(st *objectstore.Store, entityType string) int64 {
 		return sumCollectionChangeNum(st, isContactFolder)
 	case "Calendar", "CalendarEvent":
 		return sumCollectionChangeNum(st, isCalendarFolder)
+	case "TaskList", "Task":
+		return sumCollectionChangeNum(st, isTaskFolder)
 	case "Session":
 		return sumMailFolderModSeq(st) +
 			sumCollectionChangeNum(st, isContactFolder) +
-			sumCollectionChangeNum(st, isCalendarFolder)
+			sumCollectionChangeNum(st, isCalendarFolder) +
+			sumCollectionChangeNum(st, isTaskFolder)
 	default:
 		return 0
 	}

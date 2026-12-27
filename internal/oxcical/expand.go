@@ -42,6 +42,73 @@ func ExpandRecurrence(ical []byte, rangeStart, rangeEnd time.Time) ([]byte, bool
 	return b.buf.Bytes(), true
 }
 
+// ExpandVTODO expands a recurring VTODO into individual instances within
+// [rangeStart, rangeEnd), preserving DUE offset relative to DTSTART when present.
+func ExpandVTODO(ical []byte, rangeStart, rangeEnd time.Time) ([]byte, bool) {
+	cal, err := parseICal(ical)
+	if err != nil {
+		return nil, false
+	}
+	master := masterComponent(cal, "VTODO")
+	if master == nil {
+		return nil, false
+	}
+	s, ok := seriesShape(master)
+	if !ok {
+		return nil, false
+	}
+	skip := excludedInstants(master)
+	dueDur, hasDue := todoDueDuration(master, s.start)
+	b := &builder{}
+	b.add("BEGIN:VCALENDAR")
+	b.add("VERSION:2.0")
+	b.add("PRODID:-//hermEX//JMAP//EN")
+	writeReferencedVTimezones(b, cal, master, nil, rangeStart, rangeEnd)
+	for _, t := range overlappingInstants(master, s, skip, rangeStart, rangeEnd) {
+		writeTodoInstance(b, master, t, dueDur, hasDue, s.allDay)
+	}
+	b.add("END:VCALENDAR")
+	return b.buf.Bytes(), true
+}
+
+func masterComponent(cal *icomp, kind string) *icomp {
+	for _, c := range cal.comps {
+		if c.name == kind && c.prop("RECURRENCE-ID") == nil {
+			return c
+		}
+	}
+	return nil
+}
+
+func todoDueDuration(master *icomp, start time.Time) (time.Duration, bool) {
+	dueProp := master.prop("DUE")
+	if dueProp == nil {
+		return 0, false
+	}
+	dueTime, _, ok := parseICalTime(dueProp)
+	if !ok {
+		return 0, false
+	}
+	return dueTime.Sub(start), true
+}
+
+func writeTodoInstance(b *builder, master *icomp, start time.Time, dueDur time.Duration, hasDue, allDay bool) {
+	b.add("BEGIN:VTODO")
+	b.line("UID", master.propText("UID"))
+	b.add("DTSTAMP:" + formatICalUTC(start))
+	b.add(dtLine("RECURRENCE-ID", start, allDay))
+	b.add(dtLine("DTSTART", start, allDay))
+	if hasDue {
+		b.add(dtLine("DUE", start.Add(dueDur), allDay))
+	}
+	for _, name := range []string{"SUMMARY", "DESCRIPTION", "STATUS", "CLASS", "PRIORITY", "PERCENT-COMPLETE"} {
+		if l := master.prop(name); l != nil {
+			b.add(renderIline(*l))
+		}
+	}
+	b.add("END:VTODO")
+}
+
 // writeReferencedVTimezones emits VTIMEZONE blocks for every TZID used by the
 // expanded master or overrides so expanded RFC 4791 responses stay self-contained.
 func writeReferencedVTimezones(b *builder, cal, master *icomp, overrides map[string]*icomp, rangeStart, rangeEnd time.Time) {

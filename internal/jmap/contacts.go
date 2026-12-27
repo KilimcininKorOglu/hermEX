@@ -67,6 +67,7 @@ func buildAllAddressBooks(st *objectstore.Store, c caller, reqAcct string) ([]ma
 			"sortOrder":    asInt(pref["sortOrder"], 10),
 			"isDefault":    isDefault,
 			"isSubscribed": p.Subscribed,
+			"shareWith":    buildShareWith(st, accountOwnerEmail(c, reqAcct), p.ID, "AddressBook", isDefault),
 			"myRights": map[string]bool{
 				"mayRead":   rights&mapi.FrightsReadAny != 0,
 				"mayWrite":  rights&(mapi.FrightsCreate|mapi.FrightsEditAny|mapi.FrightsEditOwned) != 0,
@@ -208,6 +209,12 @@ func updateOneAddressBook(ctx *methodCtx, st *objectstore.Store, reqAcct, abID s
 		notUpdated[abID] = *serr
 		return
 	}
+	if rawShare, hasShare := patch["shareWith"]; hasShare {
+		if serr := applyShareWithPatch(ctx, st, reqAcct, "AddressBook", abID, folderNameOr(st, fid, abID), fid, fid == int64(mapi.PrivateFIDContacts), rawShare); serr != nil {
+			notUpdated[abID] = *serr
+			return
+		}
+	}
 	applySimpleCollectionPref(prefs, abID, patch)
 	recordChange(st, "AddressBook", abID, "update")
 	updated[abID] = nil
@@ -240,6 +247,7 @@ func destroyAddressBooks(ctx *methodCtx, st *objectstore.Store, reqAcct string, 
 			notDestroyed[ids[i]] = SetError{Type: "forbidden"}
 			continue
 		}
+		notifyShareesOnDestroy(ctx, st, reqAcct, "AddressBook", ids[i], folderNameOr(st, fid, ids[i]), fid, false)
 		if err := st.DeleteFolder(fid); err != nil {
 			notDestroyed[ids[i]] = SetError{Type: "notFound"}
 			continue

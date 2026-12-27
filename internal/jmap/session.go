@@ -63,11 +63,16 @@ func (s *Server) buildSession(c caller) Session {
 		}
 	}
 	for id, sh := range c.shared {
+		shCaps := sharedAccountCapabilities(sh, acctCaps)
+		shCaps[CapPrincipalsOwner] = map[string]any{
+			"accountIdForPrincipal": c.accountID,
+			"principalId":           PrincipalIDFor(sh.email),
+		}
 		accounts[id] = Account{
 			Name:                sh.name,
 			IsPersonal:          sh.isPersonal,
 			IsReadOnly:          sh.isReadOnly,
-			AccountCapabilities: sharedAccountCapabilities(sh, acctCaps),
+			AccountCapabilities: shCaps,
 		}
 	}
 	serverCaps := map[string]any{
@@ -81,11 +86,14 @@ func (s *Server) buildSession(c caller) Session {
 		CapBlob: map[string]any{
 			"maxSizeBlobSet":            jcfg.MaxSizeBlobSet,
 			"maxDataSources":            16,
-			"supportedTypeNames":        []string{"Email", "ContactCard", "CalendarEvent"},
+			"supportedTypeNames":        []string{"Email", "ContactCard", "CalendarEvent", "Task"},
 			"supportedDigestAlgorithms": []string{"sha", "sha-256"},
 		},
-		CapContacts:  map[string]any{},
-		CapCalendars: map[string]any{},
+		CapContacts:   map[string]any{},
+		CapCalendars:  map[string]any{},
+		CapPrincipals: map[string]any{},
+		CapTasks:      map[string]any{},
+		CapTasksParse: map[string]any{},
 	}
 	if jcfg.WebSocketEnabled {
 		serverCaps[CapWebSocket] = map[string]any{
@@ -109,6 +117,9 @@ func (s *Server) buildSession(c caller) Session {
 		CapBlob:             c.accountID,
 		CapContacts:         c.accountID,
 		CapCalendars:        c.accountID,
+		CapPrincipals:       c.accountID,
+		CapTasks:            c.accountID,
+		CapTasksParse:       c.accountID,
 	}
 	if maskedEnabled {
 		primary[CapMaskedEmail] = c.accountID
@@ -147,7 +158,7 @@ func buildPrimaryAccountCaps(c caller, jcfg directory.JMAPSettings, scfg directo
 		CapBlob: map[string]any{
 			"maxSizeBlobSet":            jcfg.MaxSizeBlobSet,
 			"maxDataSources":            16,
-			"supportedTypeNames":        []string{"Email", "ContactCard", "CalendarEvent"},
+			"supportedTypeNames":        []string{"Email", "ContactCard", "CalendarEvent", "Task"},
 			"supportedDigestAlgorithms": []string{"sha", "sha-256"},
 		},
 		CapContacts: map[string]any{
@@ -160,6 +171,21 @@ func buildPrimaryAccountCaps(c caller, jcfg directory.JMAPSettings, scfg directo
 			"maxParticipantsPerEvent": 200,
 			"maxSizeEventDescription": 65536,
 		},
+		CapPrincipals: map[string]any{
+			"currentUserPrincipalId": PrincipalIDFor(c.email),
+		},
+		CapPrincipalsOwner: map[string]any{
+			"accountIdForPrincipal": c.accountID,
+			"principalId":           PrincipalIDFor(c.email),
+		},
+		CapTasks: map[string]any{
+			"maxTaskListsPerTask":      1,
+			"minDateTime":              "1970-01-01T00:00:00Z",
+			"maxDateTime":              "2099-12-31T23:59:59Z",
+			"maxExpandedQueryDuration": "P365D",
+			"mayCreateTaskList":        true,
+		},
+		CapTasksParse: map[string]any{},
 	}
 	if c.privs.Sieve {
 		acctCaps[CapSieve] = map[string]any{

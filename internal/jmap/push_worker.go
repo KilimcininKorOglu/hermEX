@@ -26,6 +26,9 @@ var allPushEntityTypes = []string{
 	"Calendar",
 	"CalendarEvent",
 	"CalendarEventNotification",
+	"TaskList",
+	"Task",
+	"ShareNotification",
 }
 
 type pushWorkerState struct {

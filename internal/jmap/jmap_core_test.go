@@ -30,6 +30,8 @@ type jmapFakeDir struct {
 	users    map[string]jmapFakeUser
 	aliases  map[string][]string
 	shared   map[string][]directory.SharedMailbox
+	gal      []directory.GALEntry
+	rooms    []directory.GALEntry
 	jmapCfg  directory.JMAPSettings
 	sieveCfg directory.SieveSettings
 	subs     map[string]directory.JMAPPushSubscription
@@ -242,6 +244,24 @@ func (d *jmapFakeDir) ScopedMailboxes(caller string) ([]directory.SharedMailbox,
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return append([]directory.SharedMailbox(nil), d.shared[strings.ToLower(caller)]...), nil
+}
+
+func (d *jmapFakeDir) SearchGAL(caller, query string, limit int, hide uint32) ([]directory.GALEntry, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if caller == "" && query == "" && limit < 0 && hide == 0 {
+		return nil, nil
+	}
+	return append([]directory.GALEntry(nil), d.gal...), nil
+}
+
+func (d *jmapFakeDir) ListRooms(caller string) ([]directory.GALEntry, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if caller == "" {
+		return nil, nil
+	}
+	return append([]directory.GALEntry(nil), d.rooms...), nil
 }
 
 func jmapDo(t *testing.T, srv *Server, method, target, user, pass string, body []byte, contentType string) *httptest.ResponseRecorder {

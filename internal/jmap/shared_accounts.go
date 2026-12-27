@@ -18,6 +18,7 @@ type sharedAccount struct {
 	hasMail      bool
 	hasContacts  bool
 	hasCalendars bool
+	hasTasks     bool
 }
 
 func (s *Server) discoverSharedAccounts(callerEmail string) map[string]sharedAccount {
@@ -84,6 +85,7 @@ func (s *Server) inspectSharedStore(callerEmail, addr, storePath string, isVirtu
 			hasMail:      true,
 			hasContacts:  true,
 			hasCalendars: true,
+			hasTasks:     true,
 		}, true
 	}
 	return scanSharedFolderAccess(st, callerEmail, addr, storePath, isVirtual)
@@ -132,6 +134,10 @@ func markAccountCapability(st *objectstore.Store, fid int64, acc *sharedAccount)
 		acc.hasCalendars = true
 		return
 	}
+	if isTaskFolder(st, fid) {
+		acc.hasTasks = true
+		return
+	}
 	if isMail, err := st.IsMailFolder(fid); err == nil && isMail {
 		acc.hasMail = true
 	}
@@ -149,6 +155,13 @@ func isCalendarFolder(st *objectstore.Store, fid int64) bool {
 		return true
 	}
 	return folderContainerClass(st, fid) == mapi.ContainerClassAppointment
+}
+
+func isTaskFolder(st *objectstore.Store, fid int64) bool {
+	if fid == int64(mapi.PrivateFIDTasks) {
+		return true
+	}
+	return folderContainerClass(st, fid) == mapi.ContainerClassTask
 }
 
 func folderContainerClass(st *objectstore.Store, fid int64) string {
@@ -169,27 +182,26 @@ func folderContainerClass(st *objectstore.Store, fid int64) string {
 func sharedAccountCapabilities(sh sharedAccount, base map[string]any) map[string]any {
 	out := map[string]any{CapCore: map[string]any{}}
 	if sh.hasMail {
-		if v, ok := base[CapMail]; ok {
-			out[CapMail] = v
-		}
-		if v, ok := base[CapBlob]; ok {
-			out[CapBlob] = v
-		}
-		if v, ok := base[CapQuota]; ok {
-			out[CapQuota] = v
-		}
+		copyCapKeys(out, base, CapMail, CapBlob, CapQuota)
 	}
 	if sh.hasContacts {
-		if v, ok := base[CapContacts]; ok {
-			out[CapContacts] = v
-		}
+		copyCapKeys(out, base, CapContacts)
 	}
 	if sh.hasCalendars {
-		if v, ok := base[CapCalendars]; ok {
-			out[CapCalendars] = v
-		}
+		copyCapKeys(out, base, CapCalendars)
+	}
+	if sh.hasTasks {
+		copyCapKeys(out, base, CapTasks, CapTasksParse)
 	}
 	return out
+}
+
+func copyCapKeys(dst, src map[string]any, keys ...string) {
+	for _, k := range keys {
+		if v, ok := src[k]; ok {
+			dst[k] = v
+		}
+	}
 }
 
 func folderRightsForCaller(st *objectstore.Store, c caller, reqAcct string, fid int64) uint32 {
