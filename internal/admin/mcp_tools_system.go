@@ -23,6 +23,31 @@ type mcpQueueIDIn struct {
 	ID string `json:"id"`
 }
 
+type mcpDeviceInventoryIn struct {
+	Domain     string `json:"domain,omitempty"`
+	User       string `json:"user,omitempty"`
+	Compliance string `json:"compliance,omitempty" jsonschema:"compliant, pending, not_compliant, externally_managed, no_policy, wipe_pending, or wiped"`
+	OS         string `json:"os,omitempty"`
+}
+
+type mcpExportDeviceInventoryIn struct {
+	mcpDeviceInventoryIn
+	Format string `json:"format,omitempty" jsonschema:"json or csv (default json)"`
+}
+
+func buildDeviceInventoryMCPQuery(in mcpDeviceInventoryIn, format string) string {
+	vals := url.Values{}
+	addAuditQueryStr(vals, "domain", in.Domain)
+	addAuditQueryStr(vals, "user", in.User)
+	addAuditQueryStr(vals, "compliance", in.Compliance)
+	addAuditQueryStr(vals, "os", in.OS)
+	addAuditQueryStr(vals, "format", format)
+	if enc := vals.Encode(); enc != "" {
+		return "?" + enc
+	}
+	return ""
+}
+
 type mcpMailqIn struct {
 	Lane string `json:"lane,omitempty" jsonschema:"optional priority lane filter: high, normal, bulk, or all"`
 }
@@ -477,6 +502,15 @@ func (s *Server) registerQueueAndMonitoringTools(srv *mcp.Server, sess mcpSessio
 	apiCallTool(s, srv, sess, tierSystemRead, false, "list_all_devices", "List live ActiveSync mobile device sessions",
 		func(mcpEmptyIn) (string, string, any, error) {
 			return http.MethodGet, "/admin/mobile-devices", nil, nil
+		})
+	apiCallTool(s, srv, sess, tierDomainRead, false, "list_device_inventory", "List MDM-compliant ActiveSync device inventory within your RBAC scope",
+		func(in mcpDeviceInventoryIn) (string, string, any, error) {
+			return http.MethodGet, "/admin/mobile-devices/inventory" + buildDeviceInventoryMCPQuery(in, ""), nil, nil
+		})
+	apiCallTool(s, srv, sess, tierDomainRead, false, "export_device_inventory", "Export MDM-compliant ActiveSync device inventory as json or RFC 4180 csv",
+		func(in mcpExportDeviceInventoryIn) (string, string, any, error) {
+			fmtName := firstNonEmptyStr(strings.TrimSpace(in.Format), "json")
+			return http.MethodGet, "/admin/mobile-devices/export" + buildDeviceInventoryMCPQuery(in.mcpDeviceInventoryIn, fmtName), nil, nil
 		})
 	apiCallTool(s, srv, sess, tierQueueRead, false, "taskq_status", "Show background admin task queue",
 		func(mcpEmptyIn) (string, string, any, error) {

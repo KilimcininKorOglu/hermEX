@@ -1,0 +1,62 @@
+{{define "device_inventory.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head">
+<div><h1>{{t "deviceInventory.title"}}</h1><p class="page-desc">{{t "deviceInventory.desc"}}</p></div>
+<div class="page-actions">
+<a class="btn secondary" href="/admin/mobile-devices/export?format=csv{{.ExportQuery}}">{{t "deviceInventory.exportCSV"}}</a>
+<a class="btn secondary" href="/admin/mobile-devices/export?format=json{{.ExportQuery}}">{{t "deviceInventory.exportJSON"}}</a>
+</div>
+</header>
+<div class="stack">
+<section class="card">
+<form method="get" action="/admin/ui/mobile-devices/inventory" class="form-grid cols-3">
+<label>{{t "deviceInventory.filterDomain"}} <input type="text" name="domain" value="{{.Filter.Domain}}" placeholder="example.com"></label>
+<label>{{t "deviceInventory.filterUser"}} <input type="text" name="user" value="{{.Filter.User}}" placeholder="alice@"></label>
+<label>{{t "deviceInventory.filterOS"}} <input type="text" name="os" value="{{.Filter.OS}}" placeholder="iOS / Android"></label>
+<label>{{t "deviceInventory.filterCompliance"}}
+<select name="compliance">
+<option value="">{{t "deviceInventory.allCompliance"}}</option>
+<option value="compliant"{{if eq .Filter.Compliance "compliant"}} selected{{end}}>{{t "deviceInventory.compCompliant"}}</option>
+<option value="pending"{{if eq .Filter.Compliance "pending"}} selected{{end}}>{{t "deviceInventory.compPending"}}</option>
+<option value="not_compliant"{{if eq .Filter.Compliance "not_compliant"}} selected{{end}}>{{t "deviceInventory.compNotCompliant"}}</option>
+<option value="externally_managed"{{if eq .Filter.Compliance "externally_managed"}} selected{{end}}>{{t "deviceInventory.compExternal"}}</option>
+<option value="no_policy"{{if eq .Filter.Compliance "no_policy"}} selected{{end}}>{{t "deviceInventory.compNoPolicy"}}</option>
+<option value="wipe_pending"{{if eq .Filter.Compliance "wipe_pending"}} selected{{end}}>{{t "deviceInventory.compWipePending"}}</option>
+<option value="wiped"{{if eq .Filter.Compliance "wiped"}} selected{{end}}>{{t "deviceInventory.compWiped"}}</option>
+</select>
+</label>
+<button type="submit">{{t "deviceInventory.applyFilter"}}</button>
+</form>
+</section>
+<section class="card">
+<table class="grid">
+<thead><tr>
+<th>{{t "deviceInventory.colUser"}}</th>
+<th>{{t "deviceInventory.colDevice"}}</th>
+<th>{{t "deviceInventory.colOS"}}</th>
+<th>{{t "deviceInventory.colASVersion"}}</th>
+<th>{{t "deviceInventory.colLastSync"}}</th>
+<th>{{t "deviceInventory.colCompliance"}}</th>
+<th>{{t "deviceInventory.colWipe"}}</th>
+</tr></thead>
+<tbody>
+{{range .Devices}}<tr>
+<td>{{.User}}<small>{{.Domain}}</small></td>
+<td>{{.DeviceID}}{{if .FriendlyName}} ({{.FriendlyName}}){{end}}<small>{{.DeviceType}}{{if .Model}} / {{.Model}}{{end}}{{if .IMEI}} / IMEI: {{.IMEI}}{{end}}{{if .PhoneNumber}} / {{.PhoneNumber}}{{end}}{{if eq .EnableOutboundSMS "1"}} / SMS{{end}}</small></td>
+<td>{{if .OS}}{{.OS}}{{else}}-{{end}}{{if .OSLanguage}}<small>{{.OSLanguage}}</small>{{end}}</td>
+<td>{{.ASVersion}}<small>{{.FoldersSynced}}</small></td>
+<td class="nowrap">{{template "when" .LastSyncView}}{{if .FirstSyncView.ISO}}<small>{{t "userDevices.firstSync"}} {{template "when" .FirstSyncView}}</small>{{end}}</td>
+<td><span class="status{{if eq .PolicyCompliance "compliant"}} status-ok{{else if or (eq .PolicyCompliance "not_compliant") (eq .PolicyCompliance "wipe_pending") (eq .PolicyCompliance "wiped")}} status-warn{{end}}">{{t .ComplianceKey}}</span>{{if .AckedPolicyKey}}<small>{{.AckedPolicyKey}} / {{.ExpectedPolicyKey}}</small>{{end}}</td>
+<td>{{t .StatusLabel}}</td>
+</tr>
+{{else}}<tr><td colspan="7" class="empty{{if .Error}} failed{{end}}">{{if .Error}}{{t .Error}}{{else}}{{t "deviceInventory.none"}}{{end}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+</div>
+</main>
+</div>
+{{template "foot" .}}{{end}}

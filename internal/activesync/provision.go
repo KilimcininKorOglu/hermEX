@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"hermex/internal/easpolicy"
 	"hermex/internal/logging"
@@ -153,6 +154,7 @@ func (s *Server) handleProvision(w http.ResponseWriter, r *http.Request, sess *s
 	merged := s.devicePolicy(sess)
 	final := easpolicy.Key(merged)
 	if code := complianceRefusal(root, final); code != 0 {
+		s.persistComplianceRefusal(sess, code)
 		writeWBXML(w, appendWipe(wbxml.Elem(wbxml.PVProvision, wbxml.Str(wbxml.PVStatus, strconv.Itoa(code))), wipe))
 		return
 	}
@@ -193,6 +195,24 @@ func (s *Server) persistProvisionDeviceInfo(sess *session, root *wbxml.Node) {
 	info := parseDeviceInformation(root.Child(wbxml.STDeviceInformation).Child(wbxml.STSet))
 	if err := recordDeviceInformation(st, sess.req.deviceID, info); err != nil {
 		s.recordSwallowed(sess, "provision.deviceinfo.fail", err)
+	}
+}
+
+func (s *Server) persistComplianceRefusal(sess *session, code int) {
+	if sess.req.deviceID == "" || sess.mailbox == "" {
+		return
+	}
+	status := PolicyComplianceNotCompliant
+	if code == provisionStatusExternallyManaged {
+		status = PolicyComplianceExternallyManaged
+	}
+	st, err := objectstore.OpenExisting(sess.mailbox)
+	if err != nil {
+		return
+	}
+	defer s.closeStore(sess.user, st)
+	if err := recordDevicePolicyStatus(st, sess.req.deviceID, status, time.Now().Unix()); err != nil {
+		s.recordSwallowed(sess, "provision.compliance.fail", err)
 	}
 }
 

@@ -216,7 +216,7 @@ func (s *Server) fetchMessage(st *objectstore.Store, sess *session, fetch *wbxml
 	if errStatus != "" {
 		return fetchIdentityError(errStatus, collID, serverID, longID)
 	}
-	return buildFetchSuccessNodeWithClass(collID, serverID, longID, "Email", props)
+	return buildFetchSuccessNodeWithClass(collID, serverID, longID, messageSyncClass(st, info.ID), props)
 }
 
 func resolveFetchIDs(fetch *wbxml.Node) (collID, serverID, longID string, folderID int64, ok bool) {
@@ -298,15 +298,20 @@ func (s *Server) buildFetchMessageProps(st *objectstore.Store, sess *session, fo
 	if opts == nil || opts.Child(wbxml.ABBodyPreference) == nil {
 		pref.typ = bodyTypeMIME
 	}
-	rc := mailRender{
-		st:       st,
-		pref:     pref,
-		protocol: sess.protocol,
-		folderID: folderID,
-		irm:      s.IRM,
-		user:     sess.user,
+	var appdata *wbxml.Node
+	if isSMSMessage(st, info.ID) {
+		appdata = smsAppData(st, raw, info, pref)
+	} else {
+		rc := mailRender{
+			st:       st,
+			pref:     pref,
+			protocol: sess.protocol,
+			folderID: folderID,
+			irm:      s.IRM,
+			user:     sess.user,
+		}
+		appdata = emailAppData(rc, raw, info, collID, serverID)
 	}
-	appdata := emailAppData(rc, raw, info, collID, serverID)
 	bodyNode := appdata.Child(wbxml.ABBody)
 
 	if rngText := fetchRangeOption(opts); rngText != "" {

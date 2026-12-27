@@ -100,6 +100,13 @@ var systemExtraCommands = []command{
 		run: runListAllDevices,
 	},
 	{
+		name:    "device-inventory",
+		args:    "[options]...",
+		note:    "list or export MDM-compliant ActiveSync device inventory (--domain, --user, --compliance, --os, --format=table|json|csv, --output=PATH)",
+		minArgs: 1, maxArgs: 0,
+		run: runDeviceInventory,
+	},
+	{
 		name:    "taskq-status",
 		note:    "list recent background admin tasks and their status",
 		minArgs: 0, maxArgs: 0,

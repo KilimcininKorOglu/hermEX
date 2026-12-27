@@ -135,10 +135,16 @@ func (s *Server) renderMailboxSearchPage(w http.ResponseWriter, st *objectstore.
 			writeWBXML(w, mailboxSearchReply(srStatusServerError, nil, 0, 0, 0))
 			return
 		}
-		rc := mailRender{st: st, pref: pref, protocol: sess.protocol, folderID: h.fid, irm: s.IRM, user: sess.user}
-		appdata := emailAppData(rc, raw, h.m, collID, sid)
+		cls := messageSyncClass(st, h.m.ID)
+		var appdata *wbxml.Node
+		if cls == syncClassSMS {
+			appdata = smsAppData(st, raw, h.m, pref)
+		} else {
+			rc := mailRender{st: st, pref: pref, protocol: sess.protocol, folderID: h.fid, irm: s.IRM, user: sess.user}
+			appdata = emailAppData(rc, raw, h.m, collID, sid)
+		}
 		results = append(results, wbxml.Elem(wbxml.SRResult,
-			wbxml.Str(wbxml.ASClass, "Email"),
+			wbxml.Str(wbxml.ASClass, cls),
 			wbxml.Str(wbxml.SRLongId, collID+":"+sid),
 			wbxml.Str(wbxml.ASCollectionID, collID),
 			&wbxml.Node{Tag: wbxml.SRProperties, Children: appdata.Children}))

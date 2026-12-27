@@ -1972,6 +1972,11 @@ func (e *contractEnv) runOpsToolContracts() {
 
 	e.callOK("status", nil)
 	e.callOK("list_all_devices", nil)
+	e.callOK("list_device_inventory", nil)
+	invCSV := e.callOK("export_device_inventory", map[string]any{"format": "csv"})
+	if !strings.Contains(invCSV, "policy_compliance") {
+		e.t.Fatalf("export_device_inventory csv unexpected: %s", invCSV)
+	}
 	e.callOK("taskq_status", nil)
 	e.callOK("tail_logs", map[string]any{"subsystem": "admin", "limit": 10})
 	e.callOK("list_mailbox_failures", nil)

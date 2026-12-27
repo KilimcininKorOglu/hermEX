@@ -108,6 +108,7 @@ func mapPodDevices(in []podbridge.DeviceInfo) []activesync.DeviceInfo {
 			PhoneNumber: d.PhoneNumber, EnableOutboundSMS: d.EnableOutboundSMS,
 			MobileOperator: d.MobileOperator, HasRecoveryPassword: d.HasRecoveryPassword,
 			FirstSync: d.FirstSync, LastSync: d.LastSync, FoldersSynced: d.FoldersSynced, WipeStatus: d.WipeStatus,
+			AckedPolicyKey: d.AckedPolicyKey, PolicyStatus: d.PolicyStatus, PolicyUpdatedAt: d.PolicyUpdatedAt,
 		}
 	}
 	return out

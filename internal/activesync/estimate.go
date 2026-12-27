@@ -14,6 +14,7 @@ import (
 const (
 	estimateStatusOK         = 1
 	estimateStatusNotPrimed  = 2
+	estimateStatusBadRequest = 4
 	estimateStatusInvalidOpt = 110
 )
 
@@ -50,7 +51,7 @@ func (s *Server) handleGetItemEstimate(w http.ResponseWriter, r *http.Request, s
 		if c.Tag != wbxml.GIECollection {
 			continue
 		}
-		resp, event, err := estimateCollection(st, dev, c)
+		resp, event, err := s.estimateCollection(sess, st, dev, c)
 		if err != nil {
 			s.failRequest(w, r, event, err, http.StatusInternalServerError, "an internal error occurred")
 			return
@@ -64,7 +65,7 @@ func (s *Server) handleGetItemEstimate(w http.ResponseWriter, r *http.Request, s
 // carry. A collection whose sync key is unprimed or stale reports Status 2, which
 // tells the device to Sync it first. On failure it also names the log event the
 // caller reports the failure under.
-func estimateCollection(st *objectstore.Store, dev *deviceState, c *wbxml.Node) (*wbxml.Node, string, error) {
+func (s *Server) estimateCollection(sess *session, st *objectstore.Store, dev *deviceState, c *wbxml.Node) (*wbxml.Node, string, error) {
 	collID := estimateCollectionID(c)
 	cstate := dev.collection(collID)
 	folderID, perr := strconv.ParseInt(collID, 10, 64)
@@ -75,18 +76,54 @@ func estimateCollection(st *objectstore.Store, dev *deviceState, c *wbxml.Node) 
 	if err != nil {
 		return nil, "objects.list.fail", err
 	}
-	className := "Email"
 	if isObject {
-		className = classNameForObject(cls.base)
+		return s.estimateObjectCollection(sess, st, collID, folderID, cls, c, cstate)
 	}
+	opt, status := s.resolveEstimateMailOptions(c, cstate, folderID, sess)
+	if status != estimateStatusOK {
+		return estimateResponse(collID, status, 0), "", nil
+	}
+	return estimateMailCount(st, collID, folderID, opt, cstate)
+}
+
+func (s *Server) estimateObjectCollection(sess *session, st *objectstore.Store, collID string, folderID int64, cls objectClass, c *wbxml.Node, cstate *collectionState) (*wbxml.Node, string, error) {
+	for _, o := range childNodesByTag(c, wbxml.ASOptions) {
+		if _, ok := validateOptionsClassHeader(o, true, folderID, sess.protocol, s.devicePolicy(sess)); !ok {
+			return estimateResponse(collID, estimateStatusBadRequest, 0), "", nil
+		}
+	}
+	className := classNameForObject(cls.base)
 	ft, ok := resolveEstimateFilterType(c, className, cstate.FilterType)
 	if !ok {
 		return estimateResponse(collID, estimateStatusInvalidOpt, 0), "", nil
 	}
-	if isObject {
-		return estimateObjectCount(st, collID, folderID, className, ft, cstate)
+	return estimateObjectCount(st, collID, folderID, className, ft, cstate)
+}
+
+func (s *Server) resolveEstimateMailOptions(c *wbxml.Node, cstate *collectionState, folderID int64, sess *session) (mailSyncOptions, int) {
+	optsList := childNodesByTag(c, wbxml.ASOptions)
+	if len(optsList) > 2 {
+		return mailSyncOptions{}, estimateStatusBadRequest
 	}
-	return estimateMailCount(st, collID, folderID, ft, cstate)
+	if len(optsList) == 0 {
+		return savedMailOptions(cstate), estimateStatusOK
+	}
+	pol := s.devicePolicy(sess)
+	var out mailSyncOptions
+	for _, opts := range optsList {
+		cls, ok := validateOptionsClassHeader(opts, false, folderID, sess.protocol, pol)
+		if !ok {
+			return mailSyncOptions{}, estimateStatusBadRequest
+		}
+		ft, ok := parseOptionFilterType(opts, cls)
+		if !ok {
+			return mailSyncOptions{}, estimateStatusInvalidOpt
+		}
+		if !assignMailClassOption(&out, cls, ft, bodyPref{}) {
+			return mailSyncOptions{}, estimateStatusBadRequest
+		}
+	}
+	return out, estimateStatusOK
 }
 
 func estimateCollectionID(c *wbxml.Node) string {
@@ -122,7 +159,7 @@ func estimateObjectCount(st *objectstore.Store, collID string, folderID int64, c
 	return estimateResponse(collID, estimateStatusOK, len(changes)), "", nil
 }
 
-func estimateMailCount(st *objectstore.Store, collID string, folderID int64, ft int, cstate *collectionState) (*wbxml.Node, string, error) {
+func estimateMailCount(st *objectstore.Store, collID string, folderID int64, opt mailSyncOptions, cstate *collectionState) (*wbxml.Node, string, error) {
 	live, err := st.ListMessages(folderID)
 	if err != nil {
 		return nil, "messages.list.fail", err
@@ -131,7 +168,7 @@ func estimateMailCount(st *objectstore.Store, collID string, folderID int64, ft 
 	if cnErr != nil {
 		cns = nil
 	}
-	changes := diffMailSnapshot(cstate, live, cns, ft, time.Now().UTC())
+	changes := diffMailSnapshotForClasses(st, cstate, live, cns, opt, time.Now().UTC())
 	return estimateResponse(collID, estimateStatusOK, len(changes)), "", nil
 }
 

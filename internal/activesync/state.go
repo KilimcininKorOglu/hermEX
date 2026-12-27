@@ -46,9 +46,15 @@ type collectionState struct {
 	SyncKey          string            `json:"syncKey,omitempty"`
 	Items            map[string]int64  `json:"items,omitempty"`
 	ItemVersions     map[string]uint64 `json:"itemVersions,omitempty"`
+	ItemClasses      map[string]string `json:"itemClasses,omitempty"`
 	FilterType       int               `json:"filterType,omitempty"`
 	HasFilterType    bool              `json:"hasFilterType,omitempty"`
 	BodyPref         *savedBodyPref    `json:"bodyPref,omitempty"`
+	HasClassConfig   bool              `json:"hasClassConfig,omitempty"`
+	SyncEmail        bool              `json:"syncEmail,omitempty"`
+	SyncSMS          bool              `json:"syncSMS,omitempty"`
+	SMSFilterType    int               `json:"smsFilterType,omitempty"`
+	SMSBodyPref      *savedBodyPref    `json:"smsBodyPref,omitempty"`
 	PrevSyncKey      string            `json:"prevSyncKey,omitempty"`
 	ReplayCollection []byte            `json:"replayCollection,omitempty"`
 }

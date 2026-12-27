@@ -28,6 +28,7 @@ const (
 type draftContext struct {
 	srv      *Server
 	r        *http.Request
+	sess     *session
 	sessUser string
 	st       *objectstore.Store
 	folderID int64
@@ -57,6 +58,13 @@ func createDraftRecord(ctx draftContext, clientID string, data *wbxml.Node) (str
 }
 
 func applyMailAddCommand(ctx draftContext, cmd *wbxml.Node) *wbxml.Node {
+	if cmd.ChildText(wbxml.ASClass) == syncClassSMS {
+		return applySMSAddCommand(ctx, cmd)
+	}
+	return applyDraftMailAdd(ctx, cmd)
+}
+
+func applyDraftMailAdd(ctx draftContext, cmd *wbxml.Node) *wbxml.Node {
 	clientID := cmd.ChildText(wbxml.ASClientID)
 	data := cmd.Child(wbxml.ASData)
 	if ctx.folderID != int64(mapi.PrivateFIDDraft) || ctx.protocol < "16.0" || clientID == "" || data == nil {

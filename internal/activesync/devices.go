@@ -83,9 +83,11 @@ type deviceMeta struct {
 	// final key the device earned by acknowledging that policy. [MS-ASPROV] lets
 	// only the acknowledgement earn the final key, so the command gate reads
 	// AckedKey and never trusts the key a request merely carries.
-	PendingKey string `json:"pendingKey,omitempty"`
-	PendingFor string `json:"pendingFor,omitempty"`
-	AckedKey   string `json:"ackedKey,omitempty"`
+	PendingKey      string `json:"pendingKey,omitempty"`
+	PendingFor      string `json:"pendingFor,omitempty"`
+	AckedKey        string `json:"ackedKey,omitempty"`
+	PolicyStatus    string `json:"policyStatus,omitempty"`
+	PolicyUpdatedAt int64  `json:"policyUpdatedAt,omitempty"`
 }
 
 // deviceInformationFields captures the 9 Settings:DeviceInformation:Set child elements.
@@ -323,6 +325,8 @@ func acknowledgePendingKey(st *objectstore.Store, deviceID, key, final string) (
 			return false
 		}
 		d.PendingKey, d.PendingFor, d.AckedKey = "", "", final
+		d.PolicyStatus = PolicyComplianceCompliant
+		d.PolicyUpdatedAt = 0
 		matched = true
 		return true
 	})
@@ -483,6 +487,45 @@ type DeviceInfo struct {
 	LastSync            int64  `json:"lastSync"`
 	FoldersSynced       int    `json:"foldersSynced"`
 	WipeStatus          int    `json:"wipeStatus"`
+	AckedPolicyKey      string `json:"ackedPolicyKey,omitempty"`
+	PolicyStatus        string `json:"policyStatus,omitempty"`
+	PolicyUpdatedAt     int64  `json:"policyUpdatedAt,omitempty"`
+}
+
+// recordDevicePolicyStatus persists the last explicit compliance outcome
+// reported during Provision phase two (e.g. not_compliant or externally_managed).
+func recordDevicePolicyStatus(st *objectstore.Store, deviceID, status string, now int64) error {
+	if deviceID == "" {
+		return nil
+	}
+	return updateDevices(st, func(m *devicesMeta) bool {
+		d := m.device(deviceID)
+		d.PolicyStatus = status
+		d.PolicyUpdatedAt = now
+		return true
+	})
+}
+
+// ResolveComplianceStatus derives the MDM policy compliance label for a device
+// from its wipe state, last reported policy refusal, and acknowledged vs expected
+// policy key.
+func ResolveComplianceStatus(d DeviceInfo, expectedKey string) string {
+	switch d.WipeStatus {
+	case WipeStatusWiped, WipeStatusAccountWiped:
+		return PolicyComplianceWiped
+	case WipeStatusPending, WipeStatusRequested, WipeStatusAccountPending, WipeStatusAccountRequested:
+		return PolicyComplianceWipePending
+	}
+	if d.PolicyStatus == PolicyComplianceNotCompliant || d.PolicyStatus == PolicyComplianceExternallyManaged {
+		return d.PolicyStatus
+	}
+	if expectedKey == "" || expectedKey == "1" {
+		return PolicyComplianceNoPolicy
+	}
+	if d.AckedPolicyKey == expectedKey {
+		return PolicyComplianceCompliant
+	}
+	return PolicyCompliancePending
 }
 
 // Devices returns the mailbox's ActiveSync devices, sorted by id, merging the
@@ -528,6 +571,9 @@ func Devices(st *objectstore.Store) ([]DeviceInfo, error) {
 			info.FirstSync = d.FirstSync
 			info.LastSync = d.LastSync
 			info.WipeStatus = d.WipeStatus
+			info.AckedPolicyKey = d.AckedKey
+			info.PolicyStatus = d.PolicyStatus
+			info.PolicyUpdatedAt = d.PolicyUpdatedAt
 		}
 		if d := state.Devices[id]; d != nil {
 			info.FoldersSynced = len(d.Collections)

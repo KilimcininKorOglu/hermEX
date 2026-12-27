@@ -12,7 +12,7 @@ func TestSystemExtraCommandsRegistered(t *testing.T) {
 		"set-default-syncpolicy", "set-defaults", "set-fetch-policy", "set-log-spill",
 		"set-spam-retention", "set-mail-report-retention", "set-dmarc-sending",
 		"show-mail-report", "list-health-targets", "delete-health-target",
-		"list-all-devices", "taskq-status", "list-mailbox-failures",
+		"list-all-devices", "device-inventory", "taskq-status", "list-mailbox-failures",
 		"set-autoreply-settings", "set-relay-settings", "set-digest-settings", "set-size-limits",
 		"list-sieve-global-scripts", "set-sieve-global-script", "delete-sieve-global-script",
 		"set-domain-spam-threshold", "activate-dkim", "delete-dkim",

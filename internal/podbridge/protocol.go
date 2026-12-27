@@ -396,6 +396,9 @@ type DeviceInfo struct {
 	LastSync            int64  `json:"lastSync"`
 	FoldersSynced       int    `json:"foldersSynced"`
 	WipeStatus          int    `json:"wipeStatus"`
+	AckedPolicyKey      string `json:"ackedPolicyKey,omitempty"`
+	PolicyStatus        string `json:"policyStatus,omitempty"`
+	PolicyUpdatedAt     int64  `json:"policyUpdatedAt,omitempty"`
 }
 
 // AdminStoreReq invokes one MailboxStore method on a remote pod.

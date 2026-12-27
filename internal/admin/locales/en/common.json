@@ -109,6 +109,7 @@
     "storageAnalytics": "Storage analytics",
     "devicesPolicy": "Devices and policy",
     "mobileDevices": "Mobile devices",
+    "deviceInventory": "Device inventory",
     "mobilePush": "Mobile push bridge",
     "smimeGateway": "S/MIME & Gateway Encryption",
     "syncPolicy": "Sync policy",

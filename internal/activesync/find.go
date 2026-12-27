@@ -103,11 +103,17 @@ func (s *Server) mailboxFindResults(st *objectstore.Store, sess *session, page [
 			s.recordSwallowed(sess, "find.read.fail", err)
 			return nil, false
 		}
-		rc := mailRender{st: st, pref: findPreviewPref, protocol: sess.protocol, folderID: h.fid, irm: s.IRM, user: sess.user}
-		appdata := emailAppData(rc, raw, h.m, collID, sid)
-		appendFindExtraProps(appdata, h.m, raw)
+		cls := messageSyncClass(st, h.m.ID)
+		var appdata *wbxml.Node
+		if cls == syncClassSMS {
+			appdata = smsAppData(st, raw, h.m, findPreviewPref)
+		} else {
+			rc := mailRender{st: st, pref: findPreviewPref, protocol: sess.protocol, folderID: h.fid, irm: s.IRM, user: sess.user}
+			appdata = emailAppData(rc, raw, h.m, collID, sid)
+			appendFindExtraProps(appdata, h.m, raw)
+		}
 		results = append(results, wbxml.Elem(wbxml.FNDResult,
-			wbxml.Str(wbxml.ASClass, "Email"),
+			wbxml.Str(wbxml.ASClass, cls),
 			wbxml.Str(wbxml.ASServerID, sid),
 			wbxml.Str(wbxml.ASCollectionID, collID),
 			&wbxml.Node{Tag: wbxml.FNDProperties, Children: appdata.Children}))

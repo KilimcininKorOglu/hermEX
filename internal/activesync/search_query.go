@@ -86,7 +86,7 @@ func evalSearchAnd(st *objectstore.Store, andNode *wbxml.Node, deep bool) ([]sea
 			return nil, status
 		}
 	}
-	if !allowsEmailClass(spec.classes) {
+	if !allowsMailSearchClass(spec.classes) {
 		return nil, srStoreOK
 	}
 	hits := executeMailboxQuerySpec(st, spec)
@@ -156,12 +156,25 @@ func applyEqualCriterion(node *wbxml.Node, spec *mailboxQuerySpec) int {
 	return srStoreOK
 }
 
-func allowsEmailClass(classes []string) bool {
+func allowsMailSearchClass(classes []string) bool {
 	if len(classes) == 0 {
 		return true
 	}
 	for _, c := range classes {
-		if strings.EqualFold(c, "Email") {
+		if strings.EqualFold(c, syncClassEmail) || strings.EqualFold(c, syncClassSMS) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchesSearchClasses(st *objectstore.Store, msgID int64, classes []string) bool {
+	if len(classes) == 0 {
+		return true
+	}
+	msgClass := messageSyncClass(st, msgID)
+	for _, c := range classes {
+		if strings.EqualFold(c, msgClass) {
 			return true
 		}
 	}
@@ -190,6 +203,9 @@ func executeMailboxQuerySpec(st *objectstore.Store, spec mailboxQuerySpec) []sea
 	}
 	hits := make([]searchHit, 0, len(res.Hits))
 	for _, h := range res.Hits {
+		if !matchesSearchClasses(st, h.Message.ID, spec.classes) {
+			continue
+		}
 		if len(spec.convID) > 0 && !messageMatchesConvID(st, h, spec.convID) {
 			continue
 		}

@@ -109,6 +109,7 @@
     "storageAnalytics": "Depolama analitiği",
     "devicesPolicy": "Cihazlar ve ilkeler",
     "mobileDevices": "Mobil cihazlar",
+    "deviceInventory": "Cihaz envanteri",
     "mobilePush": "Mobil push köprüsü",
     "smimeGateway": "S/MIME ve Gateway Şifreleme",
     "syncPolicy": "Eşitleme ilkesi",

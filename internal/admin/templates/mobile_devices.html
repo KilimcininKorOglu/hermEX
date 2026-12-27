@@ -2,7 +2,7 @@
 <div class="layout">
 {{template "sidebar" .}}
 <main>
-<header class="page-head"><div><h1>{{t "mobileDevices.title"}}</h1><p class="page-desc">{{t "mobileDevices.desc"}}</p></div></header>
+<header class="page-head"><div><h1>{{t "mobileDevices.title"}}</h1><p class="page-desc">{{t "mobileDevices.desc"}}</p></div><div class="page-actions"><a class="btn secondary" href="/admin/ui/mobile-devices/inventory">{{t "mobileDevices.openInventory"}}</a></div></header>
 <section class="card">
 {{template "card-head" (dict "Icon" "smartphone" "Title" "mobileDevices.liveTitle" "Desc" "mobileDevices.liveDesc")}}
 {{template "sessions-panel" .}}

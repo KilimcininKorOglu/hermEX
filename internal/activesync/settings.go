@@ -92,10 +92,23 @@ func (s *Server) settingsSubRequest(st *objectstore.Store, sess *session, sub *w
 
 func (s *Server) deviceInfoSetResponse(st *objectstore.Store, sess *session, set *wbxml.Node) (*wbxml.Node, error) {
 	info := parseDeviceInformation(set)
+	if !validDeviceSMSInfo(info) {
+		return wbxml.Elem(wbxml.STDeviceInformation, wbxml.Str(wbxml.STStatus, "5")), nil
+	}
+	if info.EnableOutboundSMS == "1" && !policyAllowsSMS(s.devicePolicy(sess)) {
+		return wbxml.Elem(wbxml.STDeviceInformation, wbxml.Str(wbxml.STStatus, "7")), nil
+	}
 	if err := recordDeviceInformation(st, sess.req.deviceID, info); err != nil {
 		return nil, err
 	}
 	return wbxml.Elem(wbxml.STDeviceInformation, wbxml.Str(wbxml.STStatus, "1")), nil
+}
+
+func validDeviceSMSInfo(info deviceInformationFields) bool {
+	if info.EnableOutboundSMS != "" && info.EnableOutboundSMS != "0" && info.EnableOutboundSMS != "1" {
+		return false
+	}
+	return len(info.PhoneNumber) <= 1024
 }
 
 func (s *Server) devicePasswordSetResponse(st *objectstore.Store, sess *session, set *wbxml.Node) (*wbxml.Node, error) {

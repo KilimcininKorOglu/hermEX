@@ -247,7 +247,7 @@ func folderDiffers(st *objectstore.Store, folderID int64, cstate *collectionStat
 	if cnErr != nil {
 		cns = nil
 	}
-	return len(diffMailSnapshot(cstate, live, cns, cstate.FilterType, time.Now().UTC())) > 0
+	return len(diffMailSnapshotForClasses(st, cstate, live, cns, savedMailOptions(cstate), time.Now().UTC())) > 0
 }
 
 // holdForSync blocks a hanging Sync until a watched collection changes (a push wake,
@@ -298,6 +298,7 @@ func (s *Server) syncCheck(mailbox string, dev *deviceState, collections *wbxml.
 type pendingChange struct {
 	kind       int // 0 add, 1 change, 2 delete, 3 soft-delete
 	sid        string
+	class      string
 	m          objectstore.MessageInfo
 	cn         uint64
 	verChanged bool
@@ -331,28 +332,38 @@ func (s *Server) syncCollection(r *http.Request, sess *session, st *objectstore.
 	if err != nil {
 		return nil, err
 	}
-	className := "Email"
 	if isObject {
-		className = classNameForObject(cls.base)
+		return s.syncObjectClassCollection(sess, st, cls, collID, clientKey, c, window, cstate)
 	}
+	opt, validOpt := resolveMailClassOptions(c, cstate, folderID, sess.protocol, s.devicePolicy(sess))
+	if !validOpt {
+		return syncStatus(collID, "0", syncStatusBadRequest), nil
+	}
+	return s.syncMailCollection(r, sess, st, folderID, collID, clientKey, cstate, c, window, opt, becameRead)
+}
+
+func (s *Server) syncObjectClassCollection(sess *session, st *objectstore.Store, cls objectClass, collID, clientKey string, c *wbxml.Node, window int, cstate *collectionState) (*wbxml.Node, error) {
+	for _, o := range childNodesByTag(c, wbxml.ASOptions) {
+		if _, ok := validateOptionsClassHeader(o, true, cls.folderID, sess.protocol, s.devicePolicy(sess)); !ok {
+			return syncStatus(collID, "0", syncStatusBadRequest), nil
+		}
+	}
+	className := classNameForObject(cls.base)
 	ft, pref, validFT := resolveCollectionOptions(c, cstate, className)
 	if !validFT {
 		return syncStatus(collID, "0", syncStatusBadRequest), nil
 	}
-	if isObject {
-		octx := objectSyncCtx{
-			st:       st,
-			cls:      cls,
-			collID:   collID,
-			protocol: sess.protocol,
-			pref:     pref,
-			policy:   s.devicePolicy(sess),
-			cstate:   cstate,
-			actor:    sess.user,
-		}
-		return syncObjectCollection(octx, className, clientKey, c, window, ft)
+	octx := objectSyncCtx{
+		st:       st,
+		cls:      cls,
+		collID:   collID,
+		protocol: sess.protocol,
+		pref:     pref,
+		policy:   s.devicePolicy(sess),
+		cstate:   cstate,
+		actor:    sess.user,
 	}
-	return s.syncMailCollection(r, sess, st, folderID, collID, clientKey, cstate, c, window, ft, pref, becameRead)
+	return syncObjectCollection(octx, className, clientKey, c, window, ft)
 }
 
 func syncObjectCollection(octx objectSyncCtx, className, clientKey string, c *wbxml.Node, window, ft int) (*wbxml.Node, error) {
@@ -364,10 +375,11 @@ func syncObjectCollection(octx objectSyncCtx, className, clientKey string, c *wb
 	return finalizeSyncCollectionResp(octx.collID, clientKey, octx.cstate, cmds, responses, more), nil
 }
 
-func (s *Server) syncMailCollection(r *http.Request, sess *session, st *objectstore.Store, folderID int64, collID, clientKey string, cstate *collectionState, c *wbxml.Node, window, ft int, pref bodyPref, becameRead *[]int64) (*wbxml.Node, error) {
+func (s *Server) syncMailCollection(r *http.Request, sess *session, st *objectstore.Store, folderID int64, collID, clientKey string, cstate *collectionState, c *wbxml.Node, window int, opt mailSyncOptions, becameRead *[]int64) (*wbxml.Node, error) {
 	dctx := draftContext{
 		srv:      s,
 		r:        r,
+		sess:     sess,
 		sessUser: sess.user,
 		st:       st,
 		folderID: folderID,
@@ -386,7 +398,7 @@ func (s *Server) syncMailCollection(r *http.Request, sess *session, st *objectst
 	if cnErr != nil {
 		cns = nil
 	}
-	pending := diffMailSnapshot(cstate, live, cns, ft, time.Now().UTC())
+	pending := diffMailSnapshotForClasses(st, cstate, live, cns, opt, time.Now().UTC())
 
 	more := false
 	if len(pending) > window {
@@ -396,7 +408,8 @@ func (s *Server) syncMailCollection(r *http.Request, sess *session, st *objectst
 
 	rc := mailRender{
 		st:       st,
-		pref:     pref,
+		pref:     opt.emailPref,
+		smsPref:  opt.smsPref,
 		protocol: sess.protocol,
 		folderID: folderID,
 		irm:      s.IRM,
@@ -439,31 +452,63 @@ func mailChangeCommands(rc mailRender, folderID int64, collID string, cstate *co
 func renderMailPendingChange(rc mailRender, folderID int64, collID string, cstate *collectionState, ch pendingChange, st *objectstore.Store) (*wbxml.Node, error) {
 	switch ch.kind {
 	case changeAdd:
-		raw, err := st.GetMessageRaw(folderID, ch.m.UID)
-		if err != nil {
-			return nil, err
-		}
-		cstate.Items[ch.sid] = ch.m.Flags
-		cstate.ItemVersions[ch.sid] = ch.cn
-		return wbxml.Elem(wbxml.ASAdd,
-			wbxml.Str(wbxml.ASServerID, ch.sid), emailAppData(rc, raw, ch.m, collID, ch.sid)), nil
+		return renderMailItemAdd(rc, folderID, collID, cstate, ch, st)
 	case changeChange:
 		return renderMailItemChange(rc, folderID, collID, cstate, ch, st)
 	case changeDelete:
-		delete(cstate.Items, ch.sid)
-		delete(cstate.ItemVersions, ch.sid)
-		return wbxml.Elem(wbxml.ASDelete, wbxml.Str(wbxml.ASServerID, ch.sid)), nil
+		return renderMailItemRemove(wbxml.ASDelete, rc.protocol, cstate, ch), nil
 	case changeSoftDelete:
-		delete(cstate.Items, ch.sid)
-		delete(cstate.ItemVersions, ch.sid)
-		return wbxml.Elem(wbxml.ASSoftDelete, wbxml.Str(wbxml.ASServerID, ch.sid)), nil
+		return renderMailItemRemove(wbxml.ASSoftDelete, rc.protocol, cstate, ch), nil
 	}
 	return nil, nil
+}
+
+func renderMailItemAdd(rc mailRender, folderID int64, collID string, cstate *collectionState, ch pendingChange, st *objectstore.Store) (*wbxml.Node, error) {
+	raw, err := st.GetMessageRaw(folderID, ch.m.UID)
+	if err != nil {
+		return nil, err
+	}
+	cstate.Items[ch.sid] = ch.m.Flags
+	cstate.ItemVersions[ch.sid] = ch.cn
+	if ch.class == syncClassSMS {
+		recordItemClass(cstate, ch.sid, syncClassSMS)
+		return wbxml.Elem(wbxml.ASAdd,
+			wbxml.Str(wbxml.ASClass, syncClassSMS),
+			wbxml.Str(wbxml.ASServerID, ch.sid),
+			smsAppData(st, raw, ch.m, rc.smsPref)), nil
+	}
+	recordItemClass(cstate, ch.sid, syncClassEmail)
+	return wbxml.Elem(wbxml.ASAdd,
+		wbxml.Str(wbxml.ASServerID, ch.sid), emailAppData(rc, raw, ch.m, collID, ch.sid)), nil
+}
+
+func renderMailItemRemove(tag wbxml.Tag, protocol string, cstate *collectionState, ch pendingChange) *wbxml.Node {
+	delete(cstate.Items, ch.sid)
+	delete(cstate.ItemVersions, ch.sid)
+	delete(cstate.ItemClasses, ch.sid)
+	if ch.class == syncClassSMS && protocol != "14.0" {
+		return wbxml.Elem(tag,
+			wbxml.Str(wbxml.ASClass, syncClassSMS),
+			wbxml.Str(wbxml.ASServerID, ch.sid))
+	}
+	return wbxml.Elem(tag, wbxml.Str(wbxml.ASServerID, ch.sid))
 }
 
 func renderMailItemChange(rc mailRender, folderID int64, collID string, cstate *collectionState, ch pendingChange, st *objectstore.Store) (*wbxml.Node, error) {
 	cstate.Items[ch.sid] = ch.m.Flags
 	cstate.ItemVersions[ch.sid] = ch.cn
+	if ch.class == syncClassSMS {
+		raw, err := st.GetMessageRaw(folderID, ch.m.UID)
+		if err != nil {
+			return nil, err
+		}
+		recordItemClass(cstate, ch.sid, syncClassSMS)
+		return wbxml.Elem(wbxml.ASChange,
+			wbxml.Str(wbxml.ASClass, syncClassSMS),
+			wbxml.Str(wbxml.ASServerID, ch.sid),
+			smsAppData(st, raw, ch.m, rc.smsPref)), nil
+	}
+	recordItemClass(cstate, ch.sid, syncClassEmail)
 	if folderID == int64(mapi.PrivateFIDDraft) || ch.m.Flags&objectstore.FlagDraft != 0 {
 		raw, err := st.GetMessageRaw(folderID, ch.m.UID)
 		if err != nil {
@@ -488,6 +533,12 @@ func resetCollectionForPriming(collID string, cstate *collectionState) *wbxml.No
 	cstate.SyncKey = nextSyncKey("0")
 	cstate.Items = map[string]int64{}
 	cstate.ItemVersions = map[string]uint64{}
+	cstate.ItemClasses = map[string]string{}
+	cstate.HasClassConfig = false
+	cstate.SyncEmail = false
+	cstate.SyncSMS = false
+	cstate.SMSFilterType = 0
+	cstate.SMSBodyPref = nil
 	cstate.PrevSyncKey = ""
 	cstate.ReplayCollection = nil
 	return syncResponse(collID, cstate.SyncKey, nil, nil, false)
@@ -529,33 +580,6 @@ func diffSyncedMessage(cstate *collectionState, sid string, m objectstore.Messag
 		return pendingChange{kind: changeChange, sid: sid, m: m, cn: curCN, verChanged: verChanged}, true
 	}
 	return pendingChange{}, false
-}
-
-// diffMailSnapshot compares the device's snapshot against live mail messages,
-// tracking both IMAP flags and object-store change numbers, and emitting SoftDelete
-// for items that aged out of FilterType.
-func diffMailSnapshot(cstate *collectionState, live []objectstore.MessageInfo, cns map[int64]uint64, ft int, now time.Time) []pendingChange {
-	var out []pendingChange
-	liveSeen := make(map[string]bool, len(live))
-	for _, m := range live {
-		sid := strconv.FormatUint(uint64(m.UID), 10)
-		prevFlags, synced := cstate.Items[sid]
-		if !mailMatchesFilter(m, ft, now) {
-			if synced {
-				liveSeen[sid] = true
-				out = append(out, pendingChange{kind: changeSoftDelete, sid: sid, m: m})
-			}
-			continue
-		}
-		liveSeen[sid] = true
-		curCN := cns[m.ID]
-		if !synced {
-			out = append(out, pendingChange{kind: changeAdd, sid: sid, m: m, cn: curCN})
-		} else if ch, changed := diffSyncedMessage(cstate, sid, m, curCN, prevFlags); changed {
-			out = append(out, ch)
-		}
-	}
-	return appendSnapshotDeletes(out, cstate.Items, liveSeen)
 }
 
 func appendSnapshotDeletes(out []pendingChange, snapshot map[string]int64, liveSeen map[string]bool) []pendingChange {
@@ -611,6 +635,7 @@ func applyMailDeleteCommand(ctx draftContext, cmd *wbxml.Node) *wbxml.Node {
 	}
 	delete(ctx.cstate.Items, sid)
 	delete(ctx.cstate.ItemVersions, sid)
+	delete(ctx.cstate.ItemClasses, sid)
 	return nil
 }
 
@@ -632,6 +657,13 @@ func applyMailChangeCommand(ctx draftContext, cmd *wbxml.Node) (resp *wbxml.Node
 	if err != nil {
 		return draftErrorResp(wbxml.ASChange, wbxml.ASServerID, sid, syncStatusObjectNotFound), 0
 	}
+	if isSMSMessage(ctx.st, m.ID) {
+		return applySMSChangeCommand(ctx, sid, m, cmd), 0
+	}
+	return applyNonDraftMailChange(ctx, sid, uid, m, cmd)
+}
+
+func applyNonDraftMailChange(ctx draftContext, sid string, uid uint32, m objectstore.MessageInfo, cmd *wbxml.Node) (*wbxml.Node, int64) {
 	data := cmd.Child(wbxml.ASData)
 	if data == nil {
 		return nil, 0
@@ -729,6 +761,7 @@ func parseBodyPrefFromOptions(opts *wbxml.Node) bodyPref {
 type mailRender struct {
 	st       *objectstore.Store
 	pref     bodyPref
+	smsPref  bodyPref
 	protocol string
 	folderID int64
 	irm      IRMProvider
