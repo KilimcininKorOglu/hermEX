@@ -25,6 +25,12 @@ func buildReceived(helo, remoteAddr, rdns, hostname string, tls bool, now time.T
 // buildReceivedWithPriority formats the RFC 5321 §4.4 trace header and appends
 // the RFC 6710 §7 PRIORITY clause when prioritySet is true.
 func buildReceivedWithPriority(helo, remoteAddr, rdns, hostname string, tls bool, priority int, prioritySet bool, now time.Time) string {
+	return buildReceivedWithExtras(helo, remoteAddr, rdns, hostname, tls, priority, prioritySet, nil, now)
+}
+
+// buildReceivedWithExtras formats the RFC 5321 §4.4 trace header with optional
+// RFC 6710 PRIORITY and RFC 3865 §2.6 SOLICIT trace comment.
+func buildReceivedWithExtras(helo, remoteAddr, rdns, hostname string, tls bool, priority int, prioritySet bool, solicit []string, now time.Time) string {
 	with := "SMTP"
 	if tls {
 		with = "SMTPS"
@@ -33,9 +39,17 @@ func buildReceivedWithPriority(helo, remoteAddr, rdns, hostname string, tls bool
 	from := sanitizeTraceName(helo)
 	rev := sanitizeTraceName(rdns)
 	priClause := formatPriorityClause(priority, prioritySet)
+	solClause := formatSolicitClause(solicit)
 	date := now.Format("Mon, 02 Jan 2006 15:04:05 -0700")
-	return fmt.Sprintf("Received: from %s (%s [%s])\r\n\tby %s with %s%s;\r\n\t%s\r\n",
-		from, rev, ipTag, hostname, with, priClause, date)
+	return fmt.Sprintf("Received: from %s (%s [%s])\r\n\tby %s with %s%s%s;\r\n\t%s\r\n",
+		from, rev, ipTag, hostname, with, priClause, solClause, date)
+}
+
+func formatSolicitClause(solicit []string) string {
+	if len(solicit) == 0 {
+		return ""
+	}
+	return " (SOLICIT=" + strings.Join(solicit, ",") + ")"
 }
 
 func formatReceivedIP(remoteAddr string) string {

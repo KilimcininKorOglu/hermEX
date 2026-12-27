@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // LDAPVerifier verifies a login against an organization's LDAP directory by
@@ -210,9 +211,9 @@ func (d *SQLDirectory) UpsertLDAPUser(username string, externid []byte, maildir 
 	}
 	if _, err = tx.Exec(
 		`INSERT INTO users
-		   (username, password, domain_id, homeserver, maildir, lang, timezone, privilege_bits, address_status, display_type, externid)
-		 VALUES (?, '', ?, ?, ?, '', '', ?, 0, 0, ?)`,
-		username, domainID, homeserver, maildir, privIMAPPOP3|privSMTP, externid); err != nil {
+		   (username, password, domain_id, homeserver, maildir, lang, timezone, privilege_bits, address_status, display_type, externid, valid_since)
+		 VALUES (?, '', ?, ?, ?, '', '', ?, 0, 0, ?, ?)`,
+		username, domainID, homeserver, maildir, privIMAPPOP3|privSMTP, externid, time.Now().Unix()); err != nil {
 		return false, err
 	}
 	if err = d.provisionForNode(homeserver, maildir); err != nil {

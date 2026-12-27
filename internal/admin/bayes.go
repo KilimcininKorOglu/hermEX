@@ -388,6 +388,14 @@ func (s *Server) addRelaySettings(data map[string]any, failed readFailures) {
 	data["RelaySafetyNetRetentionHours"] = rs.SafetyNetRetentionHours
 	data["RelaySafetyNetMaxMessageMB"] = rs.SafetyNetMaxMessageMB
 	data["RelaySafetyNetMaxStorageMB"] = rs.SafetyNetMaxStorageMB
+	data["RelayRRVSEnabled"] = rs.IsRRVSEnabled()
+	data["RelayRRVSRejectUnknown"] = rs.RRVSRejectUnknown
+	data["RelayNoSolicitingEnabled"] = rs.NoSolicitingEnabled
+	data["RelayNoSolicitingKeywords"] = strings.Join(rs.NoSolicitingKeywords, ", ")
+	data["RelayXClientTrustedCIDRs"] = strings.Join(rs.XClientTrustedCIDRs, ", ")
+	data["RelayXClientAllowLogin"] = rs.XClientAllowLogin
+	data["RelayGreetPauseMS"] = rs.GreetPauseMS
+	data["RelayGreetPauseExemptCIDRs"] = strings.Join(rs.GreetPauseExemptCIDRs, ", ")
 }
 
 // addDigestSettings reports the quarantine digest: the stored settings, or the
@@ -597,11 +605,22 @@ func buildNextRelaySettings(r *http.Request, cur directory.RelaySettings, backof
 	frEnabled := cur.IsFutureReleaseEnabled()
 	dbEnabled := cur.IsDeliverByEnabled()
 	snEnabled := cur.IsSafetyNetEnabled()
+	rrvsEnabled := cur.IsRRVSEnabled()
+	rrvsRejectUnk := cur.RRVSRejectUnknown
+	noSolEnabled := cur.NoSolicitingEnabled
+	xcAllowLogin := cur.XClientAllowLogin
 	if r.FormValue("ext_fields_present") == "1" {
 		frEnabled = r.FormValue("future_release_enabled") == "1"
 		dbEnabled = r.FormValue("deliverby_enabled") == "1"
 		snEnabled = r.FormValue("safety_net_enabled") == "1"
+		rrvsEnabled = r.FormValue("rrvs_enabled") == "1"
+		rrvsRejectUnk = r.FormValue("rrvs_reject_unknown") == "1"
+		noSolEnabled = r.FormValue("no_soliciting_enabled") == "1"
+		xcAllowLogin = r.FormValue("xclient_allow_login") == "1"
 	}
+	noSolKws := optionalFormCSV(r, "no_soliciting_keywords", cur.NoSolicitingKeywords)
+	xcCIDRs := optionalFormCSV(r, "xclient_trusted_cidrs", cur.XClientTrustedCIDRs)
+	gpExempt := optionalFormCSV(r, "greet_pause_exempt_cidrs", cur.GreetPauseExemptCIDRs)
 	return directory.RelaySettings{
 		BackoffSeconds:           backoff,
 		MaxAttempts:              attempts,
@@ -624,7 +643,22 @@ func buildNextRelaySettings(r *http.Request, cur directory.RelaySettings, backof
 		SafetyNetRetentionHours:  optionalFormInt(r, "safety_net_retention_hours", cur.SafetyNetRetentionHours),
 		SafetyNetMaxMessageMB:    optionalFormInt(r, "safety_net_max_message_mb", cur.SafetyNetMaxMessageMB),
 		SafetyNetMaxStorageMB:    optionalFormInt(r, "safety_net_max_storage_mb", cur.SafetyNetMaxStorageMB),
+		RRVSEnabled:              &rrvsEnabled,
+		RRVSRejectUnknown:        rrvsRejectUnk,
+		NoSolicitingEnabled:      noSolEnabled,
+		NoSolicitingKeywords:     noSolKws,
+		XClientTrustedCIDRs:      xcCIDRs,
+		XClientAllowLogin:        xcAllowLogin,
+		GreetPauseMS:             optionalFormInt(r, "greet_pause_ms", cur.GreetPauseMS),
+		GreetPauseExemptCIDRs:    gpExempt,
 	}
+}
+
+func optionalFormCSV(r *http.Request, name string, fallback []string) []string {
+	if r.FormValue("ext_fields_present") != "1" {
+		return fallback
+	}
+	return parseLMTPCIDRList(r.FormValue(name))
 }
 
 func optionalFormInt(r *http.Request, name string, fallback int) int {

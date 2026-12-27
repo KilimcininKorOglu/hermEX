@@ -26,7 +26,7 @@ func setupRelaySettings(t *testing.T) *SQLDirectory {
 func TestRelaySettingsRoundTrip(t *testing.T) {
 	d := setupRelaySettings(t)
 
-	if empty, found, err := d.GetRelaySettings(); err != nil || found || empty != (RelaySettings{}) {
+	if empty, found, err := d.GetRelaySettings(); err != nil || found || !reflect.DeepEqual(empty, RelaySettings{}) {
 		t.Fatalf("Get on empty = %+v found %v err %v, want zero not found", empty, found, err)
 	}
 

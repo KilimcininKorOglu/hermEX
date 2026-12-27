@@ -760,9 +760,9 @@ func (d *SQLDirectory) createOnboardingAdminTx(tx *sql.Tx, row onboardingActivat
 	maildir := maildirFor(email)
 	res, err := tx.Exec(
 		`INSERT INTO users
-		   (username, password, nt_hash, domain_id, homeserver, maildir, lang, timezone, privilege_bits, address_status, display_type)
-		 VALUES (?, ?, ?, ?, ?, ?, '', '', ?, 0, 0)`,
-		email, row.adminPWHash, row.adminNTHash, domID, hs, maildir, privIMAPPOP3|privSMTP,
+		   (username, password, nt_hash, domain_id, homeserver, maildir, lang, timezone, privilege_bits, address_status, display_type, valid_since)
+		 VALUES (?, ?, ?, ?, ?, ?, '', '', ?, 0, 0, ?)`,
+		email, row.adminPWHash, row.adminNTHash, domID, hs, maildir, privIMAPPOP3|privSMTP, time.Now().Unix(),
 	)
 	if err != nil {
 		return 0, err

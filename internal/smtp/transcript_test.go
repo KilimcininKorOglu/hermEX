@@ -81,6 +81,7 @@ const ehloCapabilities = "250-mail.test Hello client.test\n" +
 	"250-BINARYMIME\n" +
 	"250-MT-PRIORITY\n" +
 	"250-DSN\n" +
+	"250-RRVS\n" +
 	"250-DELIVERBY 60\n"
 
 const ehloReply = ehloCapabilities + "250 LIMITS RCPTMAX=1000 MAILMAX=100 RCPTDOMAINMAX=100"

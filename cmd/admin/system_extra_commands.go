@@ -127,9 +127,9 @@ var systemExtraCommands = []command{
 	},
 	{
 		name:    "set-relay-settings",
-		args:    "[--backoff=N] [--attempts=N]",
-		note:    "get or set outbound delivery retry backoff (seconds) and max attempts",
-		minArgs: 1, maxArgs: 3,
+		args:    "[options]...",
+		note:    "get or set outbound relay retry, lane, SMTP extension (FUTURERELEASE/DELIVERBY/LIMITS/RRVS/NO-SOLICITING/XCLIENT/greet_pause) settings",
+		minArgs: 1, maxArgs: 0,
 		run: runSetRelaySettings,
 	},
 	{
@@ -973,7 +973,70 @@ func parseRelaySettingFlag(arg string, st *directory.RelaySettings) error {
 	if handled, err := parseRelaySMTPExtFlag(arg, st); handled {
 		return err
 	}
+	if handled, err := parseRelayInboundFlag(arg, st); handled {
+		return err
+	}
 	return fmt.Errorf("unknown option %q", arg)
+}
+
+func parseRelayInboundFlag(arg string, st *directory.RelaySettings) (bool, error) {
+	if handled, err := parseRelayInboundBoolFlag(arg, st); handled {
+		return true, err
+	}
+	return parseRelayInboundValueFlag(arg, st)
+}
+
+func parseRelayInboundBoolFlag(arg string, st *directory.RelaySettings) (bool, error) {
+	switch {
+	case strings.HasPrefix(arg, "--rrvs="):
+		v, err := parseOnOffBool(strings.TrimPrefix(arg, "--rrvs="))
+		if err != nil {
+			return true, err
+		}
+		st.RRVSEnabled = &v
+		return true, nil
+	case strings.HasPrefix(arg, "--rrvs-reject-unknown="):
+		v, err := parseOnOffBool(strings.TrimPrefix(arg, "--rrvs-reject-unknown="))
+		if err != nil {
+			return true, err
+		}
+		st.RRVSRejectUnknown = v
+		return true, nil
+	case strings.HasPrefix(arg, "--no-soliciting="):
+		v, err := parseOnOffBool(strings.TrimPrefix(arg, "--no-soliciting="))
+		if err != nil {
+			return true, err
+		}
+		st.NoSolicitingEnabled = v
+		return true, nil
+	case strings.HasPrefix(arg, "--xclient-allow-login="):
+		v, err := parseOnOffBool(strings.TrimPrefix(arg, "--xclient-allow-login="))
+		if err != nil {
+			return true, err
+		}
+		st.XClientAllowLogin = v
+		return true, nil
+	default:
+		return false, nil
+	}
+}
+
+func parseRelayInboundValueFlag(arg string, st *directory.RelaySettings) (bool, error) {
+	switch {
+	case strings.HasPrefix(arg, "--no-soliciting-keywords="):
+		st.NoSolicitingKeywords = splitCLICSV(strings.TrimPrefix(arg, "--no-soliciting-keywords="))
+		return true, nil
+	case strings.HasPrefix(arg, "--xclient-trusted-cidrs="):
+		st.XClientTrustedCIDRs = splitCLICSV(strings.TrimPrefix(arg, "--xclient-trusted-cidrs="))
+		return true, nil
+	case strings.HasPrefix(arg, "--greet-pause-exempt-cidrs="):
+		st.GreetPauseExemptCIDRs = splitCLICSV(strings.TrimPrefix(arg, "--greet-pause-exempt-cidrs="))
+		return true, nil
+	case strings.HasPrefix(arg, "--greet-pause-ms="):
+		return true, parseRelayNonNegFlag(arg, "--greet-pause-ms=", &st.GreetPauseMS)
+	default:
+		return false, nil
+	}
 }
 
 func parseRelaySMTPExtFlag(arg string, st *directory.RelaySettings) (bool, error) {
@@ -1080,13 +1143,17 @@ func runSetRelaySettings(c *cmdContext) {
 		st = directory.NormalizeRelaySettings(st)
 	}
 	if len(c.args) == 1 {
-		outf("relay settings: backoff=%ds max_attempts=%d dsn_delay=%ds weights=%d/%d/%d high_backoff=%ds bulk_backoff=%ds future_release=%t(max=%ds,quota=%d/%d) deliverby=%t(min=%ds) limits=mail:%d/rcpt:%d/domain:%d (configured=%t)\n",
+		outf("relay settings: backoff=%ds max_attempts=%d dsn_delay=%ds weights=%d/%d/%d high_backoff=%ds bulk_backoff=%ds future_release=%t(max=%ds,quota=%d/%d) deliverby=%t(min=%ds) limits=mail:%d/rcpt:%d/domain:%d rrvs=%t(reject_unknown=%t) no_soliciting=%t(%s) xclient_cidrs=%s(allow_login=%t) greet_pause=%dms(%s) (configured=%t)\n",
 			st.BackoffSeconds, st.MaxAttempts, st.DSNDelaySeconds,
 			st.LaneHighWeight, st.LaneNormalWeight, st.LaneBulkWeight,
 			st.HighBackoffSeconds, st.BulkBackoffSeconds,
 			st.IsFutureReleaseEnabled(), st.FutureReleaseMaxSeconds, st.FutureReleaseUserQuota, st.FutureReleaseSystemQuota,
 			st.IsDeliverByEnabled(), st.DeliverByMinSeconds,
-			st.SMTPMailMax, st.SMTPRcptMax, st.SMTPRcptDomainMax, found)
+			st.SMTPMailMax, st.SMTPRcptMax, st.SMTPRcptDomainMax,
+			st.IsRRVSEnabled(), st.RRVSRejectUnknown,
+			st.NoSolicitingEnabled, strings.Join(st.NoSolicitingKeywords, ","),
+			strings.Join(st.XClientTrustedCIDRs, ","), st.XClientAllowLogin,
+			st.GreetPauseMS, strings.Join(st.GreetPauseExemptCIDRs, ","), found)
 		return
 	}
 	for idx := range c.args[1:] {
@@ -1100,13 +1167,17 @@ func runSetRelaySettings(c *cmdContext) {
 	if err := c.dir.SetRelaySettings(st); err != nil {
 		log.Fatalf("hermex-admin: set-relay-settings: %v", err)
 	}
-	outf("relay settings updated: backoff=%ds max_attempts=%d dsn_delay=%ds weights=%d/%d/%d high_backoff=%ds bulk_backoff=%ds future_release=%t(max=%ds,quota=%d/%d) deliverby=%t(min=%ds) limits=mail:%d/rcpt:%d/domain:%d\n",
+	outf("relay settings updated: backoff=%ds max_attempts=%d dsn_delay=%ds weights=%d/%d/%d high_backoff=%ds bulk_backoff=%ds future_release=%t(max=%ds,quota=%d/%d) deliverby=%t(min=%ds) limits=mail:%d/rcpt:%d/domain:%d rrvs=%t(reject_unknown=%t) no_soliciting=%t(%s) xclient_cidrs=%s(allow_login=%t) greet_pause=%dms(%s)\n",
 		st.BackoffSeconds, st.MaxAttempts, st.DSNDelaySeconds,
 		st.LaneHighWeight, st.LaneNormalWeight, st.LaneBulkWeight,
 		st.HighBackoffSeconds, st.BulkBackoffSeconds,
 		st.IsFutureReleaseEnabled(), st.FutureReleaseMaxSeconds, st.FutureReleaseUserQuota, st.FutureReleaseSystemQuota,
 		st.IsDeliverByEnabled(), st.DeliverByMinSeconds,
-		st.SMTPMailMax, st.SMTPRcptMax, st.SMTPRcptDomainMax)
+		st.SMTPMailMax, st.SMTPRcptMax, st.SMTPRcptDomainMax,
+		st.IsRRVSEnabled(), st.RRVSRejectUnknown,
+		st.NoSolicitingEnabled, strings.Join(st.NoSolicitingKeywords, ","),
+		strings.Join(st.XClientTrustedCIDRs, ","), st.XClientAllowLogin,
+		st.GreetPauseMS, strings.Join(st.GreetPauseExemptCIDRs, ","))
 }
 
 func validateDigestSettings(st directory.DigestSettings) error {

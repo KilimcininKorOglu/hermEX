@@ -1486,6 +1486,7 @@ func applyRelaySettings(dir *directory.SQLDirectory, logger *logging.Logger, w *
 		MaxStorageBytes: int64(s.SafetyNetMaxStorageMB) * 1024 * 1024,
 	})
 	mta.SetFutureReleaseQuotas(s.FutureReleaseUserQuota, s.FutureReleaseSystemQuota)
+	mta.SetRRVSRejectUnknown(s.RRVSRejectUnknown)
 	if srv != nil {
 		srv.SetFutureReleaseConfig(smtp.FutureReleaseConfig{
 			Enabled:     s.IsFutureReleaseEnabled(),
@@ -1500,6 +1501,30 @@ func applyRelaySettings(dir *directory.SQLDirectory, logger *logging.Logger, w *
 			RcptMax:       s.SMTPRcptMax,
 			RcptDomainMax: s.SMTPRcptDomainMax,
 		})
+		applyInboundSMTPPolicies(logger, srv, s)
+	}
+}
+
+func applyInboundSMTPPolicies(logger *logging.Logger, srv *smtp.Server, s directory.RelaySettings) {
+	srv.SetRRVSConfig(smtp.RRVSConfig{
+		Enabled:       s.IsRRVSEnabled(),
+		RejectUnknown: s.RRVSRejectUnknown,
+	})
+	srv.SetNoSolicitingConfig(smtp.NoSolicitingConfig{
+		Enabled:  s.NoSolicitingEnabled,
+		Keywords: s.NoSolicitingKeywords,
+	})
+	if err := srv.SetXClientConfig(smtp.XClientConfig{
+		TrustedCIDRs: s.XClientTrustedCIDRs,
+		AllowLogin:   s.XClientAllowLogin,
+	}); err != nil {
+		logging.SettingsReadFailed(logger, daemonName, "xclient", "leaving XCLIENT policy unchanged", err)
+	}
+	if err := srv.SetGreetPauseConfig(smtp.GreetPauseConfig{
+		Duration:    time.Duration(s.GreetPauseMS) * time.Millisecond,
+		ExemptCIDRs: s.GreetPauseExemptCIDRs,
+	}); err != nil {
+		logging.SettingsReadFailed(logger, daemonName, "greet_pause", "leaving greet_pause policy unchanged", err)
 	}
 }
 

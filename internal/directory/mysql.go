@@ -1369,9 +1369,9 @@ func (d *SQLDirectory) insertUserTx(username, hash, ntHash, maildir string, doma
 	}
 	res, err := tx.Exec(
 		`INSERT INTO users
-		   (username, password, nt_hash, domain_id, homeserver, maildir, lang, timezone, privilege_bits, address_status, display_type)
-		 VALUES (?, ?, ?, ?, ?, ?, '', '', ?, 0, 0)`,
-		username, hash, ntHash, domainID, domainHomeserver, maildir, privIMAPPOP3|privSMTP)
+		   (username, password, nt_hash, domain_id, homeserver, maildir, lang, timezone, privilege_bits, address_status, display_type, valid_since)
+		 VALUES (?, ?, ?, ?, ?, ?, '', '', ?, 0, 0, ?)`,
+		username, hash, ntHash, domainID, domainHomeserver, maildir, privIMAPPOP3|privSMTP, time.Now().Unix())
 	if err != nil {
 		return 0, err
 	}
@@ -2138,23 +2138,62 @@ func (d *SQLDirectory) replaceAliases(username string, aliases []string, check f
 	defer rollbackTx(tx, &err)
 	// Clear first, then validate: the user's current aliases are being replaced,
 	// so they must not count as collisions against themselves.
+	// Preserve valid_since timestamps for kept aliases so RFC 7293 continuous
+	// ownership does not reset when an unrelated alias is added or removed.
+	prevSince, err := existingAliasValidSinceTx(tx, username)
+	if err != nil {
+		return aliasReplaceResult{}, err
+	}
 	if _, err := tx.Exec(`DELETE FROM aliases WHERE mainname = ?`, username); err != nil {
 		return aliasReplaceResult{}, err
 	}
+	skipped, err := insertAliasesTx(tx, username, aliases, prevSince, check, skipRejected)
+	if err != nil {
+		return aliasReplaceResult{}, err
+	}
+	res.skipped = skipped
+	res.found = true
+	return res, tx.Commit()
+}
+
+func insertAliasesTx(tx *sql.Tx, username string, aliases []string, prevSince map[string]int64, check func(rowQuerier, string, string) error, skipRejected bool) ([]string, error) {
+	now := time.Now().Unix()
+	var skipped []string
 	for _, a := range normalizedAliases(aliases) {
 		if err := check(tx, a, username); err != nil {
 			if !skipRejected {
-				return aliasReplaceResult{}, err
+				return nil, err
 			}
-			res.skipped = append(res.skipped, a)
+			skipped = append(skipped, a)
 			continue
 		}
-		if _, err := tx.Exec(`INSERT INTO aliases (aliasname, mainname) VALUES (?, ?)`, a, username); err != nil {
-			return aliasReplaceResult{}, err
+		vs := now
+		if prev, kept := prevSince[a]; kept {
+			vs = prev
+		}
+		if _, err := tx.Exec(`INSERT INTO aliases (aliasname, mainname, valid_since) VALUES (?, ?, ?)`, a, username, vs); err != nil {
+			return nil, err
 		}
 	}
-	res.found = true
-	return res, tx.Commit()
+	return skipped, nil
+}
+
+func existingAliasValidSinceTx(tx *sql.Tx, username string) (out map[string]int64, err error) {
+	out = map[string]int64{}
+	rows, err := tx.Query(`SELECT aliasname, valid_since FROM aliases WHERE mainname = ?`, username)
+	if err != nil {
+		return nil, err
+	}
+	defer closeRows(rows, &err)
+	for rows.Next() {
+		var name string
+		var vs int64
+		if serr := rows.Scan(&name, &vs); serr != nil {
+			return nil, serr
+		}
+		out[strings.ToLower(strings.TrimSpace(name))] = vs
+	}
+	return out, rows.Err()
 }
 
 // normalizedAliases lowercases and trims the requested aliases, dropping empties

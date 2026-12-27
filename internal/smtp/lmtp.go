@@ -178,7 +178,7 @@ func (c *smtpConn) cmdLHLO(arg string) bool {
 	}
 	c.resetTxn()
 	c.greeted, c.helo = true, arg
-	c.srv.greetEHLO(c.w, arg, c.tls, c.canAuth && c.tls, c.oauthAvailable(), false, true)
+	c.srv.greetEHLO(c.w, arg, c.remote, c.tls, c.canAuth && c.tls, c.oauthAvailable(), false, true)
 	return true
 }
 
@@ -215,6 +215,13 @@ func (c *smtpConn) consumeLMTPData() bool {
 		c.emitAllLMTP(readErr)
 		c.resetTxn()
 		return true
+	}
+	if hdr, _, hErr := peekHeaderBlock(bytes.NewReader(body)); hErr == nil {
+		if polErr := c.checkHeaderPolicies(hdr); polErr != nil {
+			c.emitAllLMTP(polErr)
+			c.resetTxn()
+			return true
+		}
 	}
 	msg := io.MultiReader(strings.NewReader(c.trace()), bytes.NewReader(body))
 	c.dispatchLMTPBody(msg)

@@ -49,6 +49,7 @@ type MailParams struct {
 	DeliverByAt          time.Time
 	DeliverByMode        string
 	DeliverByTrace       bool
+	SolicitKeywords      []string
 }
 
 // RcptParams carries the validated ESMTP RCPT TO parameters the backend acts on.
@@ -102,6 +103,10 @@ type Server struct {
 	deliverByCfg     atomic.Pointer[DeliverByConfig]
 	limitsCfg        atomic.Pointer[LimitsConfig]
 	lmtpPolicy       atomic.Pointer[compiledLMTPPolicy]
+	rrvsCfg          atomic.Pointer[RRVSConfig]
+	noSolicitCfg     atomic.Pointer[NoSolicitingConfig]
+	xclientCfg       atomic.Pointer[compiledXClientConfig]
+	greetPauseCfg    atomic.Pointer[compiledGreetPauseConfig]
 
 	conns lifecycle.ConnGroup
 }
@@ -261,8 +266,16 @@ type smtpConn struct {
 	smtputf8 bool
 	// mtPriority holds the validated RFC 6710 MT-PRIORITY value (-9..9) supplied
 	// on MAIL FROM; mtPrioritySet distinguishes an explicit 0 from absence.
-	mtPriority    int
-	mtPrioritySet bool
+	mtPriority      int
+	mtPrioritySet   bool
+	solicitKeywords []string
+	rrvsUsed        map[string]struct{}
+	rcptAddrs       map[string]struct{}
+	xclientAddrSet  bool
+	xclientProto    string
+	remoteName      string
+	destAddr        string
+	destPort        string
 	// bdatBuf accumulates the BDAT chunks of the current transaction (nil until
 	// the first chunk); bdatErr marks a chunk that failed (size exceeded), so
 	// further chunks are drained and dropped until RSET clears the transaction.
@@ -294,6 +307,7 @@ var commandTable = map[string]func(*smtpConn, string) bool{
 	"VRFY":     (*smtpConn).cmdVRFY,
 	"EXPN":     (*smtpConn).cmdEXPN,
 	"HELP":     (*smtpConn).cmdHELP,
+	"XCLIENT":  (*smtpConn).cmdXCLIENT,
 }
 
 func (s *Server) handle(conn net.Conn) {
@@ -304,6 +318,10 @@ func (s *Server) handle(conn net.Conn) {
 		return
 	}
 	if isLMTP && !s.checkLMTPConn(conn, remote) {
+		return
+	}
+	_, isTLS := conn.(*tls.Conn)
+	if !s.checkGreetPause(conn, remote, submission, isLMTP, isTLS) {
 		return
 	}
 	sess, err := s.newBackendSession(remote, isLMTP)
@@ -428,6 +446,7 @@ func (c *smtpConn) logInternal(err error) {
 func (c *smtpConn) resetTxn() {
 	c.hasFrom, c.rcptCount, c.rcptAttemptCount, c.binaryMIME, c.smtputf8 = false, 0, 0, false, false
 	c.mtPriority, c.mtPrioritySet = 0, false
+	c.solicitKeywords, c.rrvsUsed, c.rcptAddrs = nil, nil, nil
 	c.bdatBuf, c.bdatErr = nil, false
 	c.sess.Reset()
 }
@@ -450,7 +469,7 @@ func (c *smtpConn) cmdEHLO(arg string) bool {
 	}
 	c.resetTxn()
 	c.greeted, c.helo = true, arg
-	c.srv.greetEHLO(c.w, arg, c.tls, c.canAuth && c.tls, c.oauthAvailable(), c.submission, false)
+	c.srv.greetEHLO(c.w, arg, c.remote, c.tls, c.canAuth && c.tls, c.oauthAvailable(), c.submission, false)
 	return true
 }
 
@@ -610,6 +629,7 @@ func (c *smtpConn) finishMailCommand(addr string, params map[string]string, mail
 	c.binaryMIME = strings.EqualFold(params["BODY"], "BINARYMIME")
 	c.smtputf8 = wantsUTF8
 	c.mtPriority, c.mtPrioritySet = mailDSN.MTPriority, mailDSN.MTPrioritySet
+	c.solicitKeywords = mailDSN.SolicitKeywords
 	fields := logging.Fields{"from": addr}
 	if mailDSN.MTPrioritySet {
 		fields["mt_priority"] = mailDSN.MTPriority
@@ -651,6 +671,11 @@ func (c *smtpConn) checkMailParams(arg string, params map[string]string) (MailPa
 	mailDSN.RequireTLS = reqTLS
 	mailDSN.MTPriority = mtPrio
 	mailDSN.MTPrioritySet = mtPresent
+	solKws, solPresent, solOK := parseSolicitParam(arg)
+	if solPresent && !solOK {
+		return MailParams{}, 501, "5.5.4 syntax error in SOLICIT parameter", false
+	}
+	mailDSN.SolicitKeywords = solKws
 	return c.applyScheduleParams(arg, mailDSN)
 }
 
@@ -677,28 +702,8 @@ func (c *smtpConn) applyScheduleParams(arg string, mailDSN MailParams) (MailPara
 }
 
 func (c *smtpConn) cmdRCPT(arg string) bool {
-	if !c.hasFrom {
-		c.reply(503, "need MAIL before RCPT")
-		return true
-	}
-	// RFC 9422 §4.2: RCPTMAX counts every RCPT TO command in the transaction.
-	c.rcptAttemptCount++
-	lim := c.srv.limitsConfig()
-	rcptMax := lim.RcptMax
-	if rcptMax <= 0 {
-		rcptMax = MaxRecipients
-	}
-	if c.rcptAttemptCount > rcptMax {
-		c.reply(452, "4.5.3 too many recipients")
-		return true
-	}
-	addr, ok := extractPath(arg, "TO:")
+	addr, ok := c.admitRcptCommand(arg)
 	if !ok {
-		c.reply(501, "syntax: RCPT TO:<address>")
-		return true
-	}
-	if !c.admitRcptDomain(addr, lim.RcptDomainMax) {
-		c.reply(452, "4.5.3 too many recipient domains")
 		return true
 	}
 	// RFC 6531 §3.5: SMTPUTF8 is negotiated on MAIL, so a non-ASCII recipient
@@ -719,15 +724,54 @@ func (c *smtpConn) cmdRCPT(arg string) bool {
 		c.reply(501, "5.5.4 syntax error in DSN parameter")
 		return true
 	}
+	if !c.checkRcptExtensions(arg, addr) {
+		return true
+	}
 	if err := c.sess.Rcpt(addr, rcptDSN); err != nil {
 		c.noteRcptRejection(addr, err)
 		replySessionErr(c.w, err, c.logInternal)
 		return true
 	}
+	c.recordAcceptedRcpt(addr)
+	return true
+}
+
+func (c *smtpConn) admitRcptCommand(arg string) (string, bool) {
+	if !c.hasFrom {
+		c.reply(503, "need MAIL before RCPT")
+		return "", false
+	}
+	// RFC 9422 §4.2: RCPTMAX counts every RCPT TO command in the transaction.
+	c.rcptAttemptCount++
+	lim := c.srv.limitsConfig()
+	rcptMax := lim.RcptMax
+	if rcptMax <= 0 {
+		rcptMax = MaxRecipients
+	}
+	if c.rcptAttemptCount > rcptMax {
+		c.reply(452, "4.5.3 too many recipients")
+		return "", false
+	}
+	addr, ok := extractPath(arg, "TO:")
+	if !ok {
+		c.reply(501, "syntax: RCPT TO:<address>")
+		return "", false
+	}
+	if !c.admitRcptDomain(addr, lim.RcptDomainMax) {
+		c.reply(452, "4.5.3 too many recipient domains")
+		return "", false
+	}
+	return addr, true
+}
+
+func (c *smtpConn) recordAcceptedRcpt(addr string) {
+	if c.rcptAddrs == nil {
+		c.rcptAddrs = make(map[string]struct{})
+	}
+	c.rcptAddrs[strings.ToLower(strings.TrimSpace(addr))] = struct{}{}
 	c.rcptCount++
 	c.event(logging.LevelInfo, "rcpt.to", logging.Fields{"to": addr})
 	c.reply(250, "OK")
-	return true
 }
 
 func (c *smtpConn) admitRcptDomain(addr string, maxDomains int) bool {
@@ -766,7 +810,7 @@ func (c *smtpConn) cmdDATA(string) bool {
 		return c.consumeLMTPData()
 	}
 	c.reply(354, "end data with <CR><LF>.<CR><LF>")
-	err := c.srv.consumeData(c.tp, c.sess, c.trace())
+	err := c.consumeCheckedData()
 	if errors.Is(err, errBodyUnreadable) {
 		c.event(logging.LevelWarn, "message.read.fail", logging.Fields{"error": err.Error()})
 		return false
@@ -774,6 +818,24 @@ func (c *smtpConn) cmdDATA(string) bool {
 	c.reportBody(err)
 	c.resetTxn()
 	return true
+}
+
+func (c *smtpConn) consumeCheckedData() error {
+	dot := newDotReader(c.tp.R)
+	hdr, bodyReader, err := peekHeaderBlock(dot)
+	if err != nil {
+		if _, derr := io.Copy(io.Discard, dot); derr != nil {
+			return fmt.Errorf("%w: %w", errBodyUnreadable, derr)
+		}
+		return fmt.Errorf("%w: %w", errBodyUnreadable, err)
+	}
+	if polErr := c.checkHeaderPolicies(hdr); polErr != nil {
+		if _, derr := io.Copy(io.Discard, dot); derr != nil {
+			return fmt.Errorf("%w: %w", errBodyUnreadable, derr)
+		}
+		return polErr
+	}
+	return c.srv.consumeStream(dot, bodyReader, c.sess, c.trace())
 }
 
 // closeErr records a failure from closing the connection or ending the session, so
@@ -789,7 +851,7 @@ func (c *smtpConn) closeErr(name string, err error) {
 // trace builds the Received: header stamped on the body this transaction is
 // about to accept.
 func (c *smtpConn) trace() string {
-	return buildReceivedWithPriority(c.helo, c.remote, lookupRDNS(c.remote), c.srv.hostname(), c.tls, c.mtPriority, c.mtPrioritySet, time.Now())
+	return buildReceivedWithExtras(c.helo, c.remote, lookupRDNS(c.remote), c.srv.hostname(), c.tls, c.mtPriority, c.mtPrioritySet, c.solicitKeywords, time.Now())
 }
 
 // reportBody logs and answers the outcome of a body the session consumed, the
@@ -879,14 +941,29 @@ func (c *smtpConn) replyBDAT(size int64, last bool, limit int64) {
 	case !last:
 		c.reply(250, fmt.Sprintf("2.0.0 %d octets received", size))
 	default:
-		body := io.MultiReader(strings.NewReader(c.trace()), bytes.NewReader(c.bdatBuf.Bytes()))
-		if c.lmtp {
-			c.dispatchLMTPBody(body)
-		} else {
-			c.reportBody(c.sess.Data(body))
-		}
-		c.resetTxn()
+		c.finishBDATMessage()
 	}
+}
+
+func (c *smtpConn) finishBDATMessage() {
+	hdr, bodyReader, err := peekHeaderBlock(bytes.NewReader(c.bdatBuf.Bytes()))
+	if err != nil {
+		c.reportBody(err)
+		c.resetTxn()
+		return
+	}
+	if polErr := c.checkHeaderPolicies(hdr); polErr != nil {
+		c.reportBody(polErr)
+		c.resetTxn()
+		return
+	}
+	body := io.MultiReader(strings.NewReader(c.trace()), bodyReader)
+	if c.lmtp {
+		c.dispatchLMTPBody(body)
+	} else {
+		c.reportBody(c.sess.Data(body))
+	}
+	c.resetTxn()
 }
 
 func (c *smtpConn) cmdRSET(string) bool {
@@ -1073,19 +1150,16 @@ func parseBDAT(arg string) (size int64, last, ok bool) {
 // protocol stays in sync even when delivery is rejected.
 func (s *Server) consumeData(tp *textproto.Reader, sess Session, trace string) error {
 	dot := newDotReader(tp.R)
-	var body io.Reader = dot
+	return s.consumeStream(dot, dot, sess, trace)
+}
+
+func (s *Server) consumeStream(dot, stream io.Reader, sess Session, trace string) error {
+	body := stream
 	if max := s.maxSize.Load(); max > 0 {
-		body = &limitedReader{r: dot, remaining: max}
+		body = &limitedReader{r: stream, remaining: max}
 	}
-	// Prepend the Received: trace header OUTSIDE the size limiter, so it is neither
-	// counted against the client's size budget nor truncated when the body is at
-	// the limit. The dot-decoded body keeps its CRLF endings, matching the header.
 	r := io.MultiReader(strings.NewReader(trace), body)
 	err := sess.Data(r)
-	// Always drain the underlying dot-encoded body so the next command reads
-	// cleanly, even when delivery was rejected or the size limit tripped. A drain
-	// that fails left the stream short of the terminator, so the next "command"
-	// would be message text: report it so the caller ends the session.
 	if _, derr := io.Copy(io.Discard, dot); derr != nil {
 		return fmt.Errorf("%w: %w", errBodyUnreadable, derr)
 	}
@@ -1165,8 +1239,8 @@ func truncated(err error) error {
 	return err
 }
 
-func (s *Server) greetEHLO(w *ew, arg string, isTLS, authAvailable, oauthAvailable, submission, lmtp bool) {
-	lines := s.ehloLines(arg, isTLS, authAvailable, oauthAvailable, submission && !lmtp)
+func (s *Server) greetEHLO(w *ew, arg, remote string, isTLS, authAvailable, oauthAvailable, submission, lmtp bool) {
+	lines := s.ehloLines(arg, remote, isTLS, authAvailable, oauthAvailable, submission && !lmtp, lmtp)
 	for i, l := range lines {
 		sep := "-"
 		if i == len(lines)-1 {
@@ -1177,7 +1251,7 @@ func (s *Server) greetEHLO(w *ew, arg string, isTLS, authAvailable, oauthAvailab
 	w.flush()
 }
 
-func (s *Server) ehloLines(arg string, isTLS, authAvailable, oauthAvailable, submission bool) []string {
+func (s *Server) ehloLines(arg, remote string, isTLS, authAvailable, oauthAvailable, submission, lmtp bool) []string {
 	lines := []string{
 		fmt.Sprintf("%s Hello %s", s.hostname(), strings.TrimSpace(arg)),
 		"PIPELINING",
@@ -1189,7 +1263,7 @@ func (s *Server) ehloLines(arg string, isTLS, authAvailable, oauthAvailable, sub
 		"MT-PRIORITY",
 		"DSN",
 	}
-	lines = s.appendExtensionEHLOLines(lines, submission)
+	lines = s.appendExtensionEHLOLines(lines, remote, submission, lmtp)
 	if maxSize := s.maxSize.Load(); maxSize > 0 {
 		lines = append(lines, fmt.Sprintf("SIZE %d", maxSize))
 	}
@@ -1209,7 +1283,16 @@ func (s *Server) ehloLines(arg string, isTLS, authAvailable, oauthAvailable, sub
 	return lines
 }
 
-func (s *Server) appendExtensionEHLOLines(lines []string, submission bool) []string {
+func (s *Server) appendExtensionEHLOLines(lines []string, remote string, submission, lmtp bool) []string {
+	if s.rrvsConfig().Enabled {
+		lines = append(lines, "RRVS")
+	}
+	if ns := formatNoSolicitingEHLO(s.noSolicitingConfig()); ns != "" {
+		lines = append(lines, ns)
+	}
+	if xc := s.xclientEHLO(remote, lmtp); xc != "" {
+		lines = append(lines, xc)
+	}
 	if db := s.deliverByConfig(); db.Enabled {
 		lines = append(lines, formatDeliverByEHLO(db))
 	}
@@ -1261,12 +1344,19 @@ func (s *Server) commandLineLimit() int {
 }
 
 func (c *smtpConn) readSMTPCommandLine() (string, error) {
+	lim := c.srv.commandLineLimit()
+	if c.srv.noSolicitingConfig().Enabled && lim < maxSolicitLineBuf {
+		lim = maxSolicitLineBuf
+	}
+	if c.srv.xclientTrusted(c.remote, c.lmtp) && lim < maxSolicitLineBuf {
+		lim = maxSolicitLineBuf
+	}
 	if !c.tls {
-		return netline.ReadLine(c.tp.R, c.srv.commandLineLimit())
+		return netline.ReadLine(c.tp.R, lim)
 	}
 	oa, ok := c.sess.(OAuthAuthenticator)
 	if !ok || !oa.OAuthAvailable() {
-		return netline.ReadLine(c.tp.R, c.srv.commandLineLimit())
+		return netline.ReadLine(c.tp.R, lim)
 	}
 	return c.readTLSAuthOrCommandLine()
 }

@@ -368,6 +368,33 @@ func TestSaveRelaySettingsRejectsBadValues(t *testing.T) {
 	}
 }
 
+func TestSaveRelaySettingsInboundExtensions(t *testing.T) {
+	d := &fakeDir{authOK: true, uid: 7, roles: []directory.AdminRole{{Role: directory.AdminSystem}}}
+	ts := adminServer(t, d)
+	session, csrf := loginCookies(t, ts)
+
+	resp := htmxPOST(t, ts, "/admin/ui/antispam/relay", session, csrf, url.Values{
+		"backoff":                  {"120"},
+		"attempts":                 {"5"},
+		"ext_fields_present":       {"1"},
+		"rrvs_enabled":             {"1"},
+		"rrvs_reject_unknown":      {"1"},
+		"no_soliciting_enabled":    {"1"},
+		"no_soliciting_keywords":   {"com.example:ADV, org.test:BULK"},
+		"xclient_trusted_cidrs":    {"127.0.0.1/32"},
+		"xclient_allow_login":      {"1"},
+		"greet_pause_ms":           {"2000"},
+		"greet_pause_exempt_cidrs": {"127.0.0.1/32"},
+	})
+	body := wantBody(t, resp, http.StatusOK, "save relay inbound extensions")
+	if !strings.Contains(body, "Relay settings saved") {
+		t.Fatalf("body=%q, want saved notice", body)
+	}
+	if !d.relay.RRVSRejectUnknown || !d.relay.NoSolicitingEnabled || len(d.relay.NoSolicitingKeywords) != 2 || len(d.relay.XClientTrustedCIDRs) != 1 || !d.relay.XClientAllowLogin || d.relay.GreetPauseMS != 2000 {
+		t.Fatalf("unexpected relay inbound settings: %+v", d.relay)
+	}
+}
+
 // TestSaveOutboundSettings proves the outbound-abuse form persists the toggle, cap,
 // and window and acknowledges the save.
 func TestSaveOutboundSettings(t *testing.T) {

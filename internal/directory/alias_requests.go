@@ -240,7 +240,7 @@ func (d *SQLDirectory) CreateAliasWithExpiry(aliasname, mainname string, expires
 	if err := checkAlias(d.db, alias, main); err != nil {
 		return err
 	}
-	res, err := d.db.Exec(`INSERT INTO aliases (aliasname, mainname, expires_at) VALUES (?, ?, ?)`, alias, main, expiresAt)
+	res, err := d.db.Exec(`INSERT INTO aliases (aliasname, mainname, expires_at, valid_since) VALUES (?, ?, ?, ?)`, alias, main, expiresAt, time.Now().Unix())
 	if err != nil || res == nil {
 		return err
 	}

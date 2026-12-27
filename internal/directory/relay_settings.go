@@ -2,7 +2,10 @@ package directory
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
 	"strings"
 	"time"
 )
@@ -32,6 +35,9 @@ const (
 	MaxSafetyNetMessageMB           = 100
 	MinSafetyNetStorageMB           = 64
 	MaxSafetyNetStorageMB           = 1048576
+	MaxGreetPauseMS                 = 15000
+	MaxNoSolicitingKeywordsLen      = 1000
+	MaxSMTPPolicyCIDRs              = 256
 )
 
 // RelaySettings is the operator-editable outbound delivery retry, RFC 6710
@@ -39,27 +45,35 @@ const (
 // and post-delivery Safety Net retention policy. It is stored as a single row;
 // the MTA polls it and applies changes without a restart.
 type RelaySettings struct {
-	BackoffSeconds           int   `json:"backoff_seconds"`
-	MaxAttempts              int   `json:"max_attempts"`
-	DSNDelaySeconds          int   `json:"dsn_delay_seconds"`
-	LaneHighWeight           int   `json:"lane_high_weight"`
-	LaneNormalWeight         int   `json:"lane_normal_weight"`
-	LaneBulkWeight           int   `json:"lane_bulk_weight"`
-	HighBackoffSeconds       int   `json:"high_backoff_seconds"`
-	BulkBackoffSeconds       int   `json:"bulk_backoff_seconds"`
-	FutureReleaseEnabled     *bool `json:"future_release_enabled,omitempty"`
-	FutureReleaseMaxSeconds  int   `json:"future_release_max_seconds"`
-	FutureReleaseUserQuota   int   `json:"future_release_user_quota"`
-	FutureReleaseSystemQuota int   `json:"future_release_system_quota"`
-	DeliverByEnabled         *bool `json:"deliverby_enabled,omitempty"`
-	DeliverByMinSeconds      int   `json:"deliverby_min_seconds"`
-	SMTPMailMax              int   `json:"smtp_mail_max"`
-	SMTPRcptMax              int   `json:"smtp_rcpt_max"`
-	SMTPRcptDomainMax        int   `json:"smtp_rcpt_domain_max"`
-	SafetyNetEnabled         *bool `json:"safety_net_enabled,omitempty"`
-	SafetyNetRetentionHours  int   `json:"safety_net_retention_hours"`
-	SafetyNetMaxMessageMB    int   `json:"safety_net_max_message_mb"`
-	SafetyNetMaxStorageMB    int   `json:"safety_net_max_storage_mb"`
+	BackoffSeconds           int      `json:"backoff_seconds"`
+	MaxAttempts              int      `json:"max_attempts"`
+	DSNDelaySeconds          int      `json:"dsn_delay_seconds"`
+	LaneHighWeight           int      `json:"lane_high_weight"`
+	LaneNormalWeight         int      `json:"lane_normal_weight"`
+	LaneBulkWeight           int      `json:"lane_bulk_weight"`
+	HighBackoffSeconds       int      `json:"high_backoff_seconds"`
+	BulkBackoffSeconds       int      `json:"bulk_backoff_seconds"`
+	FutureReleaseEnabled     *bool    `json:"future_release_enabled,omitempty"`
+	FutureReleaseMaxSeconds  int      `json:"future_release_max_seconds"`
+	FutureReleaseUserQuota   int      `json:"future_release_user_quota"`
+	FutureReleaseSystemQuota int      `json:"future_release_system_quota"`
+	DeliverByEnabled         *bool    `json:"deliverby_enabled,omitempty"`
+	DeliverByMinSeconds      int      `json:"deliverby_min_seconds"`
+	SMTPMailMax              int      `json:"smtp_mail_max"`
+	SMTPRcptMax              int      `json:"smtp_rcpt_max"`
+	SMTPRcptDomainMax        int      `json:"smtp_rcpt_domain_max"`
+	SafetyNetEnabled         *bool    `json:"safety_net_enabled,omitempty"`
+	SafetyNetRetentionHours  int      `json:"safety_net_retention_hours"`
+	SafetyNetMaxMessageMB    int      `json:"safety_net_max_message_mb"`
+	SafetyNetMaxStorageMB    int      `json:"safety_net_max_storage_mb"`
+	RRVSEnabled              *bool    `json:"rrvs_enabled,omitempty"`
+	RRVSRejectUnknown        bool     `json:"rrvs_reject_unknown"`
+	NoSolicitingEnabled      bool     `json:"no_soliciting_enabled"`
+	NoSolicitingKeywords     []string `json:"no_soliciting_keywords"`
+	XClientTrustedCIDRs      []string `json:"xclient_trusted_cidrs"`
+	XClientAllowLogin        bool     `json:"xclient_allow_login"`
+	GreetPauseMS             int      `json:"greet_pause_ms"`
+	GreetPauseExemptCIDRs    []string `json:"greet_pause_exempt_cidrs"`
 }
 
 // IsFutureReleaseEnabled reports whether RFC 4865 FUTURERELEASE is enabled (default true).
@@ -77,6 +91,11 @@ func (s RelaySettings) IsSafetyNetEnabled() bool {
 	return s.SafetyNetEnabled == nil || *s.SafetyNetEnabled
 }
 
+// IsRRVSEnabled reports whether RFC 7293 RRVS is enabled (default true).
+func (s RelaySettings) IsRRVSEnabled() bool {
+	return s.RRVSEnabled == nil || *s.RRVSEnabled
+}
+
 func boolPtr(v bool) *bool { return &v }
 
 // NormalizeRelaySettings fills unset lane weights, backoffs, and SMTP extension
@@ -85,7 +104,17 @@ func NormalizeRelaySettings(s RelaySettings) RelaySettings {
 	normalizeRelayLaneFields(&s)
 	normalizeRelayExtensionFields(&s)
 	normalizeSafetyNetFields(&s)
+	normalizeSMTPInboundFields(&s)
 	return s
+}
+
+func normalizeSMTPInboundFields(s *RelaySettings) {
+	if s.RRVSEnabled == nil {
+		s.RRVSEnabled = boolPtr(true)
+	}
+	s.NoSolicitingKeywords = dedupTrimStrings(s.NoSolicitingKeywords)
+	s.XClientTrustedCIDRs = dedupTrimStrings(s.XClientTrustedCIDRs)
+	s.GreetPauseExemptCIDRs = dedupTrimStrings(s.GreetPauseExemptCIDRs)
 }
 
 func normalizeSafetyNetFields(s *RelaySettings) {
@@ -159,7 +188,73 @@ func ValidateRelaySettings(s RelaySettings) error {
 	if err := validateDeliverByAndSMTPLimits(s); err != nil {
 		return err
 	}
-	return validateSafetyNetSettings(s)
+	if err := validateSafetyNetSettings(s); err != nil {
+		return err
+	}
+	return validateSMTPInboundSettings(s)
+}
+
+func validateSMTPInboundSettings(s RelaySettings) error {
+	if s.GreetPauseMS < 0 || s.GreetPauseMS > MaxGreetPauseMS {
+		return fmt.Errorf("directory: greet_pause_ms must be between 0 and %d", MaxGreetPauseMS)
+	}
+	if err := validateSolicitKeywords(s.NoSolicitingKeywords); err != nil {
+		return err
+	}
+	if err := validatePolicyCIDRs("xclient_trusted_cidrs", s.XClientTrustedCIDRs); err != nil {
+		return err
+	}
+	return validatePolicyCIDRs("greet_pause_exempt_cidrs", s.GreetPauseExemptCIDRs)
+}
+
+func validateSolicitKeywords(keywords []string) error {
+	joined := strings.Join(keywords, ",")
+	if len(joined) > MaxNoSolicitingKeywordsLen {
+		return fmt.Errorf("directory: no_soliciting_keywords exceeds %d characters", MaxNoSolicitingKeywordsLen)
+	}
+	for _, kw := range keywords {
+		if !IsValidSolicitKeyword(kw) {
+			return fmt.Errorf("directory: invalid solicitation keyword %q", kw)
+		}
+	}
+	return nil
+}
+
+// IsValidSolicitKeyword reports whether kw satisfies RFC 3865 §2.2 word ABNF:
+// ALPHA *( "." / "-" / "_" / ":" / ALPHA / DIGIT ).
+func IsValidSolicitKeyword(kw string) bool {
+	if kw == "" || len(kw) > MaxNoSolicitingKeywordsLen {
+		return false
+	}
+	if !isASCIIAlpha(kw[0]) {
+		return false
+	}
+	for i := 1; i < len(kw); i++ {
+		if !isSolicitWordChar(kw[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func isASCIIAlpha(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+func isSolicitWordChar(c byte) bool {
+	return isASCIIAlpha(c) || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_' || c == ':'
+}
+
+func validatePolicyCIDRs(field string, cidrs []string) error {
+	if len(cidrs) > MaxSMTPPolicyCIDRs {
+		return fmt.Errorf("directory: %s exceeds maximum of %d entries", field, MaxSMTPPolicyCIDRs)
+	}
+	for _, raw := range cidrs {
+		if _, _, err := net.ParseCIDR(raw); err != nil {
+			return fmt.Errorf("directory: invalid %s CIDR %q", field, raw)
+		}
+	}
+	return nil
 }
 
 func validateSafetyNetSettings(s RelaySettings) error {
@@ -226,7 +321,8 @@ func validateDeliverByAndSMTPLimits(s RelaySettings) error {
 // When none has, found is false and the caller keeps the relay worker's built-in defaults.
 func (d *SQLDirectory) GetRelaySettings() (RelaySettings, bool, error) {
 	var s RelaySettings
-	var frEnabled, dbEnabled, snEnabled int
+	var frEnabled, dbEnabled, snEnabled, rrvsEnabled, rrvsRejectUnk, noSolEnabled, xcAllowLogin int
+	var noSolJSON, xcCIDRsJSON, gpExemptJSON string
 	err := d.db.QueryRow(`
 		SELECT backoff_seconds, max_attempts, dsn_delay_seconds,
 		       lane_high_weight, lane_normal_weight, lane_bulk_weight,
@@ -236,7 +332,11 @@ func (d *SQLDirectory) GetRelaySettings() (RelaySettings, bool, error) {
 		       deliverby_enabled, deliverby_min_seconds,
 		       smtp_mail_max, smtp_rcpt_max, smtp_rcpt_domain_max,
 		       safety_net_enabled, safety_net_retention_hours,
-		       safety_net_max_message_mb, safety_net_max_storage_mb
+		       safety_net_max_message_mb, safety_net_max_storage_mb,
+		       rrvs_enabled, rrvs_reject_unknown,
+		       no_soliciting_enabled, no_soliciting_keywords_json,
+		       xclient_trusted_cidrs_json, xclient_allow_login,
+		       greet_pause_ms, greet_pause_exempt_cidrs_json
 		  FROM relay_settings WHERE id = 1`).
 		Scan(
 			&s.BackoffSeconds, &s.MaxAttempts, &s.DSNDelaySeconds,
@@ -248,6 +348,10 @@ func (d *SQLDirectory) GetRelaySettings() (RelaySettings, bool, error) {
 			&s.SMTPMailMax, &s.SMTPRcptMax, &s.SMTPRcptDomainMax,
 			&snEnabled, &s.SafetyNetRetentionHours,
 			&s.SafetyNetMaxMessageMB, &s.SafetyNetMaxStorageMB,
+			&rrvsEnabled, &rrvsRejectUnk,
+			&noSolEnabled, &noSolJSON,
+			&xcCIDRsJSON, &xcAllowLogin,
+			&s.GreetPauseMS, &gpExemptJSON,
 		)
 	if errors.Is(err, sql.ErrNoRows) {
 		return RelaySettings{}, false, nil
@@ -258,7 +362,35 @@ func (d *SQLDirectory) GetRelaySettings() (RelaySettings, bool, error) {
 	s.FutureReleaseEnabled = boolPtr(frEnabled != 0)
 	s.DeliverByEnabled = boolPtr(dbEnabled != 0)
 	s.SafetyNetEnabled = boolPtr(snEnabled != 0)
+	s.RRVSEnabled = boolPtr(rrvsEnabled != 0)
+	s.RRVSRejectUnknown = rrvsRejectUnk != 0
+	s.NoSolicitingEnabled = noSolEnabled != 0
+	s.XClientAllowLogin = xcAllowLogin != 0
+	if err := decodeRelayStringSlices(&s, noSolJSON, xcCIDRsJSON, gpExemptJSON); err != nil {
+		return RelaySettings{}, false, err
+	}
 	return NormalizeRelaySettings(s), true, nil
+}
+
+func decodeRelayStringSlices(s *RelaySettings, noSolJSON, xcCIDRsJSON, gpExemptJSON string) error {
+	if err := unmarshalJSONSlice(noSolJSON, &s.NoSolicitingKeywords, "no_soliciting_keywords"); err != nil {
+		return err
+	}
+	if err := unmarshalJSONSlice(xcCIDRsJSON, &s.XClientTrustedCIDRs, "xclient_trusted_cidrs"); err != nil {
+		return err
+	}
+	return unmarshalJSONSlice(gpExemptJSON, &s.GreetPauseExemptCIDRs, "greet_pause_exempt_cidrs")
+}
+
+func unmarshalJSONSlice(raw string, dst *[]string, field string) error {
+	*dst = []string{}
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	if err := json.Unmarshal([]byte(raw), dst); err != nil {
+		return fmt.Errorf("directory: parse relay %s: %w", field, err)
+	}
+	return nil
 }
 
 // SetRelaySettings persists the relay settings, upserting the single row so the MTA's
@@ -268,7 +400,11 @@ func (d *SQLDirectory) SetRelaySettings(s RelaySettings) error {
 	if err := ValidateRelaySettings(s); err != nil {
 		return err
 	}
-	_, err := d.db.Exec(
+	noSolJSON, xcCIDRsJSON, gpExemptJSON, err := encodeRelayStringSlices(s)
+	if err != nil {
+		return err
+	}
+	_, err = d.db.Exec(
 		`INSERT INTO relay_settings (
 			id, backoff_seconds, max_attempts, dsn_delay_seconds,
 			lane_high_weight, lane_normal_weight, lane_bulk_weight,
@@ -278,8 +414,12 @@ func (d *SQLDirectory) SetRelaySettings(s RelaySettings) error {
 			deliverby_enabled, deliverby_min_seconds,
 			smtp_mail_max, smtp_rcpt_max, smtp_rcpt_domain_max,
 			safety_net_enabled, safety_net_retention_hours,
-			safety_net_max_message_mb, safety_net_max_storage_mb, updated_at
-		) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			safety_net_max_message_mb, safety_net_max_storage_mb,
+			rrvs_enabled, rrvs_reject_unknown,
+			no_soliciting_enabled, no_soliciting_keywords_json,
+			xclient_trusted_cidrs_json, xclient_allow_login,
+			greet_pause_ms, greet_pause_exempt_cidrs_json, updated_at
+		) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON DUPLICATE KEY UPDATE
 			backoff_seconds = VALUES(backoff_seconds),
 			max_attempts = VALUES(max_attempts),
@@ -302,6 +442,14 @@ func (d *SQLDirectory) SetRelaySettings(s RelaySettings) error {
 			safety_net_retention_hours = VALUES(safety_net_retention_hours),
 			safety_net_max_message_mb = VALUES(safety_net_max_message_mb),
 			safety_net_max_storage_mb = VALUES(safety_net_max_storage_mb),
+			rrvs_enabled = VALUES(rrvs_enabled),
+			rrvs_reject_unknown = VALUES(rrvs_reject_unknown),
+			no_soliciting_enabled = VALUES(no_soliciting_enabled),
+			no_soliciting_keywords_json = VALUES(no_soliciting_keywords_json),
+			xclient_trusted_cidrs_json = VALUES(xclient_trusted_cidrs_json),
+			xclient_allow_login = VALUES(xclient_allow_login),
+			greet_pause_ms = VALUES(greet_pause_ms),
+			greet_pause_exempt_cidrs_json = VALUES(greet_pause_exempt_cidrs_json),
 			updated_at = VALUES(updated_at)`,
 		s.BackoffSeconds, s.MaxAttempts, s.DSNDelaySeconds,
 		s.LaneHighWeight, s.LaneNormalWeight, s.LaneBulkWeight,
@@ -312,8 +460,28 @@ func (d *SQLDirectory) SetRelaySettings(s RelaySettings) error {
 		s.SMTPMailMax, s.SMTPRcptMax, s.SMTPRcptDomainMax,
 		boolToInt(s.IsSafetyNetEnabled()), s.SafetyNetRetentionHours,
 		s.SafetyNetMaxMessageMB, s.SafetyNetMaxStorageMB,
+		boolToInt(s.IsRRVSEnabled()), boolToInt(s.RRVSRejectUnknown),
+		boolToInt(s.NoSolicitingEnabled), noSolJSON,
+		xcCIDRsJSON, boolToInt(s.XClientAllowLogin),
+		s.GreetPauseMS, gpExemptJSON,
 		time.Now().UnixMilli())
 	return err
+}
+
+func encodeRelayStringSlices(s RelaySettings) (noSol, xcCIDRs, gpExempt string, err error) {
+	b1, err := json.Marshal(s.NoSolicitingKeywords)
+	if err != nil {
+		return "", "", "", fmt.Errorf("directory: encode no_soliciting_keywords: %w", err)
+	}
+	b2, err := json.Marshal(s.XClientTrustedCIDRs)
+	if err != nil {
+		return "", "", "", fmt.Errorf("directory: encode xclient_trusted_cidrs: %w", err)
+	}
+	b3, err := json.Marshal(s.GreetPauseExemptCIDRs)
+	if err != nil {
+		return "", "", "", fmt.Errorf("directory: encode greet_pause_exempt_cidrs: %w", err)
+	}
+	return string(b1), string(b2), string(b3), nil
 }
 
 // DomainDefaultRelayPriority returns the configured default RFC 6710 MT-PRIORITY
