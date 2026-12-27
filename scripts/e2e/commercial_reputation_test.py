@@ -6,9 +6,7 @@ from __future__ import annotations
 import http.cookiejar
 import json
 import os
-import re
 import sys
-import urllib.parse
 import urllib.request
 from typing import Any
 
@@ -16,9 +14,10 @@ TEST_PROVIDER_ZONE = "e2e-dqs.dq.spamhaus.net"
 TEST_QUERY_KEY = "e2esynthdqskey9911"
 
 
-def make_opener() -> urllib.request.OpenerDirector:
-    """Create a cookie-aware HTTP opener."""
-    return urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+def make_opener() -> tuple[urllib.request.OpenerDirector, http.cookiejar.CookieJar]:
+    """Create a cookie-aware HTTP opener and its cookie jar."""
+    jar = http.cookiejar.CookieJar()
+    return urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar)), jar
 
 
 def fetch_text(opener: urllib.request.OpenerDirector, url: str) -> str:
@@ -27,23 +26,28 @@ def fetch_text(opener: urllib.request.OpenerDirector, url: str) -> str:
         return resp.read().decode("utf-8")
 
 
-def admin_login(opener: urllib.request.OpenerDirector, base_url: str, user: str, password: str) -> str:
-    """Sign in via the Admin UI login form and return the CSRF token."""
-    login_html = fetch_text(opener, f"{base_url}/admin/ui/login")
-    m = re.search(r'name="csrf"\s+value="([^"]+)"', login_html)
-    csrf = m.group(1) if m else ""
-    form = urllib.parse.urlencode({"login": user, "password": password, "csrf": csrf}).encode("utf-8")
+def admin_login(
+    opener: urllib.request.OpenerDirector,
+    jar: http.cookiejar.CookieJar,
+    base_url: str,
+    user: str,
+    password: str,
+) -> str:
+    """Sign in via POST /admin/login and return the hermex_admin_csrf cookie value."""
+    payload = json.dumps({"login": user, "password": password}).encode("utf-8")
     req = urllib.request.Request(
-        f"{base_url}/admin/ui/login",
-        data=form,
-        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        f"{base_url}/admin/login",
+        data=payload,
+        method="POST",
+        headers={"Content-Type": "application/json", "Accept": "application/json"},
     )
     with opener.open(req, timeout=20) as resp:
-        body = resp.read().decode("utf-8")
-    csrf_match = re.search(r'"X-CSRF-Token":\s*"([^"]+)"', body)
-    if not csrf_match:
-        raise AssertionError("failed to locate CSRF token after admin login")
-    return csrf_match.group(1)
+        if resp.status not in (200, 204):
+            raise AssertionError(f"admin login failed with HTTP {resp.status}")
+    csrf = next((c.value for c in jar if c.name == "hermex_admin_csrf"), "")
+    if not csrf:
+        raise AssertionError("missing hermex_admin_csrf cookie after admin login")
+    return csrf
 
 
 def api_json(
@@ -63,26 +67,6 @@ def api_json(
     with opener.open(req, timeout=20) as resp:
         raw = resp.read().decode("utf-8")
         return json.loads(raw) if raw.strip() else None
-
-
-def ui_post(
-    opener: urllib.request.OpenerDirector,
-    url: str,
-    csrf: str,
-    fields: dict[str, str],
-) -> str:
-    """Submit an HTMX form POST to Admin UI and return rendered HTML."""
-    data = urllib.parse.urlencode(fields).encode("utf-8")
-    req = urllib.request.Request(
-        url,
-        data=data,
-        headers={
-            "Content-Type": "application/x-www-form-urlencoded",
-            "X-CSRF-Token": csrf,
-        },
-    )
-    with opener.open(req, timeout=20) as resp:
-        return resp.read().decode("utf-8")
 
 
 def verify_dnsbl_provider_key_masking(opener: urllib.request.OpenerDirector, base_url: str, csrf: str) -> None:
@@ -148,8 +132,8 @@ def main() -> int:
     if not base_url or not user or not password:
         print("HERMEX_E2E_ADMIN_URL, HERMEX_E2E_ADMIN_USER, and HERMEX_E2E_ADMIN_PASS are required", file=sys.stderr)
         return 2
-    opener = make_opener()
-    csrf = admin_login(opener, base_url, user, password)
+    opener, jar = make_opener()
+    csrf = admin_login(opener, jar, base_url, user, password)
     verify_antispam_ui_redaction(opener, base_url)
     verify_dnsbl_provider_key_masking(opener, base_url, csrf)
     print("commercial_reputation_test.py: 2 passed, 0 failed")
