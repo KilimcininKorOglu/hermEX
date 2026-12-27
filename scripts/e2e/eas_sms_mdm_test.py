@@ -18,6 +18,7 @@ SWITCH_PAGE = 0x00
 
 CP_AIRSYNC = 0
 CP_EMAIL = 2
+CP_PROVISION = 14
 CP_SETTINGS = 18
 CP_AIRSYNCBASE = 17
 CP_GETITEMESTIMATE = 6
@@ -56,6 +57,13 @@ T_AB_TYPE = (CP_AIRSYNCBASE, 0x06)
 T_AB_BODY = (CP_AIRSYNCBASE, 0x0A)
 T_AB_DATA = (CP_AIRSYNCBASE, 0x0B)
 
+T_PV_PROVISION = (CP_PROVISION, 0x05)
+T_PV_POLICIES = (CP_PROVISION, 0x06)
+T_PV_POLICY = (CP_PROVISION, 0x07)
+T_PV_POLICY_TYPE = (CP_PROVISION, 0x08)
+T_PV_POLICY_KEY = (CP_PROVISION, 0x09)
+T_PV_STATUS = (CP_PROVISION, 0x0B)
+
 T_ST_SETTINGS = (CP_SETTINGS, 0x05)
 T_ST_STATUS = (CP_SETTINGS, 0x06)
 T_ST_SET = (CP_SETTINGS, 0x08)
@@ -68,11 +76,11 @@ T_ST_ENABLE_SMS = (CP_SETTINGS, 0x21)
 T_ST_FRIENDLY = (CP_SETTINGS, 0x19)
 
 T_GIE = (CP_GETITEMESTIMATE, 0x05)
-T_GIE_COLL = (CP_GETITEMESTIMATE, 0x07)
-T_GIE_COLL_ID = (CP_GETITEMESTIMATE, 0x08)
-T_GIE_STATUS = (CP_GETITEMESTIMATE, 0x0A)
-T_GIE_COLLS = (CP_GETITEMESTIMATE, 0x0C)
+T_GIE_COLLS = (CP_GETITEMESTIMATE, 0x07)
+T_GIE_COLL = (CP_GETITEMESTIMATE, 0x08)
+T_GIE_COLL_ID = (CP_GETITEMESTIMATE, 0x0A)
 T_GIE_RESP = (CP_GETITEMESTIMATE, 0x0D)
+T_GIE_STATUS = (CP_GETITEMESTIMATE, 0x0E)
 
 T_IO = (CP_ITEMOPERATIONS, 0x05)
 T_IO_FETCH = (CP_ITEMOPERATIONS, 0x06)
@@ -84,74 +92,42 @@ T_SR = (CP_SEARCH, 0x05)
 T_SR_STORE = (CP_SEARCH, 0x07)
 T_SR_NAME = (CP_SEARCH, 0x08)
 T_SR_QUERY = (CP_SEARCH, 0x09)
-T_SR_AND = (CP_SEARCH, 0x0C)
-T_SR_FREETEXT = (CP_SEARCH, 0x15)
 T_SR_RESP = (CP_SEARCH, 0x0D)
 T_SR_RESULT = (CP_SEARCH, 0x0E)
-
-
-class WBXMLEncoder:
-    """Minimal WBXML 1.3 encoder using inline UTF-8 strings."""
-
-    def __init__(self) -> None:
-        self.buf = bytearray([0x03, 0x01, 0x6A, 0x00])
-        self.page = 0
-
-    def switch(self, page: int) -> None:
-        if page != self.page:
-            self.buf.extend([SWITCH_PAGE, page])
-            self.page = page
-
-    def elem(self, tag: Tuple[int, int], children: List[bytes]) -> bytes:
-        page, tok = tag
-        out = bytearray()
-        if page != self.page:
-            out.extend([SWITCH_PAGE, page])
-            self.page = page
-        if not children:
-            out.append(tok)
-            return bytes(out)
-        out.append(tok | 0x40)
-        for ch in children:
-            out.extend(ch)
-        out.append(END)
-        return bytes(out)
-
-    def text_elem(self, tag: Tuple[int, int], val: str) -> bytes:
-        page, tok = tag
-        out = bytearray()
-        if page != self.page:
-            out.extend([SWITCH_PAGE, page])
-            self.page = page
-        out.append(tok | 0x40)
-        out.append(STR_I)
-        out.extend(val.encode("utf-8"))
-        out.append(0x00)
-        out.append(END)
-        return bytes(out)
-
-    def encode_root(self, tag: Tuple[int, int], children: List[bytes]) -> bytes:
-        self.buf.extend(self.elem(tag, children))
-        return bytes(self.buf)
+T_SR_AND = (CP_SEARCH, 0x13)
+T_SR_FREETEXT = (CP_SEARCH, 0x15)
 
 
 def build_wbxml(tree: Tuple[Tuple[int, int], object]) -> bytes:
-    enc = WBXMLEncoder()
+    buf = bytearray([0x03, 0x01, 0x6A, 0x00])
+    state = [0]  # current code page
 
-    def walk(node: Tuple[Tuple[int, int], object]) -> bytes:
-        tag, payload = node
+    def switch(page: int) -> None:
+        if page != state[0]:
+            buf.extend([SWITCH_PAGE, page])
+            state[0] = page
+
+    def walk(node: Tuple[Tuple[int, int], object]) -> None:
+        (page, tok), payload = node
+        switch(page)
         if isinstance(payload, str):
-            return enc.text_elem(tag, payload)
+            buf.append(tok | 0x40)
+            buf.append(STR_I)
+            buf.extend(payload.encode("utf-8"))
+            buf.append(0x00)
+            buf.append(END)
+            return
         assert isinstance(payload, list)
-        rendered: List[bytes] = []
+        if not payload:
+            buf.append(tok)
+            return
+        buf.append(tok | 0x40)
         for ch in payload:
-            rendered.append(walk(ch))
-        return enc.elem(tag, rendered)
+            walk(ch)
+        buf.append(END)
 
-    root_tag, root_payload = tree
-    assert isinstance(root_payload, list)
-    enc.buf.extend(walk((root_tag, root_payload)))
-    return bytes(enc.buf)
+    walk(tree)
+    return bytes(buf)
 
 
 def parse_wbxml_texts(data: bytes) -> Dict[Tuple[int, int], List[str]]:
@@ -200,6 +176,7 @@ def eas_post(
     device_id: str,
     payload: bytes,
     proto: str = "16.1",
+    policy_key: str = "",
 ) -> Tuple[int, bytes]:
     url = (
         f"{eas_base.rstrip('/')}/Microsoft-Server-ActiveSync"
@@ -211,11 +188,36 @@ def eas_post(
     req.add_header("Authorization", f"Basic {auth}")
     req.add_header("Content-Type", "application/vnd.ms-sync.wbxml")
     req.add_header("MS-ASProtocolVersion", proto)
+    if policy_key:
+        req.add_header("X-MS-PolicyKey", policy_key)
     try:
         with urllib.request.urlopen(req, timeout=20) as resp:
             return resp.status, resp.read()
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read()
+
+
+def provision_device(eas_base: str, user: str, password: str, device_id: str) -> str:
+    p1 = build_wbxml((T_PV_PROVISION, [
+        (T_PV_POLICIES, [(T_PV_POLICY, [(T_PV_POLICY_TYPE, "MS-EAS-Provisioning-WBXML")])]),
+    ]))
+    st1, raw1 = eas_post(eas_base, "Provision", user, password, device_id, p1)
+    if st1 != 200:
+        raise RuntimeError(f"Provision phase 1 failed: HTTP {st1}")
+    temp_key = parse_wbxml_texts(raw1).get(T_PV_POLICY_KEY, [""])[0]
+    if not temp_key or temp_key == "1":
+        return temp_key
+    p2 = build_wbxml((T_PV_PROVISION, [
+        (T_PV_POLICIES, [(T_PV_POLICY, [
+            (T_PV_POLICY_TYPE, "MS-EAS-Provisioning-WBXML"),
+            (T_PV_POLICY_KEY, temp_key),
+            (T_PV_STATUS, "1"),
+        ])]),
+    ]))
+    st2, raw2 = eas_post(eas_base, "Provision", user, password, device_id, p2)
+    if st2 != 200:
+        raise RuntimeError(f"Provision phase 2 failed: HTTP {st2}")
+    return parse_wbxml_texts(raw2).get(T_PV_POLICY_KEY, [""])[0]
 
 
 def admin_login(admin_base: str, user: str, password: str) -> Tuple[str, str]:
@@ -275,9 +277,13 @@ def check(results: List[bool], name: str, ok: bool, detail: str) -> None:
 def run_sms_and_mdm_checks(args: argparse.Namespace) -> int:
     results: List[bool] = []
     dev_id = "e2esmsmdm01"
-    inbox_id = "2"  # PrivateFIDInbox
+    inbox_id = "13"  # PrivateFIDInbox (0x0d)
     cookie: Optional[str] = None
     created_sid = ""
+
+    # 0. Two-phase Provision handshake (required when a default EAS policy is active)
+    policy_key = provision_device(args.eas_base, args.mail_user, args.mail_pass, dev_id)
+    check(results, "eas_provision", policy_key != "", f"policyKey={policy_key}")
 
     # 1. Settings DeviceInformation + OutboundSMS
     set_body = build_wbxml((T_ST_SETTINGS, [
@@ -290,13 +296,13 @@ def run_sms_and_mdm_checks(args: argparse.Namespace) -> int:
             (T_ST_ENABLE_SMS, "1"),
         ])]),
     ]))
-    st, raw = eas_post(args.eas_base, "Settings", args.mail_user, args.mail_pass, dev_id, set_body)
+    st, raw = eas_post(args.eas_base, "Settings", args.mail_user, args.mail_pass, dev_id, set_body, policy_key=policy_key)
     st_texts = parse_wbxml_texts(raw)
     check(results, "eas_settings_devinfo", st == 200 and st_texts.get(T_ST_STATUS, [""])[0] == "1", f"HTTP {st}")
 
     # 2. Prime Inbox sync key 0 -> 1
     p_body = build_wbxml((T_SYNC, [(T_COLLECTIONS, [(T_COLLECTION, [(T_SYNC_KEY, "0"), (T_COLLECTION_ID, inbox_id)])])]))
-    st, raw = eas_post(args.eas_base, "Sync", args.mail_user, args.mail_pass, dev_id, p_body)
+    st, raw = eas_post(args.eas_base, "Sync", args.mail_user, args.mail_pass, dev_id, p_body, policy_key=policy_key)
     p_texts = parse_wbxml_texts(raw)
     sync_key = p_texts.get(T_SYNC_KEY, [""])[0]
     check(results, "eas_sync_prime", st == 200 and sync_key == "1", f"HTTP {st} key={sync_key}")
@@ -320,7 +326,7 @@ def run_sms_and_mdm_checks(args: argparse.Namespace) -> int:
             ]),
         ])]),
     ])])]))
-    st, raw = eas_post(args.eas_base, "Sync", args.mail_user, args.mail_pass, dev_id, add_body)
+    st, raw = eas_post(args.eas_base, "Sync", args.mail_user, args.mail_pass, dev_id, add_body, policy_key=policy_key)
     a_texts = parse_wbxml_texts(raw)
     created_sid = a_texts.get(T_SERVER_ID, [""])[0]
     sync_key = a_texts.get(T_SYNC_KEY, [sync_key])[0]
@@ -335,7 +341,7 @@ def run_sms_and_mdm_checks(args: argparse.Namespace) -> int:
             (T_DATA, [(T_EM_FROM, '"Evil" [MOBILE:0]')]),
         ])]),
     ])])]))
-    st, raw = eas_post(args.eas_base, "Sync", args.mail_user, args.mail_pass, dev_id, bad_chg)
+    st, raw = eas_post(args.eas_base, "Sync", args.mail_user, args.mail_pass, dev_id, bad_chg, policy_key=policy_key)
     b_texts = parse_wbxml_texts(raw)
     sync_key = b_texts.get(T_SYNC_KEY, [sync_key])[0]
     check(results, "eas_sms_bad_change_refused", st == 200 and "6" in b_texts.get(T_STATUS, []), f"HTTP {st} statuses={b_texts.get(T_STATUS)}")
@@ -346,7 +352,7 @@ def run_sms_and_mdm_checks(args: argparse.Namespace) -> int:
         (T_GIE_COLL_ID, inbox_id),
         (T_OPTIONS, [(T_CLASS, "SMS"), (T_FILTER_TYPE, "0")]),
     ])])]))
-    st, raw = eas_post(args.eas_base, "GetItemEstimate", args.mail_user, args.mail_pass, dev_id, est_body)
+    st, raw = eas_post(args.eas_base, "GetItemEstimate", args.mail_user, args.mail_pass, dev_id, est_body, policy_key=policy_key)
     e_texts = parse_wbxml_texts(raw)
     check(results, "eas_sms_estimate", st == 200 and "1" in e_texts.get(T_GIE_STATUS, []), f"HTTP {st}")
 
@@ -356,7 +362,7 @@ def run_sms_and_mdm_checks(args: argparse.Namespace) -> int:
         (T_COLLECTION_ID, inbox_id),
         (T_SERVER_ID, created_sid),
     ])]))
-    st, raw = eas_post(args.eas_base, "ItemOperations", args.mail_user, args.mail_pass, dev_id, fetch_body)
+    st, raw = eas_post(args.eas_base, "ItemOperations", args.mail_user, args.mail_pass, dev_id, fetch_body, policy_key=policy_key)
     f_texts = parse_wbxml_texts(raw)
     check(results, "eas_sms_fetch", st == 200 and "SMS" in f_texts.get(T_CLASS, []), f"HTTP {st} classes={f_texts.get(T_CLASS)}")
 
@@ -365,7 +371,7 @@ def run_sms_and_mdm_checks(args: argparse.Namespace) -> int:
         (T_SR_NAME, "Mailbox"),
         (T_SR_QUERY, [(T_SR_AND, [(T_CLASS, "SMS"), (T_SR_FREETEXT, "e2esmsunique42")])]),
     ])]))
-    st, raw = eas_post(args.eas_base, "Search", args.mail_user, args.mail_pass, dev_id, sr_body)
+    st, raw = eas_post(args.eas_base, "Search", args.mail_user, args.mail_pass, dev_id, sr_body, policy_key=policy_key)
     s_texts = parse_wbxml_texts(raw)
     check(results, "eas_sms_search", st == 200 and "SMS" in s_texts.get(T_CLASS, []), f"HTTP {st} classes={s_texts.get(T_CLASS)}")
 
@@ -387,7 +393,7 @@ def run_sms_and_mdm_checks(args: argparse.Namespace) -> int:
             (T_COLLECTION_ID, inbox_id),
             (T_COMMANDS, [(T_DELETE, [(T_SERVER_ID, created_sid)])]),
         ])])]))
-        st, _ = eas_post(args.eas_base, "Sync", args.mail_user, args.mail_pass, dev_id, del_body)
+        st, _ = eas_post(args.eas_base, "Sync", args.mail_user, args.mail_pass, dev_id, del_body, policy_key=policy_key)
         check(results, "cleanup_sms", st == 200, f"HTTP {st}")
     if cookie:
         del_st = admin_delete_device(args.admin_base, cookie, csrf, args.mail_user, dev_id)
