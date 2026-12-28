@@ -234,6 +234,7 @@ func (s *Server) registerPolicyAPITools(srv *mcp.Server, sess mcpSession) {
 		func(in mcpRSSSettingsIn) (string, string, any, error) {
 			return http.MethodPut, "/admin/rss-settings", in, nil
 		})
+	s.registerTeamOOOMCPTools(srv, sess)
 	apiCallTool(s, srv, sess, tierSystemRead, false, "show_privacy_proxy_settings", "Show global Webmail privacy image proxy and tracker blocker settings",
 		func(mcpEmptyIn) (string, string, any, error) {
 			return http.MethodGet, "/admin/privacy-proxy-settings", nil, nil
@@ -389,6 +390,64 @@ type mcpRSSSettingsIn struct {
 	MaxItemsPerFeed   *int  `json:"max_items_per_feed,omitempty" jsonschema:"Maximum retained items per feed folder (5..500)"`
 }
 
+type mcpTeamOOOSettingsIn struct {
+	Enabled                 *bool `json:"enabled,omitempty" jsonschema:"Enable Team OOO board and leave requests"`
+	RequireManagerApproval  *bool `json:"require_manager_approval,omitempty" jsonschema:"Require manager or admin approval"`
+	AutoCreateCalendarEvent *bool `json:"auto_create_calendar_event,omitempty" jsonschema:"Create calendar event on approval"`
+	AutoEnableOOF           *bool `json:"auto_enable_oof,omitempty" jsonschema:"Enable mailbox OOF window on approval"`
+	ShowWorkingElsewhere    *bool `json:"show_working_elsewhere,omitempty" jsonschema:"Show Working Elsewhere events on the board"`
+	MaxWindowDays           *int  `json:"max_window_days,omitempty" jsonschema:"Maximum board date window in days (7..366)"`
+	MaxMembers              *int  `json:"max_members,omitempty" jsonschema:"Maximum members per board query (1..200)"`
+	MaxLeaveDays            *int  `json:"max_leave_days,omitempty" jsonschema:"Maximum days per leave request (1..366)"`
+}
+
+type mcpListLeaveRequestsIn struct {
+	Status string `json:"status,omitempty" jsonschema:"Optional status filter (pending, approved, rejected, cancelled)"`
+	User   string `json:"user,omitempty" jsonschema:"Optional requester email filter"`
+}
+
+type mcpDecideLeaveRequestIn struct {
+	ID       int64  `json:"id" jsonschema:"Leave request ID"`
+	Decision string `json:"decision" jsonschema:"Decision (approved, rejected, cancelled)"`
+	Note     string `json:"note,omitempty" jsonschema:"Optional decision note"`
+}
+
+func (s *Server) registerTeamOOOMCPTools(srv *mcp.Server, sess mcpSession) {
+	apiCallTool(s, srv, sess, tierSystemRead, false, "show_team_ooo_settings", "Show global Team OOO board and leave approval policy settings",
+		func(mcpEmptyIn) (string, string, any, error) {
+			return http.MethodGet, "/admin/team-ooo-settings", nil, nil
+		})
+	apiCallTool(s, srv, sess, tierSystemWrite, true, "set_team_ooo_settings", "Configure global Team OOO board and leave approval policy settings",
+		func(in mcpTeamOOOSettingsIn) (string, string, any, error) {
+			return http.MethodPut, "/admin/team-ooo-settings", in, nil
+		})
+	apiCallTool(s, srv, sess, tierDomainRead, false, "list_leave_requests", "List leave requests within your RBAC scope",
+		func(in mcpListLeaveRequestsIn) (string, string, any, error) {
+			return http.MethodGet, leaveRequestsMCPPath(in), nil, nil
+		})
+	apiCallTool(s, srv, sess, tierDomainWrite, true, "decide_leave_request", "Approve, reject, or cancel a leave request",
+		func(in mcpDecideLeaveRequestIn) (string, string, any, error) {
+			return http.MethodPost, "/admin/leave-requests/" + strconv.FormatInt(in.ID, 10) + "/decide", map[string]string{
+				"decision": in.Decision,
+				"note":     in.Note,
+			}, nil
+		})
+}
+
+func leaveRequestsMCPPath(in mcpListLeaveRequestsIn) string {
+	q := url.Values{}
+	if st := strings.TrimSpace(in.Status); st != "" {
+		q.Set("status", st)
+	}
+	if u := strings.TrimSpace(in.User); u != "" {
+		q.Set("user", u)
+	}
+	if enc := q.Encode(); enc != "" {
+		return "/admin/leave-requests?" + enc
+	}
+	return "/admin/leave-requests"
+}
+
 type settingEntry struct {
 	key string
 	fn  func() (any, error)
@@ -432,6 +491,7 @@ func (s *Server) collectSystemSettings() (map[string]any, error) {
 		{"calendar_sharing", optSetting(s.dir.GetCalendarSharingSettings)},
 		{"unsubscribe_settings", optSetting(s.dir.GetUnsubscribeSettings)},
 		{"rss_settings", optSetting(s.dir.GetRSSSettings)},
+		{"team_ooo_settings", optSetting(s.dir.GetTeamOOOSettings)},
 		{"privacy_proxy_settings", optSetting(s.dir.GetPrivacyProxySettings)},
 		{"document_preview_settings", s.readRedactedDocumentPreviewSettings},
 		{"recurring_mail_settings", optSetting(s.dir.GetRecurringMailSettings)},

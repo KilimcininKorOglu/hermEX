@@ -69,6 +69,9 @@ type fakeDir struct {
 	unsubscribeSettingsFound bool
 	rssSettings              directory.RSSSettings
 	rssSettingsFound         bool
+	teamOOOSettings          directory.TeamOOOSettings
+	teamOOOSettingsFound     bool
+	leaveRequests            map[int64]directory.LeaveRequest
 	privacyProxySettings     directory.PrivacyProxySettings
 	privacyProxyFound        bool
 	docPreviewSettings       directory.DocumentPreviewSettings
@@ -5609,6 +5612,57 @@ func (f *fakeDir) GetRSSSettings() (directory.RSSSettings, bool, error) {
 func (f *fakeDir) SetRSSSettings(s directory.RSSSettings) error {
 	f.rssSettings = s
 	f.rssSettingsFound = true
+	return nil
+}
+
+func (f *fakeDir) GetTeamOOOSettings() (directory.TeamOOOSettings, bool, error) {
+	if err := f.readErrs["GetTeamOOOSettings"]; err != nil {
+		return directory.TeamOOOSettings{}, false, err
+	}
+	return f.teamOOOSettings, f.teamOOOSettingsFound, nil
+}
+
+func (f *fakeDir) SetTeamOOOSettings(s directory.TeamOOOSettings) error {
+	f.teamOOOSettings = s
+	f.teamOOOSettingsFound = true
+	return nil
+}
+
+func (f *fakeDir) GetLeaveRequest(id int64) (directory.LeaveRequest, bool, error) {
+	lr, ok := f.leaveRequests[id]
+	return lr, ok, nil
+}
+
+func (f *fakeDir) ListLeaveRequests(flt directory.LeaveRequestFilter) ([]directory.LeaveRequest, error) {
+	out := make([]directory.LeaveRequest, 0)
+	for _, lr := range f.leaveRequests {
+		if flt.Status != "" && lr.Status != flt.Status {
+			continue
+		}
+		if len(flt.DomainIDs) > 0 && !containsInt64(flt.DomainIDs, lr.DomainID) {
+			continue
+		}
+		out = append(out, lr)
+	}
+	return out, nil
+}
+
+func (f *fakeDir) DecideLeaveRequest(id int64, nextStatus, decidedBy, note string) (directory.LeaveRequest, bool, error) {
+	lr, ok := f.leaveRequests[id]
+	if !ok {
+		return directory.LeaveRequest{}, false, nil
+	}
+	lr.Status = nextStatus
+	lr.DecidedBy = decidedBy
+	lr.DecisionNote = note
+	f.leaveRequests[id] = lr
+	return lr, true, nil
+}
+
+func (f *fakeDir) SetLeaveCalendarEventID(id, eventID int64) error {
+	lr := f.leaveRequests[id]
+	lr.CalendarEventID = eventID
+	f.leaveRequests[id] = lr
 	return nil
 }
 

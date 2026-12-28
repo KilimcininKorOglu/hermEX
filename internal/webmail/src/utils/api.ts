@@ -3948,6 +3948,52 @@ class API {
     return this.post<RSSRefreshAllResponse>('/rss/refresh-all', {})
   }
 
+  // Team OOO Overlay Board & Leave Approvals
+  async getTeamOOOSettings(): Promise<TeamOOOSettings> {
+    return this.get<TeamOOOSettings>('/team-ooo/settings')
+  }
+
+  async getTeamOOOSources(): Promise<TeamOOOSources> {
+    return this.get<TeamOOOSources>('/team-ooo/sources')
+  }
+
+  async getTeamOOOBoard(params: {
+    sourceType: 'department' | 'group' | 'workspace'
+    sourceId: string
+    start?: string
+    end?: string
+  }): Promise<TeamOOOBoard> {
+    const qs = new URLSearchParams()
+    qs.set('sourceType', params.sourceType)
+    qs.set('sourceId', params.sourceId)
+    if (params.start) qs.set('start', params.start)
+    if (params.end) qs.set('end', params.end)
+    return this.get<TeamOOOBoard>(`/team-ooo/board?${qs.toString()}`)
+  }
+
+  async listLeaveRequests(scope: 'mine' | 'approvals' = 'mine', status?: string): Promise<{ requests: LeaveRequestItem[] }> {
+    const qs = new URLSearchParams({ scope })
+    if (status) qs.set('status', status)
+    return this.get<{ requests: LeaveRequestItem[] }>(`/team-ooo/requests?${qs.toString()}`)
+  }
+
+  async createLeaveRequest(req: {
+    leaveType: 'vacation' | 'sick' | 'personal' | 'remote' | 'holiday'
+    startDate: string
+    endDate: string
+    reason?: string
+  }): Promise<LeaveRequestItem> {
+    return this.post<LeaveRequestItem>('/team-ooo/requests', req)
+  }
+
+  async decideLeaveRequest(id: number, decision: 'approved' | 'rejected', note?: string): Promise<LeaveRequestItem> {
+    return this.post<LeaveRequestItem>(`/team-ooo/requests/${id}/decide`, { decision, note })
+  }
+
+  async cancelLeaveRequest(id: number): Promise<LeaveRequestItem> {
+    return this.post<LeaveRequestItem>(`/team-ooo/requests/${id}/cancel`, {})
+  }
+
   // Disposable Masked Emails
   async getMaskedEmails(params?: {
     q?: string
@@ -5718,6 +5764,73 @@ export interface RSSRefreshResponse {
 export interface RSSRefreshAllResponse {
   feeds: RSSFeed[]
   added: number
+}
+
+export interface TeamOOOSettings {
+  enabled: boolean
+  requireManagerApproval: boolean
+  autoCreateCalendarEvent: boolean
+  autoEnableOof: boolean
+  showWorkingElsewhere: boolean
+  maxWindowDays: number
+  maxMembers: number
+  maxLeaveDays: number
+}
+
+export interface TeamOOOSourceItem {
+  id: string
+  label: string
+  count?: number
+}
+
+export interface TeamOOOSources {
+  departments: TeamOOOSourceItem[]
+  groups: TeamOOOSourceItem[]
+  workspaces: TeamOOOSourceItem[]
+}
+
+export interface TeamOOOEntry {
+  id: string
+  source: string
+  leaveType?: string
+  status: string
+  startDate: string
+  endDate: string
+  title?: string
+  detail?: string
+  canDecide?: boolean
+  requestId?: number
+}
+
+export interface TeamOOOMemberRow {
+  email: string
+  displayName: string
+  entries: TeamOOOEntry[]
+}
+
+export interface TeamOOOBoard {
+  sourceType: string
+  sourceId: string
+  startDate: string
+  endDate: string
+  members: TeamOOOMemberRow[]
+  truncated?: boolean
+}
+
+export interface LeaveRequestItem {
+  id: number
+  userEmail: string
+  approverEmail: string
+  leaveType: string
+  startDate: string
+  endDate: string
+  reason: string
+  status: string
+  decisionNote?: string
+  decidedBy?: string
+  calendarEventId?: number
+  createdAt: number
+  decidedAt: number
 }
 
 function withOwnerQuery(path: string, owner?: string): string {

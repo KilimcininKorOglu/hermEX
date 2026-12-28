@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef, type CSSProperties, type Dispatch, type ReactNode, type SetStateAction } from "react"
 import { Link } from "react-router-dom"
-import { CalendarDays, Plus, MapPin, Clock, Edit, Trash2, MoreHorizontal, Users, Repeat, Bell, Printer, ChevronLeft, ChevronRight, Settings2, Share2, X, Download, Upload, Rss, Globe, CalendarCheck, History } from "lucide-react"
+import { CalendarDays, CalendarOff, Plus, MapPin, Clock, Edit, Trash2, MoreHorizontal, Users, Repeat, Bell, Printer, ChevronLeft, ChevronRight, Settings2, Share2, X, Download, Upload, Rss, Globe, CalendarCheck, History } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { PageHeader } from "@/components/page-header"
 import { Input } from "@/components/ui/input"
@@ -952,6 +952,12 @@ function CalendarToolbar(props: {
           <Link to="/meeting-polls">
             <CalendarCheck className="mr-1.5 h-4 w-4" />
             <span className="hidden xl:inline">{t("nav.meetingPolls")}</span>
+          </Link>
+        </Button>
+        <Button asChild variant="outline" title={t("nav.teamOOO")}>
+          <Link to="/team-ooo">
+            <CalendarOff className="mr-1.5 h-4 w-4" />
+            <span className="hidden xl:inline">{t("nav.teamOOO")}</span>
           </Link>
         </Button>
         <Button variant="outline" onClick={props.onImport} title={t("calendar.import.button")} disabled={props.readOnly}>

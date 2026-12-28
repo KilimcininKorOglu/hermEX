@@ -314,6 +314,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/v1/rss/feeds/{id}", s.handleDeleteRSSFeed)
 	mux.HandleFunc("POST /api/v1/rss/feeds/{id}/refresh", s.handleRefreshRSSFeed)
 	mux.HandleFunc("POST /api/v1/rss/refresh-all", s.handleRefreshAllRSSFeeds)
+	mux.HandleFunc("GET /api/v1/team-ooo/settings", s.handleGetTeamOOOSettingsWebmail)
+	mux.HandleFunc("GET /api/v1/team-ooo/sources", s.handleGetTeamOOOSources)
+	mux.HandleFunc("GET /api/v1/team-ooo/board", s.handleGetTeamOOOBoard)
+	mux.HandleFunc("GET /api/v1/team-ooo/requests", s.handleListLeaveRequestsWebmail)
+	mux.HandleFunc("POST /api/v1/team-ooo/requests", s.handleCreateLeaveRequestWebmail)
+	mux.HandleFunc("POST /api/v1/team-ooo/requests/{id}/decide", s.handleDecideLeaveRequestWebmail)
+	mux.HandleFunc("POST /api/v1/team-ooo/requests/{id}/cancel", s.handleCancelLeaveRequestWebmail)
 
 	// Privacy remote image proxy.
 	mux.HandleFunc("GET /api/v1/privacy/image-proxy", s.handlePrivacyImageProxy)

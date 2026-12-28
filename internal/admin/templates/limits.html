@@ -16,6 +16,7 @@
 {{template "calendar-sharing-card" .}}
 {{template "unsubscribe-card" .}}
 {{template "rss-card" .}}
+{{template "team-ooo-card" .}}
 {{template "privacy-proxy-card" .}}
 {{template "masked-email-card" .}}
 {{template "mail-merge-card" .}}
@@ -390,6 +391,40 @@
 <label>{{t "limits.rssMaxItems"}} <input type="number" name="max_items_per_feed" value="{{.RSSSettings.MaxItemsPerFeed}}" min="5" max="500"></label>
 <button type="submit">{{t "antispam.saveSettings"}}</button>
 </form>
+{{end}}
+</div>{{end}}
+
+{{define "team-ooo-card"}}<section class="card">
+{{template "card-head" (dict "Icon" "mail" "Title" "limits.teamOOOTitle" "Desc" "limits.teamOOODesc")}}
+{{template "team-ooo-panel" .}}
+</section>{{end}}
+
+{{define "team-ooo-panel"}}<div id="team-ooo-panel">
+{{template "notice" .Notice}}
+<p class="hint">{{t "limits.teamOOOHint"}}</p>
+{{with index .ReadFailed "teamOOOSettings"}}<p class="error">{{t .}}</p>{{else}}
+<form class="form-grid cols-3" hx-post="/admin/ui/limits/team-ooo" hx-target="#team-ooo-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label class="check"><input type="checkbox" name="enabled" value="1"{{if .TeamOOOSettings.Enabled}} checked{{end}}> {{t "limits.teamOOOEnabled"}}</label>
+<label class="check"><input type="checkbox" name="require_manager_approval" value="1"{{if .TeamOOOSettings.RequireManagerApproval}} checked{{end}}> {{t "limits.teamOOORequireApproval"}}</label>
+<label class="check"><input type="checkbox" name="auto_create_calendar_event" value="1"{{if .TeamOOOSettings.AutoCreateCalendarEvent}} checked{{end}}> {{t "limits.teamOOOAutoCalendar"}}</label>
+<label class="check"><input type="checkbox" name="auto_enable_oof" value="1"{{if .TeamOOOSettings.AutoEnableOOF}} checked{{end}}> {{t "limits.teamOOOAutoOOF"}}</label>
+<label class="check"><input type="checkbox" name="show_working_elsewhere" value="1"{{if .TeamOOOSettings.ShowWorkingElsewhere}} checked{{end}}> {{t "limits.teamOOOShowRemote"}}</label>
+<label>{{t "limits.teamOOOMaxWindow"}} <input type="number" name="max_window_days" value="{{.TeamOOOSettings.MaxWindowDays}}" min="7" max="366"></label>
+<label>{{t "limits.teamOOOMaxMembers"}} <input type="number" name="max_members" value="{{.TeamOOOSettings.MaxMembers}}" min="1" max="200"></label>
+<label>{{t "limits.teamOOOMaxLeaveDays"}} <input type="number" name="max_leave_days" value="{{.TeamOOOSettings.MaxLeaveDays}}" min="1" max="366"></label>
+<button type="submit">{{t "antispam.saveSettings"}}</button>
+</form>
+{{if .PendingLeaveRequests}}
+<h3>{{t "limits.teamOOOPendingTitle"}}</h3>
+<table class="grid">
+<tbody>
+{{range .PendingLeaveRequests}}<tr><td>{{.UserEmail}}</td><td>{{.LeaveType}}</td><td>{{.StartDate}} - {{.EndDate}}</td><td>
+<button type="button" hx-post="/admin/ui/limits/leave-requests/{{.ID}}/decide" hx-vals='{"decision":"approved"}' hx-target="#team-ooo-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>{{t "limits.teamOOOApprove"}}</button>
+<button type="button" class="danger" hx-post="/admin/ui/limits/leave-requests/{{.ID}}/decide" hx-vals='{"decision":"rejected"}' hx-target="#team-ooo-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>{{t "limits.teamOOOReject"}}</button>
+</td></tr>{{end}}
+</tbody>
+</table>
+{{end}}
 {{end}}
 </div>{{end}}
 

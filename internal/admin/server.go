@@ -263,6 +263,12 @@ type Directory interface {
 	SetUnsubscribeSettings(directory.UnsubscribeSettings) error
 	GetRSSSettings() (directory.RSSSettings, bool, error)
 	SetRSSSettings(directory.RSSSettings) error
+	GetTeamOOOSettings() (directory.TeamOOOSettings, bool, error)
+	SetTeamOOOSettings(directory.TeamOOOSettings) error
+	GetLeaveRequest(id int64) (directory.LeaveRequest, bool, error)
+	ListLeaveRequests(f directory.LeaveRequestFilter) ([]directory.LeaveRequest, error)
+	DecideLeaveRequest(id int64, nextStatus, decidedBy, note string) (directory.LeaveRequest, bool, error)
+	SetLeaveCalendarEventID(id, eventID int64) error
 	GetPrivacyProxySettings() (directory.PrivacyProxySettings, bool, error)
 	SetPrivacyProxySettings(directory.PrivacyProxySettings) error
 	GetDocumentPreviewSettings() (directory.DocumentPreviewSettings, bool, error)
@@ -1547,6 +1553,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/ui/limits/rss", s.handleUISaveRSSSettings)
 	mux.Handle("GET /admin/rss-settings", s.protect(s.requireSystem(s.handleGetRSSSettings)))
 	mux.Handle("PUT /admin/rss-settings", s.protect(s.requireSystem(s.handleSetRSSSettings)))
+	mux.HandleFunc("POST /admin/ui/limits/team-ooo", s.handleUISaveTeamOOOSettings)
+	mux.HandleFunc("POST /admin/ui/limits/leave-requests/{id}/decide", s.handleUIDecideLeaveRequest)
+	mux.Handle("GET /admin/team-ooo-settings", s.protect(s.requireSystem(s.handleGetTeamOOOSettings)))
+	mux.Handle("PUT /admin/team-ooo-settings", s.protect(s.requireSystem(s.handleSetTeamOOOSettings)))
+	mux.Handle("GET /admin/leave-requests", s.protect(http.HandlerFunc(s.handleListLeaveRequests)))
+	mux.Handle("POST /admin/leave-requests/{id}/decide", s.protect(http.HandlerFunc(s.handleDecideLeaveRequest)))
 	mux.HandleFunc("POST /admin/ui/limits/privacy-proxy", s.handleUISavePrivacyProxySettings)
 	mux.Handle("GET /admin/privacy-proxy-settings", s.protect(s.requireSystem(s.handleGetPrivacyProxySettings)))
 	mux.Handle("PUT /admin/privacy-proxy-settings", s.protect(s.requireSystem(s.handleSetPrivacyProxySettings)))

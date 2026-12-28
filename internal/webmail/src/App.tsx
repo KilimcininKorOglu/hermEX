@@ -19,6 +19,7 @@ import { SharedPage } from "@/pages/shared"
 import { TrashPage } from "@/pages/trash"
 import { ContactsPage } from "@/pages/contacts"
 import { CalendarPage } from "@/pages/calendar"
+import { TeamOOOPage } from "@/pages/team-ooo"
 import { TodayPage } from "@/pages/today"
 import { TasksPage } from "@/pages/tasks"
 import { NotesPage } from "@/pages/notes"
@@ -216,6 +217,7 @@ function AppContent() {
           <Route path="public-folders" element={<PublicFoldersPage />} />
           <Route path="contacts" element={<ContactsPage />} />
           <Route path="calendar" element={<CalendarPage />} />
+          <Route path="team-ooo" element={<TeamOOOPage />} />
           <Route path="meeting-polls" element={<MeetingPollsPage />} />
           <Route path="tasks" element={<TasksPage />} />
           <Route path="notes" element={<NotesPage />} />

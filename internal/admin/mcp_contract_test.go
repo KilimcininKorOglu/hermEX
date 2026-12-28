@@ -580,6 +580,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runCalendarToolContracts()
 	env.runUnsubscribeToolContracts()
 	env.runRSSToolContracts()
+	env.runTeamOOOToolContracts()
 	env.runPrivacyProxyToolContracts()
 	env.runDocumentPreviewToolContracts()
 	env.runRecurringMailToolContracts()
@@ -1482,7 +1483,7 @@ func (e *contractEnv) runSystemLimitsTLSAndReportContracts() {
 	e.callOK("set_mtasts", map[string]any{"enabled": true, "mode": "testing", "max_age": 86400})
 
 	sysRaw := e.callOK("show_system_settings", nil)
-	assertJSONHasKeys(e.t, "show_system_settings", sysRaw, "antispam", "relay", "mtasts", "tls_settings", "dkim_rotation_defaults", "create_defaults", "sieve_settings", "jmap_settings", "irm_settings", "item_version_settings", "user_mcp_settings", "jit_access_settings", "security_center_settings", "migration_settings", "calendar_sharing", "unsubscribe_settings", "rss_settings", "privacy_proxy_settings", "document_preview_settings", "recurring_mail_settings", "structured_card_settings", "meeting_poll_settings", "masked_email_settings")
+	assertJSONHasKeys(e.t, "show_system_settings", sysRaw, "antispam", "relay", "mtasts", "tls_settings", "dkim_rotation_defaults", "create_defaults", "sieve_settings", "jmap_settings", "irm_settings", "item_version_settings", "user_mcp_settings", "jit_access_settings", "security_center_settings", "migration_settings", "calendar_sharing", "unsubscribe_settings", "rss_settings", "team_ooo_settings", "privacy_proxy_settings", "document_preview_settings", "recurring_mail_settings", "structured_card_settings", "meeting_poll_settings", "masked_email_settings")
 	e.runIRMToolContracts()
 	e.runItemVersioningToolContracts()
 	e.runUserMCPGovernanceToolContracts()
@@ -3104,6 +3105,34 @@ func (e *contractEnv) runRSSToolContracts() {
 		e.t.Fatalf("set_rss_settings response missing max_feeds_per_user: %s", raw)
 	}
 	callMustFail(e.t, e.sess, "set_rss_settings", map[string]any{"http_timeout_sec": 1})
+}
+
+func (e *contractEnv) runTeamOOOToolContracts() {
+	e.t.Helper()
+	e.callOK("show_team_ooo_settings", nil)
+	raw := e.callOK("set_team_ooo_settings", map[string]any{
+		"enabled":         true,
+		"max_window_days": 60,
+		"max_members":     35,
+	})
+	if !strings.Contains(raw, `"max_window_days":60`) && !strings.Contains(raw, `"max_window_days": 60`) {
+		e.t.Fatalf("set_team_ooo_settings response missing max_window_days: %s", raw)
+	}
+	callMustFail(e.t, e.sess, "set_team_ooo_settings", map[string]any{"max_window_days": 2})
+	lr, err := e.dir.CreateLeaveRequest(directory.LeaveRequest{
+		DomainID:  e.dom1ID,
+		UserEmail: "alice@one.test",
+		LeaveType: directory.LeaveTypeVacation,
+		StartDate: "2026-10-01",
+		EndDate:   "2026-10-03",
+		Reason:    "Contract test",
+	}, 30)
+	if err != nil {
+		e.t.Fatalf("CreateLeaveRequest: %v", err)
+	}
+	e.callOK("list_leave_requests", map[string]any{"status": "pending"})
+	e.callOK("decide_leave_request", map[string]any{"id": lr.ID, "decision": "rejected", "note": "contract"})
+	callMustFail(e.t, e.sess, "decide_leave_request", map[string]any{"id": 99999, "decision": "approved"})
 }
 
 func (e *contractEnv) runPrivacyProxyToolContracts() {
