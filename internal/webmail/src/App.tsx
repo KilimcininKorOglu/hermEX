@@ -22,6 +22,7 @@ import { CalendarPage } from "@/pages/calendar"
 import { TeamOOOPage } from "@/pages/team-ooo"
 import { TodayPage } from "@/pages/today"
 import { TasksPage } from "@/pages/tasks"
+import { FollowUpBoardPage } from "@/pages/board"
 import { NotesPage } from "@/pages/notes"
 import { PublicFoldersPage } from "@/pages/public-folders"
 import { SettingsPage } from "@/pages/settings"
@@ -220,6 +221,7 @@ function AppContent() {
           <Route path="team-ooo" element={<TeamOOOPage />} />
           <Route path="meeting-polls" element={<MeetingPollsPage />} />
           <Route path="tasks" element={<TasksPage />} />
+          <Route path="board" element={<FollowUpBoardPage />} />
           <Route path="notes" element={<NotesPage />} />
           <Route path="filters" element={<FiltersPage />} />
           <Route path="groups" element={<GroupsPage />} />

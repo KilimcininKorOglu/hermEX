@@ -21,6 +21,7 @@
     "teamOOO": "Team OOO",
     "meetingPolls": "Meeting Polls",
     "tasks": "Tasks",
+    "board": "Follow-up Board",
     "notes": "Notes",
     "filters": "Filters",
     "subscriptions": "Subscriptions",
@@ -3449,5 +3450,26 @@
     "decisionSaved": "Leave request updated.",
     "decisionFailed": "Could not save decision.",
     "requestCancelled": "Leave request cancelled."
+  },
+  "board": {
+    "title": "Follow-up Board",
+    "refresh": "Refresh",
+    "colTodo": "To do",
+    "colWaiting": "Waiting",
+    "colDone": "Done",
+    "emptyTitle": "No follow-up messages yet",
+    "emptyDesc": "Flag a message or send it to a board column from the message menu.",
+    "emptyColumn": "No messages",
+    "noSubject": "(No subject)",
+    "cardActions": "Card actions",
+    "removeCard": "Remove from board",
+    "moved": "Card moved.",
+    "removed": "Removed from board.",
+    "moveFailed": "Could not move card.",
+    "loadFailed": "Could not load follow-up board.",
+    "disabledNotice": "The follow-up board is disabled by your administrator.",
+    "truncatedNotice": "Showing the first set of messages within the board limit.",
+    "flagged": "Flagged",
+    "menuSection": "Follow-up board"
   }
 }

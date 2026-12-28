@@ -581,6 +581,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runUnsubscribeToolContracts()
 	env.runRSSToolContracts()
 	env.runTeamOOOToolContracts()
+	env.runKanbanToolContracts()
 	env.runPrivacyProxyToolContracts()
 	env.runDocumentPreviewToolContracts()
 	env.runRecurringMailToolContracts()
@@ -1483,7 +1484,7 @@ func (e *contractEnv) runSystemLimitsTLSAndReportContracts() {
 	e.callOK("set_mtasts", map[string]any{"enabled": true, "mode": "testing", "max_age": 86400})
 
 	sysRaw := e.callOK("show_system_settings", nil)
-	assertJSONHasKeys(e.t, "show_system_settings", sysRaw, "antispam", "relay", "mtasts", "tls_settings", "dkim_rotation_defaults", "create_defaults", "sieve_settings", "jmap_settings", "irm_settings", "item_version_settings", "user_mcp_settings", "jit_access_settings", "security_center_settings", "migration_settings", "calendar_sharing", "unsubscribe_settings", "rss_settings", "team_ooo_settings", "privacy_proxy_settings", "document_preview_settings", "recurring_mail_settings", "structured_card_settings", "meeting_poll_settings", "masked_email_settings")
+	assertJSONHasKeys(e.t, "show_system_settings", sysRaw, "antispam", "relay", "mtasts", "tls_settings", "dkim_rotation_defaults", "create_defaults", "sieve_settings", "jmap_settings", "irm_settings", "item_version_settings", "user_mcp_settings", "jit_access_settings", "security_center_settings", "migration_settings", "calendar_sharing", "unsubscribe_settings", "rss_settings", "team_ooo_settings", "kanban_settings", "privacy_proxy_settings", "document_preview_settings", "recurring_mail_settings", "structured_card_settings", "meeting_poll_settings", "masked_email_settings")
 	e.runIRMToolContracts()
 	e.runItemVersioningToolContracts()
 	e.runUserMCPGovernanceToolContracts()
@@ -3105,6 +3106,23 @@ func (e *contractEnv) runRSSToolContracts() {
 		e.t.Fatalf("set_rss_settings response missing max_feeds_per_user: %s", raw)
 	}
 	callMustFail(e.t, e.sess, "set_rss_settings", map[string]any{"http_timeout_sec": 1})
+}
+
+func (e *contractEnv) runKanbanToolContracts() {
+	e.t.Helper()
+	e.callOK("show_kanban_settings", nil)
+	raw := e.callOK("set_kanban_settings", map[string]any{
+		"enabled":       true,
+		"todo_label":    "Board: Next",
+		"waiting_label": "Board: Hold",
+		"done_label":    "Board: Closed",
+		"max_items":     125,
+	})
+	if !strings.Contains(raw, `"max_items":125`) && !strings.Contains(raw, `"max_items": 125`) {
+		e.t.Fatalf("set_kanban_settings response missing max_items: %s", raw)
+	}
+	callMustFail(e.t, e.sess, "set_kanban_settings", map[string]any{"max_items": 5})
+	callMustFail(e.t, e.sess, "set_kanban_settings", map[string]any{"todo_label": "Same", "waiting_label": "same"})
 }
 
 func (e *contractEnv) runTeamOOOToolContracts() {

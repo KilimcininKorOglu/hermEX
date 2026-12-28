@@ -71,6 +71,8 @@ type fakeDir struct {
 	rssSettingsFound         bool
 	teamOOOSettings          directory.TeamOOOSettings
 	teamOOOSettingsFound     bool
+	kanbanSettings           directory.KanbanSettings
+	kanbanSettingsFound      bool
 	leaveRequests            map[int64]directory.LeaveRequest
 	privacyProxySettings     directory.PrivacyProxySettings
 	privacyProxyFound        bool
@@ -5625,6 +5627,19 @@ func (f *fakeDir) GetTeamOOOSettings() (directory.TeamOOOSettings, bool, error) 
 func (f *fakeDir) SetTeamOOOSettings(s directory.TeamOOOSettings) error {
 	f.teamOOOSettings = s
 	f.teamOOOSettingsFound = true
+	return nil
+}
+
+func (f *fakeDir) GetKanbanSettings() (directory.KanbanSettings, bool, error) {
+	if err := f.readErrs["GetKanbanSettings"]; err != nil {
+		return directory.KanbanSettings{}, false, err
+	}
+	return f.kanbanSettings, f.kanbanSettingsFound, nil
+}
+
+func (f *fakeDir) SetKanbanSettings(s directory.KanbanSettings) error {
+	f.kanbanSettings = s
+	f.kanbanSettingsFound = true
 	return nil
 }
 

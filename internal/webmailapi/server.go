@@ -321,6 +321,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/team-ooo/requests", s.handleCreateLeaveRequestWebmail)
 	mux.HandleFunc("POST /api/v1/team-ooo/requests/{id}/decide", s.handleDecideLeaveRequestWebmail)
 	mux.HandleFunc("POST /api/v1/team-ooo/requests/{id}/cancel", s.handleCancelLeaveRequestWebmail)
+	mux.HandleFunc("GET /api/v1/kanban/settings", s.handleGetKanbanSettingsWebmail)
+	mux.HandleFunc("GET /api/v1/kanban/board", s.handleGetKanbanBoard)
+	mux.HandleFunc("POST /api/v1/kanban/move", s.handleMoveKanbanCard)
 
 	// Privacy remote image proxy.
 	mux.HandleFunc("GET /api/v1/privacy/image-proxy", s.handlePrivacyImageProxy)

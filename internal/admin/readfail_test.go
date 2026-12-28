@@ -92,6 +92,8 @@ func TestAFailedReadHidesTheFormItFeeds(t *testing.T) {
 		{"GetRSSSettings", "/admin/ui/settings", `/limits/rss"`, "the RSS feed settings"},
 		{"GetTeamOOOSettings", "/admin/ui/limits", `/limits/team-ooo"`, "the Team OOO settings"},
 		{"GetTeamOOOSettings", "/admin/ui/settings", `/limits/team-ooo"`, "the Team OOO settings"},
+		{"GetKanbanSettings", "/admin/ui/limits", `/limits/kanban"`, "the follow-up board settings"},
+		{"GetKanbanSettings", "/admin/ui/settings", `/limits/kanban"`, "the follow-up board settings"},
 		{"GetPrivacyProxySettings", "/admin/ui/limits", `/limits/privacy-proxy"`, "the privacy proxy settings"},
 		{"GetPrivacyProxySettings", "/admin/ui/settings", `/limits/privacy-proxy"`, "the privacy proxy settings"},
 		{"GetMaskedEmailSettings", "/admin/ui/limits", `/limits/masked-email"`, "the masked email settings"},

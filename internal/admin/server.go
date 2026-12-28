@@ -265,6 +265,8 @@ type Directory interface {
 	SetRSSSettings(directory.RSSSettings) error
 	GetTeamOOOSettings() (directory.TeamOOOSettings, bool, error)
 	SetTeamOOOSettings(directory.TeamOOOSettings) error
+	GetKanbanSettings() (directory.KanbanSettings, bool, error)
+	SetKanbanSettings(directory.KanbanSettings) error
 	GetLeaveRequest(id int64) (directory.LeaveRequest, bool, error)
 	ListLeaveRequests(f directory.LeaveRequestFilter) ([]directory.LeaveRequest, error)
 	DecideLeaveRequest(id int64, nextStatus, decidedBy, note string) (directory.LeaveRequest, bool, error)
@@ -1559,6 +1561,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PUT /admin/team-ooo-settings", s.protect(s.requireSystem(s.handleSetTeamOOOSettings)))
 	mux.Handle("GET /admin/leave-requests", s.protect(http.HandlerFunc(s.handleListLeaveRequests)))
 	mux.Handle("POST /admin/leave-requests/{id}/decide", s.protect(http.HandlerFunc(s.handleDecideLeaveRequest)))
+	mux.HandleFunc("POST /admin/ui/limits/kanban", s.handleUISaveKanbanSettings)
+	mux.Handle("GET /admin/kanban-settings", s.protect(s.requireSystem(s.handleGetKanbanSettings)))
+	mux.Handle("PUT /admin/kanban-settings", s.protect(s.requireSystem(s.handleSetKanbanSettings)))
 	mux.HandleFunc("POST /admin/ui/limits/privacy-proxy", s.handleUISavePrivacyProxySettings)
 	mux.Handle("GET /admin/privacy-proxy-settings", s.protect(s.requireSystem(s.handleGetPrivacyProxySettings)))
 	mux.Handle("PUT /admin/privacy-proxy-settings", s.protect(s.requireSystem(s.handleSetPrivacyProxySettings)))

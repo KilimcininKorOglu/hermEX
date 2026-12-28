@@ -242,6 +242,7 @@ func collectCLISystemSettings(dir *directory.SQLDirectory) (map[string]any, erro
 		{"unsubscribe_settings", optSysSetting(dir.GetUnsubscribeSettings)},
 		{"rss_settings", optSysSetting(dir.GetRSSSettings)},
 		{"team_ooo_settings", optSysSetting(dir.GetTeamOOOSettings)},
+		{"kanban_settings", optSysSetting(dir.GetKanbanSettings)},
 		{"privacy_proxy_settings", optSysSetting(dir.GetPrivacyProxySettings)},
 		{"document_preview_settings", readRedactedDocPreviewCLI(dir)},
 		{"recurring_mail_settings", optSysSetting(dir.GetRecurringMailSettings)},

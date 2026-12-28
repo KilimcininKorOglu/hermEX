@@ -235,6 +235,7 @@ func (s *Server) registerPolicyAPITools(srv *mcp.Server, sess mcpSession) {
 			return http.MethodPut, "/admin/rss-settings", in, nil
 		})
 	s.registerTeamOOOMCPTools(srv, sess)
+	s.registerKanbanMCPTools(srv, sess)
 	apiCallTool(s, srv, sess, tierSystemRead, false, "show_privacy_proxy_settings", "Show global Webmail privacy image proxy and tracker blocker settings",
 		func(mcpEmptyIn) (string, string, any, error) {
 			return http.MethodGet, "/admin/privacy-proxy-settings", nil, nil
@@ -390,6 +391,27 @@ type mcpRSSSettingsIn struct {
 	MaxItemsPerFeed   *int  `json:"max_items_per_feed,omitempty" jsonschema:"Maximum retained items per feed folder (5..500)"`
 }
 
+type mcpKanbanSettingsIn struct {
+	Enabled          *bool   `json:"enabled,omitempty" jsonschema:"Enable Webmail follow-up Mini Kanban board"`
+	SyncFollowupFlag *bool   `json:"sync_followup_flag,omitempty" jsonschema:"Sync board moves with follow-up flags and IMAP \\Flagged"`
+	IncludeFlagged   *bool   `json:"include_flagged,omitempty" jsonschema:"Include flagged messages without a board label in Todo"`
+	TodoLabel        *string `json:"todo_label,omitempty" jsonschema:"Category label for the Todo column"`
+	WaitingLabel     *string `json:"waiting_label,omitempty" jsonschema:"Category label for the Waiting column"`
+	DoneLabel        *string `json:"done_label,omitempty" jsonschema:"Category label for the Done column"`
+	MaxItems         *int    `json:"max_items,omitempty" jsonschema:"Maximum cards returned per board query (10..500)"`
+}
+
+func (s *Server) registerKanbanMCPTools(srv *mcp.Server, sess mcpSession) {
+	apiCallTool(s, srv, sess, tierSystemRead, false, "show_kanban_settings", "Show global Webmail follow-up board (Mini Kanban) policy settings",
+		func(mcpEmptyIn) (string, string, any, error) {
+			return http.MethodGet, "/admin/kanban-settings", nil, nil
+		})
+	apiCallTool(s, srv, sess, tierSystemWrite, true, "set_kanban_settings", "Configure global Webmail follow-up board (Mini Kanban) policy settings",
+		func(in mcpKanbanSettingsIn) (string, string, any, error) {
+			return http.MethodPut, "/admin/kanban-settings", in, nil
+		})
+}
+
 type mcpTeamOOOSettingsIn struct {
 	Enabled                 *bool `json:"enabled,omitempty" jsonschema:"Enable Team OOO board and leave requests"`
 	RequireManagerApproval  *bool `json:"require_manager_approval,omitempty" jsonschema:"Require manager or admin approval"`
@@ -492,6 +514,7 @@ func (s *Server) collectSystemSettings() (map[string]any, error) {
 		{"unsubscribe_settings", optSetting(s.dir.GetUnsubscribeSettings)},
 		{"rss_settings", optSetting(s.dir.GetRSSSettings)},
 		{"team_ooo_settings", optSetting(s.dir.GetTeamOOOSettings)},
+		{"kanban_settings", optSetting(s.dir.GetKanbanSettings)},
 		{"privacy_proxy_settings", optSetting(s.dir.GetPrivacyProxySettings)},
 		{"document_preview_settings", s.readRedactedDocumentPreviewSettings},
 		{"recurring_mail_settings", optSetting(s.dir.GetRecurringMailSettings)},

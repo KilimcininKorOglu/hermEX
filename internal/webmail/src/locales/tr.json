@@ -21,6 +21,7 @@
     "teamOOO": "Ekip İzin",
     "meetingPolls": "Toplantı Anketleri",
     "tasks": "Görevler",
+    "board": "Takip Panosu",
     "notes": "Notlar",
     "filters": "Filtreler",
     "subscriptions": "Abonelikler",
@@ -3449,5 +3450,26 @@
     "decisionSaved": "İzin talebi güncellendi.",
     "decisionFailed": "Karar kaydedilemedi.",
     "requestCancelled": "İzin talebi iptal edildi."
+  },
+  "board": {
+    "title": "Takip Panosu",
+    "refresh": "Yenile",
+    "colTodo": "Yapılacak",
+    "colWaiting": "Beklemede",
+    "colDone": "Tamamlandı",
+    "emptyTitle": "Henüz takip edilen ileti yok",
+    "emptyDesc": "Bir iletiyi bayraklayın veya ileti menüsünden bir pano sütununa gönderin.",
+    "emptyColumn": "İleti yok",
+    "noSubject": "(Konu yok)",
+    "cardActions": "Kart işlemleri",
+    "removeCard": "Panodan çıkar",
+    "moved": "Kart taşındı.",
+    "removed": "Panodan çıkarıldı.",
+    "moveFailed": "Kart taşınamadı.",
+    "loadFailed": "Takip panosu yüklenemedi.",
+    "disabledNotice": "Takip panosu yöneticiniz tarafından devre dışı bırakıldı.",
+    "truncatedNotice": "Pano sınırı dahilindeki ilk iletiler gösteriliyor.",
+    "flagged": "Bayraklı",
+    "menuSection": "Takip panosu"
   }
 }

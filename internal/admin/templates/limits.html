@@ -17,6 +17,7 @@
 {{template "unsubscribe-card" .}}
 {{template "rss-card" .}}
 {{template "team-ooo-card" .}}
+{{template "kanban-card" .}}
 {{template "privacy-proxy-card" .}}
 {{template "masked-email-card" .}}
 {{template "mail-merge-card" .}}
@@ -398,6 +399,28 @@
 {{template "card-head" (dict "Icon" "mail" "Title" "limits.teamOOOTitle" "Desc" "limits.teamOOODesc")}}
 {{template "team-ooo-panel" .}}
 </section>{{end}}
+
+{{define "kanban-card"}}<section class="card">
+{{template "card-head" (dict "Icon" "layout-dashboard" "Title" "limits.kanbanTitle" "Desc" "limits.kanbanDesc")}}
+{{template "kanban-panel" .}}
+</section>{{end}}
+
+{{define "kanban-panel"}}<div id="kanban-panel">
+{{template "notice" .Notice}}
+<p class="hint">{{t "limits.kanbanHint"}}</p>
+{{with index .ReadFailed "kanbanSettings"}}<p class="error">{{t .}}</p>{{else}}
+<form class="form-grid cols-3" hx-post="/admin/ui/limits/kanban" hx-target="#kanban-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label class="check"><input type="checkbox" name="enabled" value="1"{{if .KanbanSettings.Enabled}} checked{{end}}> {{t "limits.kanbanEnabled"}}</label>
+<label class="check"><input type="checkbox" name="sync_followup_flag" value="1"{{if .KanbanSettings.SyncFollowupFlag}} checked{{end}}> {{t "limits.kanbanSyncFlag"}}</label>
+<label class="check"><input type="checkbox" name="include_flagged" value="1"{{if .KanbanSettings.IncludeFlagged}} checked{{end}}> {{t "limits.kanbanIncludeFlagged"}}</label>
+<label>{{t "limits.kanbanTodoLabel"}} <input type="text" name="todo_label" maxlength="64" value="{{.KanbanSettings.TodoLabel}}"></label>
+<label>{{t "limits.kanbanWaitingLabel"}} <input type="text" name="waiting_label" maxlength="64" value="{{.KanbanSettings.WaitingLabel}}"></label>
+<label>{{t "limits.kanbanDoneLabel"}} <input type="text" name="done_label" maxlength="64" value="{{.KanbanSettings.DoneLabel}}"></label>
+<label>{{t "limits.kanbanMaxItems"}} <input type="number" name="max_items" value="{{.KanbanSettings.MaxItems}}" min="10" max="500"></label>
+<button type="submit">{{t "antispam.saveSettings"}}</button>
+</form>
+{{end}}
+</div>{{end}}
 
 {{define "team-ooo-panel"}}<div id="team-ooo-panel">
 {{template "notice" .Notice}}

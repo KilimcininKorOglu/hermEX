@@ -112,7 +112,7 @@ import {
 } from "@/utils/emailDetail"
 import { cn } from "@/lib/utils"
 import api, { folderLabel } from "@/utils/api"
-import type { MailAuth, MeetingInvite, MeetingResponse, RetentionPolicyResponse, RsvpOptions, AttachmentInfo, Mail as MailMessage, Note } from "@/utils/api"
+import type { KanbanColumn, MailAuth, MeetingInvite, MeetingResponse, RetentionPolicyResponse, RsvpOptions, AttachmentInfo, Mail as MailMessage, Note } from "@/utils/api"
 import * as smimeStore from "@/utils/smime"
 import { hasIdentity as hasBrowserSmime } from "@/utils/smimeIdentity"
 import * as openpgpStore from "@/utils/openpgp"
@@ -908,6 +908,19 @@ function useMessageActions(email: EmailDetail | null, setEmail: (email: EmailDet
     toast.success(t(FOLLOWUP_TOAST_KEYS[action]))
   })
 
+  const handleBoardMove = (col: KanbanColumn | "none") => run("board.moveFailed", async (m) => {
+    const res = await api.moveKanbanCard(m.id, col)
+    const nextFlagged = res.flagStatus === 2
+    setEmail({
+      ...m,
+      labels: res.labels,
+      followupStatus: res.flagStatus,
+      flagged: nextFlagged,
+    })
+    patchInbox([m.id], { labels: res.labels, starred: nextFlagged })
+    toast.success(col === "none" ? t("board.removed") : t("board.moved"))
+  })
+
   // saveLabels persists the full label set and updates state on success.
   const saveLabels = async (next: string[]) => {
     if (!email) return
@@ -1030,7 +1043,7 @@ function useMessageActions(email: EmailDetail | null, setEmail: (email: EmailDet
   return {
     handleDelete, handleRecall, handleRecover, handleSnooze, handleUnsnooze,
     handleReply, handleReplyAll, handleForward, handleMarkUnread, handleArchive, handleToggleStar, handleBack,
-    handleFollowup, addLabel, removeLabel, exportEML, exportMSG, exportICS, handleMove, handleCopy,
+    handleFollowup, handleBoardMove, addLabel, removeLabel, exportEML, exportMSG, exportICS, handleMove, handleCopy,
     handleMoveToOnlineArchive, handleSetRetention, handleReportPhishing, handleReportSpam, handleReportNotSpam, copyAddr, copyAddrs,
   }
 }
@@ -1406,7 +1419,7 @@ function SecondaryActions({ email, actions, prefs, hasInvite, onItemData, onOpen
         id={email.id}
         baseName={email.subject}
       />
-      <FollowupMenu email={email} onFollowup={actions.handleFollowup} />
+      <FollowupMenu email={email} onFollowup={actions.handleFollowup} onBoardMove={actions.handleBoardMove} />
       <QuickStepsMenu emailId={email.id} />
       {onSenderMacro && email.folder !== "sent" && email.folder !== "drafts" && (
         <SenderMacroMenu onPick={onSenderMacro} />
@@ -1515,9 +1528,10 @@ function followupFill(email: EmailDetail): string {
   return FOLLOWUP_COLORS.find((c) => c.value === email.followupColor)?.fill ?? "fill-red-500 text-red-500"
 }
 
-function FollowupMenu({ email, onFollowup }: {
+function FollowupMenu({ email, onFollowup, onBoardMove }: {
   email: EmailDetail
   onFollowup: (action: FollowupAction, color?: number, due?: string) => void
+  onBoardMove: (col: KanbanColumn | "none") => void
 }) {
   const { t } = useI18n()
   const flagged = email.followupStatus === 2
@@ -1566,6 +1580,12 @@ function FollowupMenu({ email, onFollowup }: {
           <X className="mr-2 h-4 w-4" />
           {t("emailDetail.clearFollowUp")}
         </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <div className="px-2 py-1 text-xs text-muted-foreground">{t("board.menuSection")}</div>
+        <DropdownMenuItem onClick={() => onBoardMove("todo")}>{t("board.colTodo")}</DropdownMenuItem>
+        <DropdownMenuItem onClick={() => onBoardMove("waiting")}>{t("board.colWaiting")}</DropdownMenuItem>
+        <DropdownMenuItem onClick={() => onBoardMove("done")}>{t("board.colDone")}</DropdownMenuItem>
+        <DropdownMenuItem onClick={() => onBoardMove("none")}>{t("board.removeCard")}</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   )

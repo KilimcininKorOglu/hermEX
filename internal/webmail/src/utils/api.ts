@@ -3994,6 +3994,19 @@ class API {
     return this.post<LeaveRequestItem>(`/team-ooo/requests/${id}/cancel`, {})
   }
 
+  // Follow-up Mini Kanban board
+  async getKanbanSettings(owner?: string): Promise<KanbanSettings> {
+    return this.get<KanbanSettings>(`/kanban/settings${ownerQuery(owner ?? this.mailboxOwner, '?')}`)
+  }
+
+  async getKanbanBoard(owner?: string): Promise<KanbanBoard> {
+    return this.get<KanbanBoard>(`/kanban/board${ownerQuery(owner ?? this.mailboxOwner, '?')}`)
+  }
+
+  async moveKanbanCard(id: string, column: KanbanColumn | 'none', owner?: string): Promise<KanbanMoveResponse> {
+    return this.post<KanbanMoveResponse>(`/kanban/move${ownerQuery(owner ?? this.mailboxOwner, '?')}`, { id, column })
+  }
+
   // Disposable Masked Emails
   async getMaskedEmails(params?: {
     q?: string
@@ -5815,6 +5828,50 @@ export interface TeamOOOBoard {
   endDate: string
   members: TeamOOOMemberRow[]
   truncated?: boolean
+}
+
+export type KanbanColumn = 'todo' | 'waiting' | 'done'
+
+export interface KanbanSettings {
+  enabled: boolean
+  syncFollowupFlag: boolean
+  includeFlagged: boolean
+  todoLabel: string
+  waitingLabel: string
+  doneLabel: string
+  maxItems: number
+}
+
+export interface KanbanCard {
+  id: string
+  folder: string
+  column: KanbanColumn
+  subject: string
+  from: string
+  date: string
+  read: boolean
+  labels: string[]
+  followupStatus: number
+  followupColor?: number
+  followupDue?: string
+}
+
+export interface KanbanBoard {
+  settings: KanbanSettings
+  columns: {
+    todo: KanbanCard[]
+    waiting: KanbanCard[]
+    done: KanbanCard[]
+  }
+  truncated?: boolean
+}
+
+export interface KanbanMoveResponse {
+  ok: boolean
+  id: string
+  column: KanbanColumn | 'none'
+  labels: string[]
+  flagStatus: number
 }
 
 export interface LeaveRequestItem {
