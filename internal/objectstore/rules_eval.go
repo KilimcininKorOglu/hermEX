@@ -1047,10 +1047,50 @@ func RuleNot(cond mapi.Restriction) mapi.Restriction {
 	return mapi.Restriction{Type: mapi.ResNot, Value: cond}
 }
 
+// RuleTextMatch builds a restriction for tag matching text according to operator:
+// "contains" (or empty), "equals", "startsWith", "endsWith", or "matches" (regex).
+// It returns false for unknown operators, invalid regex syntax, or patterns
+// exceeding maxRestrictionRegexLen.
+func RuleTextMatch(tag mapi.PropTag, operator, text string) (mapi.Restriction, bool) {
+	switch strings.TrimSpace(operator) {
+	case "", "contains":
+		return contentContains(tag, text), true
+	case "equals":
+		return contentWithFuzzy(tag, text, flFullString|flIgnoreCase), true
+	case "startsWith":
+		return contentWithFuzzy(tag, text, flPrefix|flIgnoreCase), true
+	case "endsWith":
+		pat := "(?i)" + regexp.QuoteMeta(text) + "$"
+		return regexRestriction(tag, pat)
+	case "matches":
+		return regexRestriction(tag, text)
+	default:
+		return mapi.Restriction{}, false
+	}
+}
+
+func regexRestriction(tag mapi.PropTag, pat string) (mapi.Restriction, bool) {
+	if len(pat) > maxRestrictionRegexLen {
+		return mapi.Restriction{}, false
+	}
+	if _, err := regexp.Compile(pat); err != nil {
+		return mapi.Restriction{}, false
+	}
+	return mapi.Restriction{Type: mapi.ResProperty, Value: mapi.PropertyRestriction{
+		Relop:   mapi.RelopRE,
+		PropTag: tag,
+		PropVal: mapi.TaggedPropVal{Tag: tag, Value: pat},
+	}}, true
+}
+
 // contentContains builds a case-insensitive substring ResContent on tag.
 func contentContains(tag mapi.PropTag, text string) mapi.Restriction {
+	return contentWithFuzzy(tag, text, ruleFuzzyContains)
+}
+
+func contentWithFuzzy(tag mapi.PropTag, text string, fuzzy uint32) mapi.Restriction {
 	return mapi.Restriction{Type: mapi.ResContent, Value: mapi.ContentRestriction{
-		FuzzyLevel: ruleFuzzyContains,
+		FuzzyLevel: fuzzy,
 		PropTag:    tag,
 		PropVal:    mapi.TaggedPropVal{Tag: tag, Value: text},
 	}}

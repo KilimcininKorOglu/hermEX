@@ -2071,6 +2071,46 @@
       "appliedToSieve": "{{count}} kural Sieve scriptine kaydedildi.",
       "appliedToRules": "{{count}} Inbox Rule uygulandı.",
       "failed": "Kural dönüştürme başarısız oldu."
+    },
+    "builder": {
+      "conditionPalette": "Koşul eklemek için sürükleyin veya tıklayın",
+      "actionPalette": "Aksiyon eklemek için sürükleyin veya tıklayın",
+      "dropCondition": "Koşulu buraya bırakın",
+      "dropException": "İstisnayı buraya bırakın",
+      "dropAction": "Aksiyonu buraya bırakın",
+      "dragHandle": "Sıralamak için sürükleyin",
+      "moveUp": "Yukarı taşı",
+      "moveDown": "Aşağı taşı",
+      "sievePreview": "Sieve önizleme",
+      "openInSieve": "Sieve editöründe aç"
+    },
+    "test": {
+      "title": "Kuru çalıştırma önizlemesi (son 100 ileti)",
+      "folder": "Test klasörü",
+      "run": "Kuralı test et",
+      "testing": "Test ediliyor...",
+      "failed": "Kuru çalıştırma testi başarısız.",
+      "summary": "{{folder}} klasöründe {{evaluated}} iletinin {{matched}} tanesi eşleşti",
+      "skipped": "({{count}} atlandı)",
+      "noMatches": "Son 100 iletide eşleşme yok.",
+      "wouldDiscard": "Sil / Reddet",
+      "actionLabel": {
+        "move": "Taşı",
+        "copy": "Kopyala",
+        "mark_read": "Okundu işaretle",
+        "tag": "Etiketle",
+        "forward": "İlet",
+        "reply": "Yanıtla",
+        "reject": "Reddet",
+        "vacation": "Otomatik yanıt",
+        "delete": "Sil",
+        "fileinto": "Klasöre taşı",
+        "discard": "Yok say",
+        "redirect": "Yönlendir",
+        "flags": "Bayraklar",
+        "notify": "Bildir",
+        "keep": "Koru"
+      }
     }
   },
   "contacts": {

@@ -167,4 +167,49 @@ describe('SieveScriptsPanel', () => {
     expect(convSpy.mock.calls[2][0].dryRun).toBe(false)
     cleanup()
   })
+
+  it('runs dry-run preview against selected folder without saving script', async () => {
+    const resp: SieveScriptsResponse = {
+      scripts: [{ name: 'main', isActive: true, sizeBytes: 34, updatedAt: 1700000000 }],
+      active: 'main',
+      ruleMode: 'sieve_only',
+      maxScripts: 20,
+      maxScriptBytes: 65536,
+      capabilities: ['fileinto'],
+    }
+    vi.spyOn(api, 'getSieveScripts').mockResolvedValue(resp)
+    vi.spyOn(api, 'getSieveGlobalScripts').mockResolvedValue({ scripts: [] })
+    vi.spyOn(api, 'getSieveScript').mockResolvedValue({
+      name: 'main',
+      isActive: true,
+      sizeBytes: 34,
+      updatedAt: 1700000000,
+      script: 'require "fileinto";\nfileinto "Work";',
+    })
+    const testSpy = vi.spyOn(api, 'testSieveScript').mockResolvedValue({
+      folder: 'inbox',
+      evaluated: 3,
+      matched: 1,
+      skipped: 0,
+      matches: [{
+        messageId: 9,
+        subject: 'Sprint Review',
+        from: 'pm@acme.test',
+        date: '2026-12-28T11:00:00Z',
+        actions: ['fileinto'],
+        targetFolder: 'Work',
+      }],
+    })
+    const { container, cleanup } = await mount()
+    const runBtn = container.querySelector('[data-testid="sieve-test-run-btn"]') as HTMLButtonElement | null
+    expect(runBtn).not.toBeNull()
+    await act(async () => { runBtn?.click() })
+    expect(testSpy).toHaveBeenCalledWith({
+      script: 'require "fileinto";\nfileinto "Work";',
+      folder: 'inbox',
+      limit: 100,
+    })
+    expect(container.querySelector('[data-testid="sieve-test-matches"]')?.textContent).toContain('Sprint Review')
+    cleanup()
+  })
 })

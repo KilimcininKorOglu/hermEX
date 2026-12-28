@@ -102,3 +102,116 @@ export function validateDraft(draft: FilterInput): string | null {
   if (draft.actions.length === 0) return "filters.validation.actionRequired"
   return firstError(draft.actions, actionError)
 }
+
+function sieveQuote(raw: string): string {
+  return `"${raw.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`
+}
+
+function escapeGlob(raw: string): string {
+  return raw.replace(/\\/g, "\\\\").replace(/\*/g, "\\*").replace(/\?/g, "\\?")
+}
+
+function sieveMatchFor(op: FilterCondition["operator"], val: string): { tag: string; value: string; req?: string } {
+  switch (op) {
+    case "equals":
+      return { tag: ":is", value: val }
+    case "startsWith":
+      return { tag: ":matches", value: `${escapeGlob(val)}*` }
+    case "endsWith":
+      return { tag: ":matches", value: `*${escapeGlob(val)}` }
+    case "matches":
+      return { tag: ":regex", value: val, req: "regex" }
+    default:
+      return { tag: ":contains", value: val }
+  }
+}
+
+function condToSieve(c: FilterCondition, reqs: Set<string>): string | null {
+  const m = sieveMatchFor(c.operator, c.value)
+  if (m.req) reqs.add(m.req)
+  const q = sieveQuote(m.value)
+  switch (c.field) {
+    case "subject":
+      return `header ${m.tag} "Subject" ${q}`
+    case "from":
+    case "address":
+      return `address :all ${m.tag} "From" ${q}`
+    case "to":
+      return `header ${m.tag} "To" ${q}`
+    case "cc":
+      return `header ${m.tag} "Cc" ${q}`
+    case "body":
+      reqs.add("body")
+      return `body :text ${m.tag} ${q}`
+    case "header":
+      return c.headerName?.trim()
+        ? `header ${m.tag} ${sieveQuote(c.headerName.trim())} ${q}`
+        : null
+    case "size": {
+      const n = Number.parseInt(c.value.trim(), 10)
+      return Number.isFinite(n) && n >= 0 ? `size :over ${Math.max(0, n - 1)}` : null
+    }
+    case "importance":
+      return `header :is "Importance" ${sieveQuote(c.value || "normal")}`
+    case "sensitivity":
+      return `header :is "Sensitivity" ${sieveQuote(c.value || "normal")}`
+    default:
+      return null
+  }
+}
+
+function actionToSieve(a: FilterAction, reqs: Set<string>, folderLabelById: Record<string, string>): string | null {
+  const target = a.target ? (folderLabelById[a.target] ?? a.target) : ""
+  switch (a.type) {
+    case "moveToFolder":
+    case "copyToFolder":
+      if (!target) return null
+      reqs.add("fileinto")
+      if (a.type === "copyToFolder") {
+        reqs.add("copy")
+        return `fileinto :copy ${sieveQuote(target)};`
+      }
+      return `fileinto ${sieveQuote(target)};`
+    case "markRead":
+      reqs.add("imap4flags")
+      return `addflag "\\\\Seen";`
+    case "flag":
+      reqs.add("imap4flags")
+      return `addflag "\\\\Flagged";`
+    case "forward":
+    case "redirect":
+    case "forwardAsAttachment":
+      return (a.forwardTo || a.target) ? `redirect ${sieveQuote(a.forwardTo || a.target || "")};` : null
+    case "reject":
+      reqs.add("reject")
+      return `reject ${sieveQuote(a.message || "Message refused")};`
+    case "vacation":
+      reqs.add("vacation")
+      return `vacation ${sieveQuote(a.message || "Out of office")};`
+    case "delete":
+      return "discard;"
+    case "stop":
+      return "stop;"
+    default:
+      return null
+  }
+}
+
+// draftToSievePreview generates an RFC 5228 Sieve script preview from a visual
+// rule draft so users can inspect or test the equivalent Sieve script directly.
+export function draftToSievePreview(draft: FilterInput, folderLabelById: Record<string, string> = {}): string {
+  const reqs = new Set<string>()
+  const conds = draft.conditions.map((c) => condToSieve(c, reqs)).filter((s): s is string => s !== null)
+  const excs = (draft.exceptions ?? []).map((c) => condToSieve(c, reqs)).filter((s): s is string => s !== null)
+  const acts = draft.actions.map((a) => actionToSieve(a, reqs, folderLabelById)).filter((s): s is string => s !== null)
+  const parts: string[] = []
+  if (conds.length === 1) parts.push(conds[0])
+  else if (conds.length > 1) parts.push(`${draft.matchAll ? "allof" : "anyof"} (${conds.join(", ")})`)
+  if (excs.length === 1) parts.push(`not ${excs[0]}`)
+  else if (excs.length > 1) parts.push(`not anyof (${excs.join(", ")})`)
+  const expr = parts.length === 0 ? "false" : parts.length === 1 ? parts[0] : `allof (${parts.join(", ")})`
+  const reqLine = reqs.size > 0 ? `require [${Array.from(reqs).sort().map(sieveQuote).join(", ")}];\n` : ""
+  const nameComment = draft.name.trim() ? `# ${draft.name.trim()}\n` : ""
+  const body = acts.length > 0 ? acts.map((l) => `  ${l}`).join("\n") : "  keep;"
+  return `${reqLine}${nameComment}if ${expr} {\n${body}\n}\n`
+}

@@ -1,9 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from "react"
-import { Filter as FilterIcon, Plus, Pencil, Trash2, X, ArrowUp, ArrowDown, Download, Upload, Play, ArrowLeftRight } from "lucide-react"
+import { Filter as FilterIcon, Plus, Pencil, Trash2, ArrowUp, ArrowDown, Download, Upload, Play, ArrowLeftRight } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { PageHeader } from "@/components/page-header"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Badge } from "@/components/ui/badge"
@@ -25,12 +23,13 @@ import {
 import { toast } from "sonner"
 import { useI18n } from "@/hooks/useI18n"
 import api, { folderLabel } from "@/utils/api"
-import type { Filter, FilterCondition, FilterAction, FilterInput, UserFolder } from "@/utils/api"
+import type { Filter, FilterInput, UserFolder } from "@/utils/api"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { SieveScriptsPanel } from "@/components/sieve-scripts-panel"
 import { RuleConverterDialog } from "@/components/rule-converter-dialog"
+import { RuleVisualBuilder } from "@/components/rule-visual-builder"
 import { useBusyGate } from "@/hooks/useBusyGate"
-import { LEVEL_FIELDS, VALUELESS_FIELDS, draftOf, emptyAction, emptyCondition, emptyDraft, toggledInput, validateDraft } from "@/utils/filterDraft"
+import { draftOf, emptyDraft, toggledInput, validateDraft } from "@/utils/filterDraft"
 
 // RUN_FOLDERS are the folders a manual filter run may sweep, matching the slugs the
 // API resolves.
@@ -63,299 +62,6 @@ function folderChoices(user: UserFolder[], t: TFunc): FolderChoice[] {
     ...BUILTIN_TARGETS.map((b) => ({ id: b.id, label: t(b.key) })),
     ...user.map((f) => ({ id: f.id, label: folderLabel(f, user) })),
   ]
-}
-
-// FolderSelect picks a move or copy target by slug. A stored target the list
-// does not hold (a folder since deleted) stays shown as itself, so opening the
-// filter does not silently change it.
-function FolderSelect({ value, folders, onChange, t }: {
-  value: string
-  folders: FolderChoice[]
-  onChange: (id: string) => void
-  t: TFunc
-}) {
-  const choices = value && !folders.some((f) => f.id === value) ? [...folders, { id: value, label: value }] : folders
-  return (
-    <Select value={value || undefined} onValueChange={onChange}>
-      <SelectTrigger className="min-w-[140px] flex-1">
-        <SelectValue placeholder={t("filters.targetFolderPlaceholder")} />
-      </SelectTrigger>
-      <SelectContent>
-        {choices.map((f) => (
-          <SelectItem key={f.id} value={f.id}>
-            {f.label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  )
-}
-
-const conditionFields = (t: TFunc): { value: FilterCondition["field"]; label: string }[] => [
-  { value: "from", label: t("common.from") },
-  { value: "to", label: t("common.to") },
-  { value: "cc", label: t("filters.field.cc") },
-  { value: "subject", label: t("common.subject") },
-  { value: "body", label: t("filters.field.body") },
-  { value: "header", label: t("filters.field.header") },
-  { value: "size", label: t("filters.field.size") },
-  { value: "flag", label: t("filters.field.flag") },
-  { value: "address", label: t("filters.field.address") },
-  { value: "importance", label: t("filters.field.importance") },
-  { value: "sensitivity", label: t("filters.field.sensitivity") },
-  { value: "oof", label: t("filters.field.oof") },
-]
-
-// The fixed level options offered for importance and sensitivity conditions.
-const levelOptions = (
-  t: TFunc,
-  field: FilterCondition["field"]
-): { value: string; label: string }[] =>
-  field === "importance"
-    ? [
-        { value: "high", label: t("filters.importance.high") },
-        { value: "normal", label: t("filters.importance.normal") },
-        { value: "low", label: t("filters.importance.low") },
-      ]
-    : [
-        { value: "normal", label: t("filters.sensitivity.normal") },
-        { value: "personal", label: t("filters.sensitivity.personal") },
-        { value: "private", label: t("filters.sensitivity.private") },
-        { value: "confidential", label: t("filters.sensitivity.confidential") },
-      ]
-
-const conditionOperators = (t: TFunc): { value: FilterCondition["operator"]; label: string }[] => [
-  { value: "contains", label: t("filters.operator.contains") },
-  { value: "equals", label: t("filters.operator.equals") },
-  { value: "startsWith", label: t("filters.operator.startsWith") },
-  { value: "endsWith", label: t("filters.operator.endsWith") },
-  { value: "matches", label: t("filters.operator.matches") },
-]
-
-// The full canonical action vocabulary (semcore RuleActionKind). Every kind is
-// editable so a rule created in Outlook/admin can be edited here without losing
-// actions the editor does not recognize.
-const actionTypes = (t: TFunc): { value: FilterAction["type"]; label: string }[] => [
-  { value: "moveToFolder", label: t("filters.action.moveToFolder") },
-  { value: "copyToFolder", label: t("filters.action.copyToFolder") },
-  { value: "markRead", label: t("filters.action.markRead") },
-  { value: "markImportant", label: t("filters.action.markImportant") },
-  { value: "flag", label: t("filters.action.flag") },
-  { value: "forward", label: t("filters.action.forward") },
-  { value: "forwardAsAttachment", label: t("filters.action.forwardAsAttachment") },
-  { value: "redirect", label: t("filters.action.redirect") },
-  { value: "reject", label: t("filters.action.reject") },
-  { value: "addHeader", label: t("filters.action.addHeader") },
-  { value: "deleteHeader", label: t("filters.action.deleteHeader") },
-  { value: "categorize", label: t("filters.action.categorize") },
-  { value: "delete", label: t("filters.action.delete") },
-  { value: "stop", label: t("filters.action.stop") },
-  { value: "vacation", label: t("filters.action.vacation") },
-]
-
-// ConditionRows renders the editable field/operator/value rows shared by a rule's
-// conditions and its exceptions. Importance/sensitivity pick a level from a list,
-// flag/out-of-office take no value, and the operator only applies to text fields.
-function ConditionRows({
-  conditions,
-  onUpdate,
-  onRemove,
-  allowEmpty,
-  t,
-}: {
-  conditions: FilterCondition[]
-  onUpdate: (index: number, patch: Partial<FilterCondition>) => void
-  onRemove: (index: number) => void
-  allowEmpty: boolean
-  t: TFunc
-}) {
-  return (
-    <>
-      {conditions.map((cond, i) => {
-        const isLevel = LEVEL_FIELDS.has(cond.field)
-        const isValueless = VALUELESS_FIELDS.has(cond.field)
-        const isText = !isLevel && !isValueless
-        return (
-          <div key={i} className="flex flex-wrap items-center gap-2">
-            <Select value={cond.field} onValueChange={(v) => onUpdate(i, { field: v as FilterCondition["field"] })}>
-              <SelectTrigger className="w-[120px]">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {conditionFields(t).map((f) => (
-                  <SelectItem key={f.value} value={f.value}>
-                    {f.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            {isText && (
-              <Select value={cond.operator} onValueChange={(v) => onUpdate(i, { operator: v as FilterCondition["operator"] })}>
-                <SelectTrigger className="w-[130px]">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {conditionOperators(t).map((o) => (
-                    <SelectItem key={o.value} value={o.value}>
-                      {o.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
-            {cond.field === "header" && (
-              <Input
-                className="w-[140px]"
-                placeholder={t("filters.headerNamePlaceholder")}
-                value={cond.headerName ?? ""}
-                onChange={(e) => onUpdate(i, { headerName: e.target.value })}
-              />
-            )}
-            {isLevel && (
-              <Select value={cond.value || "normal"} onValueChange={(v) => onUpdate(i, { value: v })}>
-                <SelectTrigger className="min-w-[140px] flex-1">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {levelOptions(t, cond.field).map((o) => (
-                    <SelectItem key={o.value} value={o.value}>
-                      {o.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
-            {isText && (
-              <Input
-                className="min-w-[140px] flex-1"
-                placeholder={t("filters.valuePlaceholder")}
-                value={cond.value}
-                onChange={(e) => onUpdate(i, { value: e.target.value })}
-              />
-            )}
-            {(allowEmpty || conditions.length > 1) && (
-              <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => onRemove(i)}>
-                <X className="h-4 w-4" />
-              </Button>
-            )}
-          </div>
-        )
-      })}
-    </>
-  )
-}
-
-type ActionTextKey = "target" | "forwardTo" | "message" | "headerName" | "headerValue" | "flagName"
-
-interface ActionTextInput {
-  key: ActionTextKey
-  placeholder: string
-  className: string
-}
-
-const WIDE = "min-w-[140px] flex-1"
-const NARROW = "w-[150px]"
-
-// ACTION_INPUTS lists, per action type, the text inputs its row shows, in order.
-const ACTION_INPUTS: Partial<Record<FilterAction["type"], ActionTextInput[]>> = {
-  forward: [{ key: "forwardTo", placeholder: "filters.destinationPlaceholder", className: WIDE }],
-  forwardAsAttachment: [{ key: "forwardTo", placeholder: "filters.destinationPlaceholder", className: WIDE }],
-  redirect: [{ key: "forwardTo", placeholder: "filters.destinationPlaceholder", className: WIDE }],
-  reject: [{ key: "message", placeholder: "filters.rejectionPlaceholder", className: WIDE }],
-  vacation: [{ key: "message", placeholder: "filters.autoReplyPlaceholder", className: WIDE }],
-  categorize: [{ key: "target", placeholder: "filters.categoriesPlaceholder", className: WIDE }],
-  addHeader: [
-    { key: "headerName", placeholder: "filters.headerNamePlaceholder", className: NARROW },
-    { key: "headerValue", placeholder: "filters.headerValuePlaceholder", className: "min-w-[120px] flex-1" },
-  ],
-  deleteHeader: [{ key: "headerName", placeholder: "filters.headerNamePlaceholder", className: NARROW }],
-  flag: [{ key: "flagName", placeholder: "filters.flagNamePlaceholder", className: NARROW }],
-}
-
-// FOLDER_ACTIONS are the action types whose target is a folder, picked by slug.
-const FOLDER_ACTIONS: ReadonlySet<FilterAction["type"]> = new Set(["moveToFolder", "copyToFolder"])
-
-// ActionRow edits one action: its type and the fields that type takes.
-function ActionRow({
-  action,
-  removable,
-  folders,
-  onUpdate,
-  onRemove,
-  t,
-}: {
-  action: FilterAction
-  removable: boolean
-  folders: FolderChoice[]
-  onUpdate: (patch: Partial<FilterAction>) => void
-  onRemove: () => void
-  t: TFunc
-}) {
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      <Select
-        value={action.type}
-        onValueChange={(v) =>
-          onUpdate({ type: v as FilterAction["type"] })
-        }
-      >
-        <SelectTrigger className="w-[160px]">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {actionTypes(t).map((a) => (
-            <SelectItem key={a.value} value={a.value}>
-              {a.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      {FOLDER_ACTIONS.has(action.type) && (
-        <FolderSelect value={action.target ?? ""} folders={folders} onChange={(id) => onUpdate({ target: id })} t={t} />
-      )}
-      {(ACTION_INPUTS[action.type] ?? []).map((input) => (
-        <Input
-          key={input.key}
-          className={input.className}
-          placeholder={t(input.placeholder)}
-          value={action[input.key] ?? ""}
-          onChange={(e) => onUpdate({ [input.key]: e.target.value })}
-        />
-      ))}
-      {action.type === "flag" && (
-        <label className="flex items-center gap-2 text-sm text-muted-foreground">
-          <Switch
-            checked={action.clearFlag ?? false}
-            onCheckedChange={(v) => onUpdate({ clearFlag: v })}
-          />
-          {t("filters.clear")}
-        </label>
-      )}
-      {removable && (
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-8 w-8"
-          onClick={onRemove}
-        >
-          <X className="h-4 w-4" />
-        </Button>
-      )}
-    </div>
-  )
-}
-
-// SectionTitle is an editor section label with an Add button.
-function SectionTitle({ label, onAdd, t }: { label: string; onAdd: () => void; t: TFunc }) {
-  return (
-    <div className="flex items-center justify-between">
-      <Label>{label}</Label>
-      <Button variant="outline" size="sm" onClick={onAdd}>
-        <Plus className="h-4 w-4 mr-1" />
-        {t("common.add")}
-      </Button>
-    </div>
-  )
 }
 
 // filterSummary describes a filter as its match mode and its row counts.
@@ -531,107 +237,6 @@ function FilterList({
   )
 }
 
-// FilterEditor edits a draft filter's name, match mode, conditions, exceptions
-// and actions.
-function FilterEditor({
-  draft,
-  setDraft,
-  folders,
-  t,
-}: {
-  draft: FilterInput
-  setDraft: React.Dispatch<React.SetStateAction<FilterInput>>
-  folders: FolderChoice[]
-  t: TFunc
-}) {
-  const exceptions = draft.exceptions ?? []
-  const patchRow = <T,>(rows: T[], index: number, patch: Partial<T>): T[] =>
-    rows.map((row, i) => (i === index ? { ...row, ...patch } : row))
-  const dropRow = <T,>(rows: T[], index: number): T[] => rows.filter((_, i) => i !== index)
-  return (
-    <div className="space-y-5">
-      <div className="space-y-2">
-        <Label htmlFor="filter-name">{t("common.name")}</Label>
-        <Input
-          id="filter-name"
-          value={draft.name}
-          onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-          placeholder={t("filters.namePlaceholder")}
-        />
-      </div>
-
-      <div className="flex items-center justify-between">
-        <div>
-          <p className="font-medium">{t("filters.matchAllConditions")}</p>
-          <p className="text-sm text-muted-foreground">
-            {t("filters.matchAllHint")}
-          </p>
-        </div>
-        <Switch
-          checked={draft.matchAll}
-          onCheckedChange={(v) => setDraft({ ...draft, matchAll: v })}
-        />
-      </div>
-
-      {/* Conditions */}
-      <div className="space-y-3">
-        <SectionTitle
-          label={t("filters.conditions")}
-          onAdd={() => setDraft({ ...draft, conditions: [...draft.conditions, emptyCondition()] })}
-          t={t}
-        />
-        <ConditionRows
-          conditions={draft.conditions}
-          onUpdate={(index, patch) => setDraft((d) => ({ ...d, conditions: patchRow(d.conditions, index, patch) }))}
-          onRemove={(index) => setDraft((d) => ({ ...d, conditions: dropRow(d.conditions, index) }))}
-          allowEmpty={false}
-          t={t}
-        />
-      </div>
-
-      {/* Exceptions: the rule does NOT fire if any exception matches (optional) */}
-      <div className="space-y-3">
-        <SectionTitle
-          label={t("filters.exceptions")}
-          onAdd={() => setDraft({ ...draft, exceptions: [...exceptions, emptyCondition()] })}
-          t={t}
-        />
-        {exceptions.length === 0 ? (
-          <p className="text-xs text-muted-foreground">{t("filters.noExceptions")}</p>
-        ) : (
-          <ConditionRows
-            conditions={exceptions}
-            onUpdate={(index, patch) => setDraft((d) => ({ ...d, exceptions: patchRow(d.exceptions ?? [], index, patch) }))}
-            onRemove={(index) => setDraft((d) => ({ ...d, exceptions: dropRow(d.exceptions ?? [], index) }))}
-            allowEmpty={true}
-            t={t}
-          />
-        )}
-      </div>
-
-      {/* Actions */}
-      <div className="space-y-3">
-        <SectionTitle
-          label={t("common.actions")}
-          onAdd={() => setDraft({ ...draft, actions: [...draft.actions, emptyAction()] })}
-          t={t}
-        />
-        {draft.actions.map((action, i) => (
-          <ActionRow
-            key={i}
-            action={action}
-            removable={draft.actions.length > 1}
-            folders={folders}
-            onUpdate={(patch) => setDraft((d) => ({ ...d, actions: patchRow(d.actions, i, patch) }))}
-            onRemove={() => setDraft({ ...draft, actions: dropRow(draft.actions, i) })}
-            t={t}
-          />
-        ))}
-      </div>
-    </div>
-  )
-}
-
 export function FiltersPage() {
   const { t } = useI18n()
   const [filters, setFilters] = useState<Filter[]>([])
@@ -763,6 +368,7 @@ export function FiltersPage() {
   }
 
   const [activeTab, setActiveTab] = useState("rules")
+  const [pendingSieve, setPendingSieve] = useState<{ name: string; script: string } | null>(null)
 
   const openEdit = (filter: Filter) => {
     setEditingId(filter.id)
@@ -908,7 +514,12 @@ export function FiltersPage() {
           t={t}
         />
       ) : (
-        <SieveScriptsPanel />
+        <SieveScriptsPanel
+          folders={folderChoices(userFolders, t)}
+          initialName={pendingSieve?.name}
+          initialScript={pendingSieve?.script}
+          onConsumedInitial={() => setPendingSieve(null)}
+        />
       )}
 
       <RuleConverterDialog
@@ -931,7 +542,17 @@ export function FiltersPage() {
             </DialogDescription>
           </DialogHeader>
 
-          <FilterEditor draft={draft} setDraft={setDraft} folders={folderChoices(userFolders, t)} t={t} />
+          <RuleVisualBuilder
+            draft={draft}
+            setDraft={setDraft}
+            folders={folderChoices(userFolders, t)}
+            onOpenInSieve={(script, name) => {
+              setPendingSieve({ name, script })
+              setDialogOpen(false)
+              setActiveTab("sieve")
+            }}
+            t={t}
+          />
 
           <DialogFooter>
             <Button variant="outline" onClick={() => setDialogOpen(false)} disabled={saving}>

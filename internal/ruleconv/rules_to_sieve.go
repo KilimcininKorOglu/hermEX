@@ -222,7 +222,30 @@ func (c *ruleConvCtx) renderContentRestriction(ruleName string, cr mapi.ContentR
 	if expr, handled := c.renderNamedContent(ruleName, cr.PropTag, val); handled {
 		return expr, expr != ""
 	}
-	return c.renderStandardContentTag(ruleName, cr.PropTag, contentMatchTag(cr.FuzzyLevel), val)
+	matchTag, val := contentMatchExpr(cr.FuzzyLevel, val)
+	return c.renderStandardContentTag(ruleName, cr.PropTag, matchTag, val)
+}
+
+func contentMatchExpr(fuzzy uint32, val string) (string, string) {
+	switch fuzzy & 0x0000FFFF {
+	case 0:
+		return ":is", val
+	case 2:
+		return ":matches", escapeSieveGlob(val) + "*"
+	default:
+		return ":contains", val
+	}
+}
+
+func escapeSieveGlob(s string) string {
+	out := make([]byte, 0, len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '*' || s[i] == '?' || s[i] == '\\' {
+			out = append(out, '\\')
+		}
+		out = append(out, s[i])
+	}
+	return string(out)
 }
 
 func (c *ruleConvCtx) renderStandardContentTag(ruleName string, tag mapi.PropTag, matchTag, val string) (string, bool) {
@@ -261,15 +284,6 @@ func (c *ruleConvCtx) renderNamedContent(ruleName string, tag mapi.PropTag, val 
 		return "", true
 	}
 	return "", false
-}
-
-func contentMatchTag(fuzzy uint32) string {
-	switch fuzzy & 0x0000FFFF {
-	case 0:
-		return ":is"
-	default:
-		return ":contains"
-	}
 }
 
 func (c *ruleConvCtx) renderPropertyRestriction(ruleName string, pr mapi.PropertyRestriction, ok bool) (string, bool) {
@@ -319,6 +333,8 @@ func (c *ruleConvCtx) renderRegexPropRestriction(ruleName string, pr mapi.Proper
 	case mapi.PrBody:
 		c.requires["body"] = true
 		return fmt.Sprintf(`body :text :regex %s`, sieveQuote(pat)), true
+	case mapi.PrTransportMessageHeaders:
+		return fmt.Sprintf(`header :regex ["Subject", "From", "To", "Cc", "Reply-To", "List-Id", "X-Mailer", "Auto-Submitted"] %s`, sieveQuote(pat)), true
 	default:
 		c.addWarn("regex_prop_unsupported", SeverityUnsupported, ruleName, fmt.Sprintf("RelopRE(0x%08X)", uint32(pr.PropTag)), "Regex restriction on this MAPI property cannot be mapped to Sieve.")
 		return "", false

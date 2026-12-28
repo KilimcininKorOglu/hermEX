@@ -70,6 +70,39 @@ func (s *Store) GetMessageRaw(folderID int64, uid uint32) (raw []byte, err error
 	return s.regenerateOnce(messageID, mid)
 }
 
+// ReadMessageRawReadOnly returns the RFC 822 wire bytes of a message for dry-run
+// evaluation without writing the eml cache or updating the SQLite index size.
+func (s *Store) ReadMessageRawReadOnly(folderID int64, uid uint32) ([]byte, error) {
+	var messageID int64
+	var mid string
+	err := s.idxdb.QueryRow(
+		`SELECT message_id, mid_string FROM messages WHERE folder_id=? AND uid=?`,
+		folderID, int64(uid)).Scan(&messageID, &mid)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if eml, readErr := os.ReadFile(s.emlPath(mid)); readErr == nil {
+		return eml, nil
+	} else if !errors.Is(readErr, fs.ErrNotExist) {
+		return nil, readErr
+	}
+	if orig := s.preservedOriginal(messageID); orig != nil {
+		return orig, nil
+	}
+	msg, err := s.OpenMessage(messageID)
+	if err != nil {
+		return nil, err
+	}
+	eml, err := oxcmail.Export(msg, s.ExportOptions())
+	if err != nil {
+		return nil, fmt.Errorf("objectstore: export: %w", err)
+	}
+	return eml, nil
+}
+
 // regenerateOnce runs regenerateEML under the shared flight for this message, so
 // concurrent readers of one cache miss produce one regeneration and all see the
 // same bytes. The result is copied per caller: singleflight hands every waiter the

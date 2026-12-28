@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { FilterAction, FilterCondition, FilterInput } from "@/utils/api"
-import { draftOf, emptyAction, emptyCondition, toggledInput, validateDraft } from "./filterDraft"
+import { draftOf, draftToSievePreview, emptyAction, emptyCondition, toggledInput, validateDraft } from "./filterDraft"
 
 const cond = (patch: Partial<FilterCondition>): FilterCondition => ({ ...emptyCondition(), value: "x", ...patch })
 const draft = (patch: Partial<FilterInput>): FilterInput => ({
@@ -90,5 +90,30 @@ describe("toggledInput", () => {
       name: "R", enabled: false, matchAll: false,
       conditions: filter.conditions, exceptions: filter.exceptions, actions: filter.actions,
     })
+  })
+})
+
+describe("draftToSievePreview", () => {
+  it("converts operators, matchAll=false, exceptions, and actions into RFC 5228 Sieve", () => {
+    const script = draftToSievePreview(
+      {
+        name: "Invoices",
+        enabled: true,
+        matchAll: false,
+        conditions: [
+          { field: "subject", operator: "startsWith", value: "INV*2026" },
+          { field: "from", operator: "matches", value: "@vendor\\.test$" },
+        ],
+        exceptions: [{ field: "subject", operator: "equals", value: "DRAFT" }],
+        actions: [{ type: "moveToFolder", target: "f1" }, { type: "markRead" }, { type: "stop" }],
+      },
+      { f1: "Archive" },
+    )
+    expect(script).toContain(`require ["fileinto", "imap4flags", "regex"];`)
+    expect(script).toContain(`header :matches "Subject" "INV\\\\*2026*"`)
+    expect(script).toContain(`address :all :regex "From" "@vendor\\\\.test$"`)
+    expect(script).toContain(`not header :is "Subject" "DRAFT"`)
+    expect(script).toContain(`fileinto "Archive";`)
+    expect(script).toContain(`addflag "\\\\Seen";`)
   })
 })

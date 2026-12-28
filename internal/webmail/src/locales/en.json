@@ -2071,6 +2071,46 @@
       "appliedToSieve": "Saved {{count}} converted rule(s) to Sieve script.",
       "appliedToRules": "Applied {{count}} converted Inbox Rule(s).",
       "failed": "Rule conversion failed."
+    },
+    "builder": {
+      "conditionPalette": "Drag or click to add condition",
+      "actionPalette": "Drag or click to add action",
+      "dropCondition": "Drop a condition chip here",
+      "dropException": "Drop an exception chip here",
+      "dropAction": "Drop an action chip here",
+      "dragHandle": "Drag to reorder",
+      "moveUp": "Move row up",
+      "moveDown": "Move row down",
+      "sievePreview": "Sieve preview",
+      "openInSieve": "Open in Sieve editor"
+    },
+    "test": {
+      "title": "Dry-run preview (last 100 messages)",
+      "folder": "Test folder",
+      "run": "Test rule",
+      "testing": "Testing...",
+      "failed": "Could not run dry-run test.",
+      "summary": "Matched {{matched}} of {{evaluated}} message(s) in {{folder}}",
+      "skipped": "({{count}} skipped)",
+      "noMatches": "No messages matched in the last 100 messages.",
+      "wouldDiscard": "Discard / Reject",
+      "actionLabel": {
+        "move": "Move",
+        "copy": "Copy",
+        "mark_read": "Mark read",
+        "tag": "Categorize",
+        "forward": "Forward",
+        "reply": "Reply",
+        "reject": "Reject",
+        "vacation": "Auto-reply",
+        "delete": "Delete",
+        "fileinto": "File into",
+        "discard": "Discard",
+        "redirect": "Redirect",
+        "flags": "Flags",
+        "notify": "Notify",
+        "keep": "Keep"
+      }
     }
   },
   "contacts": {

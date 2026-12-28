@@ -443,15 +443,27 @@ func compileCond(c filterCondJSON) (mapi.Restriction, bool) {
 // A field absent from this table is not a filter condition at all, which is what
 // makes compileCond reject it.
 var condBuilders = map[string]func(filterCondJSON) (mapi.Restriction, bool){
-	"subject": func(c filterCondJSON) (mapi.Restriction, bool) { return objectstore.RuleSubjectContains(c.Value), true },
-	"from":    func(c filterCondJSON) (mapi.Restriction, bool) { return objectstore.RuleFromContains(c.Value), true },
-	"address": func(c filterCondJSON) (mapi.Restriction, bool) { return objectstore.RuleFromContains(c.Value), true },
-	"to":      func(c filterCondJSON) (mapi.Restriction, bool) { return objectstore.RuleToContains(c.Value), true },
-	"cc":      func(c filterCondJSON) (mapi.Restriction, bool) { return objectstore.RuleCcContains(c.Value), true },
-	"body":    func(c filterCondJSON) (mapi.Restriction, bool) { return objectstore.RuleBodyContains(c.Value), true },
-	"header":  headerCond,
-	"flag":    func(filterCondJSON) (mapi.Restriction, bool) { return objectstore.RuleFlagged(), true },
-	"oof":     func(filterCondJSON) (mapi.Restriction, bool) { return objectstore.RuleOOFActive(), true },
+	"subject": func(c filterCondJSON) (mapi.Restriction, bool) {
+		return objectstore.RuleTextMatch(mapi.PrSubject, c.Operator, c.Value)
+	},
+	"from": func(c filterCondJSON) (mapi.Restriction, bool) {
+		return objectstore.RuleTextMatch(mapi.PrSenderSmtpAddress, c.Operator, c.Value)
+	},
+	"address": func(c filterCondJSON) (mapi.Restriction, bool) {
+		return objectstore.RuleTextMatch(mapi.PrSenderSmtpAddress, c.Operator, c.Value)
+	},
+	"to": func(c filterCondJSON) (mapi.Restriction, bool) {
+		return objectstore.RuleTextMatch(mapi.PrDisplayTo, c.Operator, c.Value)
+	},
+	"cc": func(c filterCondJSON) (mapi.Restriction, bool) {
+		return objectstore.RuleTextMatch(mapi.PrDisplayCc, c.Operator, c.Value)
+	},
+	"body": func(c filterCondJSON) (mapi.Restriction, bool) {
+		return objectstore.RuleTextMatch(mapi.PrBody, c.Operator, c.Value)
+	},
+	"header": headerCond,
+	"flag":   func(filterCondJSON) (mapi.Restriction, bool) { return objectstore.RuleFlagged(), true },
+	"oof":    func(filterCondJSON) (mapi.Restriction, bool) { return objectstore.RuleOOFActive(), true },
 	"importance": func(c filterCondJSON) (mapi.Restriction, bool) {
 		return objectstore.RuleImportanceIs(importanceLevel(c.Value)), true
 	},
@@ -462,14 +474,14 @@ var condBuilders = map[string]func(filterCondJSON) (mapi.Restriction, bool){
 }
 
 // headerCond matches against the raw headers. PR_TRANSPORT_MESSAGE_HEADERS holds
-// them verbatim, so a value substring (or the header name when no value is
-// given) matches any header line.
+// them verbatim, so a value (or the header name when no value is given) is
+// evaluated using the condition's match operator.
 func headerCond(c filterCondJSON) (mapi.Restriction, bool) {
 	v := c.Value
 	if v == "" {
 		v = c.HeaderName
 	}
-	return objectstore.RuleHeaderContains(v), true
+	return objectstore.RuleTextMatch(mapi.PrTransportMessageHeaders, c.Operator, v)
 }
 
 // sizeCond matches messages at least the given size; a non-numeric value is not

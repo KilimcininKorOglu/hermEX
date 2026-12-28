@@ -1995,6 +1995,37 @@ export interface RuleConversionOutcome<T> {
   strictBlocked: boolean
 }
 
+export interface RuleTestMatch {
+  messageId: number
+  subject: string
+  from: string
+  date: string
+  actions: string[]
+  targetFolder?: string
+  wouldDiscard?: boolean
+  runtimeError?: string
+}
+
+export interface RuleTestResponse {
+  folder: string
+  evaluated: number
+  matched: number
+  skipped: number
+  matches: RuleTestMatch[]
+}
+
+export interface FilterTestRequest {
+  filter: FilterInput
+  folder?: string
+  limit?: number
+}
+
+export interface SieveTestRequest {
+  script: string
+  folder?: string
+  limit?: number
+}
+
 // MeetingSettings mirrors /api/v1/settings/meeting: whether answering a request
 // files it away, and whether a delivered cancellation marks the meeting cancelled.
 export interface MeetingSettings {
@@ -3776,6 +3807,14 @@ class API {
 
   async convertSieveToFilters(req: SieveToRulesRequest): Promise<RuleConversionOutcome<SieveToRulesResponse>> {
     return this.postRuleConversion<SieveToRulesResponse>('/sieve/to-filters', req)
+  }
+
+  async testFilter(req: FilterTestRequest): Promise<RuleTestResponse> {
+    return this.post<RuleTestResponse>('/filters/test', req)
+  }
+
+  async testSieveScript(req: SieveTestRequest): Promise<RuleTestResponse> {
+    return this.post<RuleTestResponse>('/sieve/test', req)
   }
 
   // Vacation/Auto-reply

@@ -248,3 +248,26 @@ func describeSimFolderOp(op string, data any, folderNames map[int64]string, entr
 		sim.FinalFolder = name
 	}
 }
+
+// LoadFolderNames returns a folder-ID to human-readable path map for rule previews.
+func (s *Store) LoadFolderNames() map[int64]string {
+	return s.loadFolderNameMap()
+}
+
+// DryRunRuleOnProps evaluates one compiled rule against props in memory without
+// modifying SQLite, returning whether it matched, its described actions, target
+// folder, and whether it would permanently delete the message.
+func (s *Store) DryRunRuleOnProps(rule Rule, props mapi.PropertyValues, folderNames map[int64]string) (bool, InboxRuleSimEntry, bool) {
+	if !evalRestriction(rule.Condition, props) {
+		return false, InboxRuleSimEntry{}, false
+	}
+	entry := InboxRuleSimEntry{RuleID: rule.ID, Name: rule.Name, Sequence: rule.Sequence, Enabled: true, Matched: true}
+	sim := InboxRuleSimulation{FinalFolder: "Inbox"}
+	s.describeSimActions(rule.Actions, folderNames, &entry, &sim)
+	return true, entry, sim.Deleted
+}
+
+// IsOOFActive reports whether the mailbox out-of-office reply is active at nowUnix.
+func (s *Store) IsOOFActive(nowUnix int64) bool {
+	return s.oofActive(nowUnix)
+}

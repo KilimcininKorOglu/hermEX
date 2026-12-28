@@ -10,6 +10,17 @@ import { useI18n } from "@/hooks/useI18n"
 import api from "@/utils/api"
 import type { SieveScriptsResponse, SieveScriptSummary } from "@/utils/api"
 import { RuleConverterDialog } from "@/components/rule-converter-dialog"
+import { RuleTestPanel } from "@/components/rule-test-panel"
+import type { TestFolderChoice } from "@/components/rule-test-panel"
+
+const DEFAULT_TEST_FOLDERS: TestFolderChoice[] = [
+  { id: "inbox", label: "Inbox" },
+  { id: "archive", label: "Archive" },
+  { id: "sent", label: "Sent" },
+  { id: "drafts", label: "Drafts" },
+  { id: "spam", label: "Spam" },
+  { id: "trash", label: "Trash" },
+]
 
 const DEFAULT_SCRIPT = 'require ["fileinto"];\n# Move tagged messages to Archive\nif header :contains "Subject" "[archive]" {\n  fileinto "Archive";\n  stop;\n}\n'
 
@@ -28,7 +39,17 @@ function errorMessageOf(err: unknown, fallback: string): string {
   return err instanceof Error && err.message ? err.message : fallback
 }
 
-export function SieveScriptsPanel() {
+export function SieveScriptsPanel({
+  folders = DEFAULT_TEST_FOLDERS,
+  initialName,
+  initialScript,
+  onConsumedInitial,
+}: {
+  folders?: TestFolderChoice[]
+  initialName?: string
+  initialScript?: string
+  onConsumedInitial?: () => void
+} = {}) {
   const { t } = useI18n()
   const [loading, setLoading] = useState(true)
   const [loadFailed, setLoadFailed] = useState<string | null>(null)
@@ -79,6 +100,15 @@ export function SieveScriptsPanel() {
   useEffect(() => {
     void loadList()
   }, [loadList])
+
+  useEffect(() => {
+    if (!initialScript) return
+    setSelectedName("")
+    if (initialName) setDraftName(initialName)
+    setDraftScript(initialScript)
+    setValidationMsg(null)
+    onConsumedInitial?.()
+  }, [initialName, initialScript, onConsumedInitial])
 
   const handleNew = () => {
     setSelectedName("")
@@ -212,6 +242,7 @@ export function SieveScriptsPanel() {
           draftName={draftName}
           draftScript={draftScript}
           globalScripts={globalScripts}
+          folders={folders}
           validationMsg={validationMsg}
           busy={busy}
           onChangeName={setDraftName}
@@ -339,6 +370,7 @@ function ScriptEditorCard({
   draftName,
   draftScript,
   globalScripts,
+  folders,
   validationMsg,
   busy,
   onChangeName,
@@ -352,6 +384,7 @@ function ScriptEditorCard({
   draftName: string
   draftScript: string
   globalScripts: string[]
+  folders: TestFolderChoice[]
   validationMsg: { ok: boolean; text: string } | null
   busy: boolean
   onChangeName: (v: string) => void
@@ -435,6 +468,12 @@ function ScriptEditorCard({
           {t("filters.converter.toRulesButton")}
         </Button>
       </div>
+      <RuleTestPanel
+        folders={folders}
+        disabled={busy}
+        testIdPrefix="sieve-test"
+        onRunTest={(folder) => api.testSieveScript({ script: draftScript, folder, limit: 100 })}
+      />
     </div>
   )
 }
