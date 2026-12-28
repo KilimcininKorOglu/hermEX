@@ -52,8 +52,8 @@ Sistem yöneticileri genel RSS politikasını **Yönetim Paneli -> Limitler ve P
 ### CLI
 
 ```bash
-hermex-admin -config /etc/hermex/config.json rss-settings show
-hermex-admin -config /etc/hermex/config.json rss-settings set \
+hermex-admin -config /etc/hermex/config.json rss-settings
+hermex-admin -config /etc/hermex/config.json rss-settings \
   --enabled=on \
   --allow-internal-http=off \
   --http-timeout=10 \

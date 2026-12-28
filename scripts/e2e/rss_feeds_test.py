@@ -131,7 +131,30 @@ def run_admin_policy_checks(adm: AdminSession, admin_url: str) -> None:
         )
         record("admin_rss_settings_reject_invalid", r_bad.status == 400, f"status={r_bad.status}")
     finally:
-        req_json(adm.opener, "PUT", f"{admin_url}/admin/rss-settings", headers=adm_hdrs(adm), payload=orig)
+        patch_keys = (
+            "enabled",
+            "allow_internal_http",
+            "http_timeout_sec",
+            "min_refresh_sec",
+            "default_refresh_sec",
+            "max_feed_bytes",
+            "max_feeds_per_user",
+            "max_items_per_feed",
+        )
+        restore_body = {k: orig[k] for k in patch_keys if k in orig}
+        r_restore = req_json(
+            adm.opener,
+            "PUT",
+            f"{admin_url}/admin/rss-settings",
+            headers=adm_hdrs(adm),
+            payload=restore_body,
+        )
+        restored = parse_obj(r_restore)
+        record(
+            "admin_rss_settings_restored",
+            r_restore.status == 200 and restored.get("max_feeds_per_user") == orig.get("max_feeds_per_user"),
+            f"status={r_restore.status} got={restored.get('max_feeds_per_user')}",
+        )
 
 
 def run_webmail_checks(base_url: str, user: str, password: str, insecure: bool) -> None:
