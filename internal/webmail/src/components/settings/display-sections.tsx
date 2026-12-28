@@ -26,6 +26,20 @@ export function ShortcutsSection({ display }: { display: DisplaySettings }) {
           ]}
           onChange={(shortcutMode) => saveAppearance({ shortcutMode })}
         />
+        <Separator />
+        <SelectField
+          title={t("settings.shortcuts.profileLabel")}
+          description={t("settings.shortcuts.profileDescription")}
+          value={appearance.shortcutProfile}
+          disabled={appearance.shortcutMode === "off"}
+          options={[
+            { value: "hermex", label: t("settings.shortcuts.profile.hermex") },
+            { value: "gmail", label: t("settings.shortcuts.profile.gmail") },
+            { value: "outlook", label: t("settings.shortcuts.profile.outlook") },
+            { value: "vim", label: t("settings.shortcuts.profile.vim") },
+          ]}
+          onChange={(shortcutProfile) => saveAppearance({ shortcutProfile })}
+        />
         <p className="text-sm text-muted-foreground">{t("settings.shortcuts.help")}</p>
         <Button variant="outline" onClick={() => document.dispatchEvent(new CustomEvent("toggle-shortcuts"))}>
           {t("settings.shortcuts.view")}

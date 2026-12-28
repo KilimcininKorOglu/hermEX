@@ -1352,7 +1352,15 @@
       "modeDescription": "Hangi klavye kısayollarının etkin olacağını seçin.",
       "modeOff": "Kapalı",
       "modeBasic": "Temel",
-      "modeExtended": "Genişletilmiş"
+      "modeExtended": "Genişletilmiş",
+      "profileLabel": "Kısayol profili",
+      "profileDescription": "Alışık olduğunuz tuş düzenini seçin.",
+      "profile": {
+        "hermex": "hermEX Varsayılan",
+        "gmail": "Gmail",
+        "outlook": "Outlook",
+        "vim": "Vim"
+      }
     },
     "push": {
       "title": "Anlık Bildirimler",
@@ -2690,6 +2698,8 @@
     },
     "desc": {
       "goToInbox": "Gelen Kutusuna git",
+      "goToStarred": "Yıldızlılara git",
+      "goToArchive": "Arşiv'e git",
       "goToSent": "Gönderilmiş'e git",
       "goToDrafts": "Taslaklar'a git",
       "goToTrash": "Çöp Kutusuna git",
@@ -2704,7 +2714,9 @@
       "archiveEmail": "E-postayı arşivle",
       "deleteEmail": "E-postayı sil",
       "toggleStar": "Yıldızı aç/kapat",
+      "markRead": "Okundu olarak işaretle",
       "markUnread": "Okunmadı olarak işaretle",
+      "senderCleanup": "Göndereni temizle",
       "selectEmail": "E-postayı seç",
       "selectNext": "Sonraki e-postayı seç",
       "selectPrev": "Önceki e-postayı seç",
@@ -2712,8 +2724,48 @@
       "deselectAll": "Tüm seçimi kaldır",
       "nextEmail": "Sonraki e-posta",
       "prevEmail": "Önceki e-posta",
+      "jumpTop": "İlk e-postaya git",
+      "jumpBottom": "Son e-postaya git",
       "openEmail": "E-postayı aç",
       "goBack": "Geri git"
+    }
+  },
+  "senderMacro": {
+    "title": "Göndereni temizle",
+    "menuTrigger": "Göndereni temizle",
+    "actionLabel": "İşlem",
+    "loadingPreview": "Eşleşen iletiler sayılıyor...",
+    "previewCount": "{{count}} eşleşen ileti işlenecek.",
+    "previewCapped": "İlk {{count}} eşleşen ileti işlenecek.",
+    "folders": "Klasörler: {{folders}}",
+    "noUnsubscribeHeader": "Bu gönderen için abonelikten çıkma başlığı bulunamadı.",
+    "openUnsubscribeLink": "Abonelikten çıkma sayfasını aç",
+    "previewFailed": "Eşleşen iletiler denetlenemedi.",
+    "runFailed": "Gönderen temizleme işlemi çalıştırılamadı.",
+    "actions": {
+      "archive_all": "Gönderenin tümünü arşivle",
+      "archive_block": "Tümünü arşivle ve göndereni engelle",
+      "archive_unsubscribe": "Tümünü arşivle ve abonelikten çık",
+      "archive_block_unsubscribe": "Tümünü arşivle, engelle ve abonelikten çık",
+      "delete_block": "Tümünü sil ve göndereni engelle"
+    },
+    "confirm": {
+      "archive_all": "Tümünü arşivle",
+      "archive_block": "Arşivle ve engelle",
+      "archive_unsubscribe": "Arşivle ve abonelikten çık",
+      "archive_block_unsubscribe": "Arşivle, engelle ve abonelikten çık",
+      "delete_block": "Sil ve engelle"
+    },
+    "toast": {
+      "archived": "{{count}} ileti arşivlendi.",
+      "deleted": "{{count}} ileti Çöp Kutusuna taşındı.",
+      "blocked": "Gönderen engellendi.",
+      "blockUnsupported": "Gönderen engelleme kuralı kullanılamıyor.",
+      "unsubscribed": "Abonelikten çıkıldı.",
+      "manualUnsubscribe": "Elle abonelikten çıkma bağlantısı gerekiyor.",
+      "noUnsubscribe": "Abonelikten çıkma başlığı bulunamadı.",
+      "unsubscribeDisabled": "Abonelikten çıkma özelliği kapalı.",
+      "unsubscribeFailed": "Abonelikten çıkma isteği başarısız oldu."
     }
   },
   "attendee": {

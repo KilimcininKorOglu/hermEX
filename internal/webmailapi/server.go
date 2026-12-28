@@ -294,6 +294,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/mail/voting-summary", s.handleGetVotingSummary)
 	mux.HandleFunc("GET /api/v1/voting/policy", s.handleGetVotingPolicy)
 	mux.HandleFunc("POST /api/v1/mail/remove-from-calendar", s.handleRemoveFromCalendar)
+	mux.HandleFunc("POST /api/v1/mail/sender-macro", s.handleSenderMacro)
 	mux.HandleFunc("GET /api/v1/mail/{folder}", s.handleMailFolder)
 
 	// Search & threads.

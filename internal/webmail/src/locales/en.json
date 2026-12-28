@@ -1352,7 +1352,15 @@
       "modeDescription": "Choose which keyboard shortcuts are active.",
       "modeOff": "Off",
       "modeBasic": "Basic",
-      "modeExtended": "Extended"
+      "modeExtended": "Extended",
+      "profileLabel": "Shortcut profile",
+      "profileDescription": "Choose a familiar keybinding layout.",
+      "profile": {
+        "hermex": "hermEX Default",
+        "gmail": "Gmail",
+        "outlook": "Outlook",
+        "vim": "Vim"
+      }
     },
     "push": {
       "title": "Push Notifications",
@@ -2690,6 +2698,8 @@
     },
     "desc": {
       "goToInbox": "Go to Inbox",
+      "goToStarred": "Go to Starred",
+      "goToArchive": "Go to Archive",
       "goToSent": "Go to Sent",
       "goToDrafts": "Go to Drafts",
       "goToTrash": "Go to Trash",
@@ -2704,7 +2714,9 @@
       "archiveEmail": "Archive email",
       "deleteEmail": "Delete email",
       "toggleStar": "Toggle star",
+      "markRead": "Mark as read",
       "markUnread": "Mark as unread",
+      "senderCleanup": "Clean up sender",
       "selectEmail": "Select email",
       "selectNext": "Select next email",
       "selectPrev": "Select previous email",
@@ -2712,8 +2724,48 @@
       "deselectAll": "Deselect all",
       "nextEmail": "Next email",
       "prevEmail": "Previous email",
+      "jumpTop": "Jump to first email",
+      "jumpBottom": "Jump to last email",
       "openEmail": "Open email",
       "goBack": "Go back"
+    }
+  },
+  "senderMacro": {
+    "title": "Clean up sender",
+    "menuTrigger": "Clean up sender",
+    "actionLabel": "Action",
+    "loadingPreview": "Counting matching messages...",
+    "previewCount": "{{count}} matching messages will be processed.",
+    "previewCapped": "First {{count}} matching messages will be processed.",
+    "folders": "Folders: {{folders}}",
+    "noUnsubscribeHeader": "No unsubscribe header was found for this sender.",
+    "openUnsubscribeLink": "Open unsubscribe page",
+    "previewFailed": "Could not inspect matching messages.",
+    "runFailed": "Could not run sender cleanup.",
+    "actions": {
+      "archive_all": "Archive all from sender",
+      "archive_block": "Archive all and block sender",
+      "archive_unsubscribe": "Archive all and unsubscribe",
+      "archive_block_unsubscribe": "Archive all, block, and unsubscribe",
+      "delete_block": "Delete all and block sender"
+    },
+    "confirm": {
+      "archive_all": "Archive all",
+      "archive_block": "Archive and block",
+      "archive_unsubscribe": "Archive and unsubscribe",
+      "archive_block_unsubscribe": "Archive, block, and unsubscribe",
+      "delete_block": "Delete and block"
+    },
+    "toast": {
+      "archived": "{{count}} messages archived.",
+      "deleted": "{{count}} messages moved to Trash.",
+      "blocked": "Sender blocked.",
+      "blockUnsupported": "Sender block rule is not available.",
+      "unsubscribed": "Unsubscribed.",
+      "manualUnsubscribe": "Manual unsubscribe link required.",
+      "noUnsubscribe": "No unsubscribe header found.",
+      "unsubscribeDisabled": "Unsubscribe is disabled by policy.",
+      "unsubscribeFailed": "Unsubscribe request failed."
     }
   },
   "attendee": {

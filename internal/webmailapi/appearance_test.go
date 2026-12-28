@@ -53,6 +53,7 @@ func TestAppearanceSettingsRoundTrip(t *testing.T) {
 	wantEq(t, "default dateFormat", def.DateFormat, "iso")
 	wantEq(t, "default timeFormat", def.TimeFormat, "24")
 	wantEq(t, "default shortcutMode", def.ShortcutMode, "extended")
+	wantEq(t, "default shortcutProfile", def.ShortcutProfile, "hermex")
 	wantEq(t, "default iconSet", def.IconSet, "breeze")
 	wantEq(t, "default filePreview", def.FilePreview, true)
 	wantEq(t, "default pdfZoom", def.PdfZoom, "page-width")
@@ -62,7 +63,7 @@ func TestAppearanceSettingsRoundTrip(t *testing.T) {
 
 	// Put dark theme + Turkish + DMY dates + 12h, plus the unread border toggle,
 	// a basic shortcut mode, the classic icon set, and smartDarkMail off.
-	putAppearance("put", `{"theme":"dark","language":"tr","dateFormat":"dmy","timeFormat":"12","nameDisplay":"lastfirst","showUnreadCounter":true,"unreadBorder":true,"hideWidgetPanel":false,"shortcutMode":"basic","iconSet":"classic","showItemData":true,"filePreview":false,"pdfZoom":"auto","smartDarkMail":false}`)
+	putAppearance("put", `{"theme":"dark","language":"tr","dateFormat":"dmy","timeFormat":"12","nameDisplay":"lastfirst","showUnreadCounter":true,"unreadBorder":true,"hideWidgetPanel":false,"shortcutMode":"basic","shortcutProfile":"vim","iconSet":"classic","showItemData":true,"filePreview":false,"pdfZoom":"auto","smartDarkMail":false}`)
 
 	got := readAppearance("get")
 	wantEq(t, "theme", got.Theme, "dark")
@@ -72,6 +73,7 @@ func TestAppearanceSettingsRoundTrip(t *testing.T) {
 	wantEq(t, "nameDisplay", got.NameDisplay, "lastfirst")
 	wantEq(t, "unreadBorder", got.UnreadBorder, true)
 	wantEq(t, "shortcutMode", got.ShortcutMode, "basic")
+	wantEq(t, "shortcutProfile", got.ShortcutProfile, "vim")
 	wantEq(t, "iconSet", got.IconSet, "classic")
 	wantEq(t, "showItemData", got.ShowItemData, true)
 	wantEq(t, "filePreview", got.FilePreview, false)
@@ -91,11 +93,14 @@ func TestAppearanceSettingsRoundTrip(t *testing.T) {
 
 	// A bad enum clamps: theme "neon" → system, dateFormat "us" → iso,
 	// shortcutMode "vim" → extended, iconSet "flat" → breeze.
-	putAppearance("clamp put", `{"theme":"neon","dateFormat":"us","shortcutMode":"vim","iconSet":"flat","pdfZoom":"200%"}`)
+	putAppearance("preserve profile put", `{"theme":"dark","shortcutMode":"extended"}`)
+	wantEq(t, "preserved shortcutProfile", readAppearance("preserved get").ShortcutProfile, "vim")
+	putAppearance("clamp put", `{"theme":"neon","dateFormat":"us","shortcutMode":"vim","shortcutProfile":"emacs","iconSet":"flat","pdfZoom":"200%"}`)
 	clamped := readAppearance("clamped get")
 	wantEq(t, "clamped theme", clamped.Theme, "system")
 	wantEq(t, "clamped dateFormat", clamped.DateFormat, "iso")
 	wantEq(t, "clamped shortcutMode", clamped.ShortcutMode, "extended")
+	wantEq(t, "clamped shortcutProfile", clamped.ShortcutProfile, "hermex")
 	wantEq(t, "clamped iconSet", clamped.IconSet, "breeze")
 	wantEq(t, "clamped pdfZoom", clamped.PdfZoom, "page-width")
 }

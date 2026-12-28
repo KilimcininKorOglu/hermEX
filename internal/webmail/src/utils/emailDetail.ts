@@ -197,28 +197,58 @@ export function recallOutcome(res: { recalled: number; total: number }): RecallO
   return { level: "warning", key: "emailDetail.recallPartial", params: { recalled: String(res.recalled), total: String(res.total) } }
 }
 
-export type ReaderAction = "reply" | "replyAll" | "forward" | "delete" | "markUnread"
+export type ReaderAction =
+  | "reply"
+  | "replyAll"
+  | "forward"
+  | "delete"
+  | "markUnread"
+  | "archive"
+  | "star"
+  | "back"
+  | "senderCleanup"
 
-// BASIC_KEYS are the reading-view shortcuts every shortcut mode offers.
+// BASIC_KEYS are the reading-view shortcuts every non-vim profile offers.
 const BASIC_KEYS: Record<string, ReaderAction> = { r: "reply", a: "replyAll" }
-// EXTENDED_KEYS are the shortcuts only the extended mode offers.
-const EXTENDED_KEYS: Record<string, ReaderAction> = { f: "forward", F: "forward", "#": "delete", u: "markUnread", U: "markUnread" }
+const VIM_BASIC_KEYS: Record<string, ReaderAction> = { r: "reply", R: "replyAll" }
+// EXTENDED_KEYS are the profile-specific reading-view shortcuts for extended mode.
+const HERMEX_EXT_KEYS: Record<string, ReaderAction> = {
+  f: "forward", F: "forward", "#": "delete", u: "markUnread", U: "markUnread", B: "senderCleanup",
+}
+const GMAIL_EXT_KEYS: Record<string, ReaderAction> = {
+  f: "forward", F: "forward", "#": "delete", e: "archive", s: "star", u: "markUnread", U: "markUnread", B: "senderCleanup",
+}
+const OUTLOOK_EXT_KEYS: Record<string, ReaderAction> = {
+  f: "forward", F: "forward", Delete: "delete", Backspace: "delete", e: "archive", s: "star", u: "markUnread", U: "markUnread", B: "senderCleanup",
+}
+const VIM_EXT_KEYS: Record<string, ReaderAction> = {
+  f: "forward", F: "forward", x: "delete", E: "archive", m: "star", u: "markUnread", h: "back", B: "senderCleanup",
+}
+
+function extendedKeysFor(profile: string): Record<string, ReaderAction> {
+  if (profile === "gmail") return GMAIL_EXT_KEYS
+  if (profile === "outlook") return OUTLOOK_EXT_KEYS
+  if (profile === "vim") return VIM_EXT_KEYS
+  return HERMEX_EXT_KEYS
+}
 
 function isTypingTarget(el: HTMLElement | null): boolean {
   return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)
 }
 
 // readerShortcut maps a key press to a reading-view action under the shortcut
-// mode: r/a are basic, F/#/U are extended. A key typed into a field, a key with
-// a modifier, and every key in the "off" mode map to nothing.
+// mode and profile. A key typed into a field, a key with a modifier, and every
+// key in the "off" mode map to nothing.
 export function readerShortcut(
   e: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; target: EventTarget | null },
   mode: string,
+  profile = "hermex",
 ): ReaderAction | null {
   if (mode === "off" || isTypingTarget(e.target as HTMLElement | null)) return null
   if (e.metaKey || e.ctrlKey || e.altKey) return null
-  const extended = mode === "extended" ? EXTENDED_KEYS[e.key] : undefined
-  return BASIC_KEYS[e.key] ?? extended ?? null
+  const basic = profile === "vim" ? VIM_BASIC_KEYS : BASIC_KEYS
+  const extended = mode === "extended" ? extendedKeysFor(profile)[e.key] : undefined
+  return basic[e.key] ?? extended ?? null
 }
 
 // toDatetimeLocal converts an RFC3339 instant to the "YYYY-MM-DDTHH:mm" value a

@@ -41,12 +41,14 @@ import {
   HardDrive,
   MailMinus,
   Zap,
+  UserX,
   type LucideIcon,
 } from "lucide-react"
 import { SnoozePopover } from "@/components/snooze-popover"
+import { SENDER_MACRO_ACTIONS, SenderMacroDialog } from "@/components/sender-macro-dialog"
 import { CannedResponsePicker, type SaveTemplateMeta } from "@/components/canned-response-picker"
 import { matchShortcutTrigger, renderCannedResponse } from "@/utils/cannedResponses"
-import type { QuickStep, TemplateEntry } from "@/utils/api"
+import type { QuickStep, SenderMacroAction, TemplateEntry } from "@/utils/api"
 import { Button } from "@/components/ui/button"
 import { useConfirm } from "@/components/confirm-dialog"
 import { RawTextDialog, type RawTextKind } from "@/components/raw-text-dialog"
@@ -116,7 +118,8 @@ import { hasIdentity as hasBrowserSmime } from "@/utils/smimeIdentity"
 import * as openpgpStore from "@/utils/openpgp"
 import { hasBrowserOpenPGP } from "@/utils/openpgpIdentity"
 import { formatAbsolute, withTz, formatWhen } from "@/utils/date"
-import { getShortcutMode } from "@/utils/shortcutMode"
+import { getShortcutMode, getShortcutProfile } from "@/utils/shortcutMode"
+import { splitAddress } from "@/utils/address"
 import { useAuth } from "@/contexts/AuthContext"
 import { useMailbox } from "@/contexts/MailboxContext"
 import { useBusyGate } from "@/hooks/useBusyGate"
@@ -1008,9 +1011,25 @@ function useMessageActions(email: EmailDetail | null, setEmail: (email: EmailDet
     navigate("/inbox")
   })
 
+  const handleArchive = () => run("inbox.failedToArchive", async (m) => {
+    await api.moveMail(m.id, "archive")
+    removeFromInbox([m.id])
+    toast.success(t("inbox.messageArchived", { count: "1" }))
+    navigate("/inbox")
+  })
+
+  const handleToggleStar = () => run("inbox.failedToUpdateStar", async (m) => {
+    const next = !m.flagged
+    await api.setFlag(m.id, "\\Flagged", next)
+    setEmail({ ...m, flagged: next })
+    patchInbox([m.id], { starred: next })
+  })
+
+  const handleBack = () => navigate(-1)
+
   return {
     handleDelete, handleRecall, handleRecover, handleSnooze, handleUnsnooze,
-    handleReply, handleReplyAll, handleForward, handleMarkUnread,
+    handleReply, handleReplyAll, handleForward, handleMarkUnread, handleArchive, handleToggleStar, handleBack,
     handleFollowup, addLabel, removeLabel, exportEML, exportMSG, exportICS, handleMove, handleCopy,
     handleMoveToOnlineArchive, handleSetRetention, handleReportPhishing, handleReportSpam, handleReportNotSpam, copyAddr, copyAddrs,
   }
@@ -1021,7 +1040,7 @@ type MessageActions = ReturnType<typeof useMessageActions>
 // useReaderShortcuts binds the reading-view shortcuts, gated by the shortcut
 // mode: r/a (reply/reply-all) are basic; F/#/U (forward/delete/mark-unread) are
 // extended. Ignored while typing, and fully off when the mode is "off".
-function useReaderShortcuts(actions: MessageActions) {
+function useReaderShortcuts(actions: MessageActions, onSenderCleanup: () => void) {
   useEffect(() => {
     const handlers: Record<ReaderAction, () => void> = {
       reply: actions.handleReply,
@@ -1029,9 +1048,13 @@ function useReaderShortcuts(actions: MessageActions) {
       forward: actions.handleForward,
       delete: () => void actions.handleDelete(),
       markUnread: () => void actions.handleMarkUnread(),
+      archive: () => void actions.handleArchive(),
+      star: () => void actions.handleToggleStar(),
+      back: actions.handleBack,
+      senderCleanup: onSenderCleanup,
     }
     const onKey = (e: KeyboardEvent) => {
-      const action = readerShortcut(e, getShortcutMode())
+      const action = readerShortcut(e, getShortcutMode(), getShortcutProfile())
       if (!action) return
       e.preventDefault()
       handlers[action]()
@@ -1056,7 +1079,13 @@ export function EmailDetailPage({ id: propId, embedded }: { id?: string; embedde
   const reply = useInlineReply(email)
   const [itemDataOpen, setItemDataOpen] = useState(false)
   const [galleryOpen, setGalleryOpen] = useState(false)
-  useReaderShortcuts(actions)
+  const [macroAction, setMacroAction] = useState<SenderMacroAction | null>(null)
+  const navigate = useNavigate()
+  const senderEmail = email ? splitAddress(email.from || "").email.trim().toLowerCase() : ""
+  const openSenderMacro = (act: SenderMacroAction = "archive_block_unsubscribe") => {
+    if (senderEmail && senderEmail.includes("@")) setMacroAction(act)
+  }
+  useReaderShortcuts(actions, () => openSenderMacro())
 
   if (message.loading) return <div className="space-y-4"><LoadingSpinner /></div>
   if (!email) return <div className="space-y-4"><MessageNotFound /></div>
@@ -1092,6 +1121,7 @@ export function EmailDetailPage({ id: propId, embedded }: { id?: string; embedde
           hasInvite={invite !== null}
           onItemData={() => setItemDataOpen((v) => !v)}
           onOpenGallery={() => setGalleryOpen(true)}
+          onSenderMacro={senderEmail.includes("@") ? openSenderMacro : undefined}
         />
       </div>
       <div
@@ -1149,6 +1179,16 @@ export function EmailDetailPage({ id: propId, embedded }: { id?: string; embedde
         {itemDataOpen && <ItemDataPanel email={email} onClose={() => setItemDataOpen(false)} />}
       </div>
       <AttachmentGalleryDrawer open={galleryOpen} onOpenChange={setGalleryOpen} mailId={email.id} />
+      <SenderMacroDialog
+        open={macroAction !== null}
+        onOpenChange={(open) => { if (!open) setMacroAction(null) }}
+        senderEmail={senderEmail}
+        messageId={email.id}
+        initialAction={macroAction ?? "archive_block_unsubscribe"}
+        onCompleted={(res) => {
+          if (res.unsubscribeStatus !== "manual_required" && !embedded) navigate("/inbox")
+        }}
+      />
     </div>
   )
 }
@@ -1306,13 +1346,34 @@ function QuickStepsMenu({ emailId }: { emailId: string }) {
 
 // SecondaryActions is the toolbar's right group: follow-up, mark unread, move,
 // copy, export, item data, print, source, headers and delete.
-function SecondaryActions({ email, actions, prefs, hasInvite, onItemData, onOpenGallery }: {
+function SenderMacroMenu({ onPick }: { onPick: (action: SenderMacroAction) => void }) {
+  const { t } = useI18n()
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="icon" title={t("senderMacro.menuTrigger")}>
+          <UserX className="h-5 w-5" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {SENDER_MACRO_ACTIONS.map((action) => (
+          <DropdownMenuItem key={action} onClick={() => onPick(action)}>
+            {t(`senderMacro.actions.${action}`)}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+function SecondaryActions({ email, actions, prefs, hasInvite, onItemData, onOpenGallery, onSenderMacro }: {
   email: EmailDetail
   actions: MessageActions
   prefs: ReaderPrefs
   hasInvite: boolean
   onItemData: () => void
   onOpenGallery: () => void
+  onSenderMacro?: (action: SenderMacroAction) => void
 }) {
   const { t } = useI18n()
   // The kind outlives the closing, so the dialog keeps its title while it animates out.
@@ -1347,6 +1408,9 @@ function SecondaryActions({ email, actions, prefs, hasInvite, onItemData, onOpen
       />
       <FollowupMenu email={email} onFollowup={actions.handleFollowup} />
       <QuickStepsMenu emailId={email.id} />
+      {onSenderMacro && email.folder !== "sent" && email.folder !== "drafts" && (
+        <SenderMacroMenu onPick={onSenderMacro} />
+      )}
       <IconAction title={t("common.markUnread")} onClick={actions.handleMarkUnread}>
         <Mail className="h-5 w-5" />
       </IconAction>

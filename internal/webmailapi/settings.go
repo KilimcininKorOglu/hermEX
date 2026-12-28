@@ -221,16 +221,17 @@ type appearanceSettingsJSON struct {
 	ShowUnreadCounter bool   `json:"showUnreadCounter"`
 	UnreadBorder      bool   `json:"unreadBorder"`
 	HideWidgetPanel   bool   `json:"hideWidgetPanel"`
-	StartupFolder     string `json:"startupFolder"` // "" or a known folder slug like "inbox"/"today"/"calendar"
-	AutoCc            string `json:"autoCc"`        // comma-separated addresses auto-added to Cc on every send
-	ShortcutMode      string `json:"shortcutMode"`  // "off" | "basic" | "extended" keyboard-shortcut level
-	IconSet           string `json:"iconSet"`       // "breeze" | "classic" icon style
-	ShowItemData      bool   `json:"showItemData"`  // developer tool: show the raw item-data button on a message
-	FilePreview       bool   `json:"filePreview"`   // inline attachment preview (PDF + images) on a message
-	PdfZoom           string `json:"pdfZoom"`       // "auto" | "page-actual" | "page-width" inline-PDF zoom
-	InboxNavMode      string `json:"inboxNavMode"`  // "pagination" | "infinite" message-list navigation
-	InboxPageSize     int    `json:"inboxPageSize"` // rows per page/block (10..200)
-	SmartDarkMail     *bool  `json:"smartDarkMail"` // intelligent dark-mode HTML email color adaptation (default true)
+	StartupFolder     string `json:"startupFolder"`   // "" or a known folder slug like "inbox"/"today"/"calendar"
+	AutoCc            string `json:"autoCc"`          // comma-separated addresses auto-added to Cc on every send
+	ShortcutMode      string `json:"shortcutMode"`    // "off" | "basic" | "extended" keyboard-shortcut level
+	ShortcutProfile   string `json:"shortcutProfile"` // "hermex" | "gmail" | "outlook" | "vim" keybinding profile
+	IconSet           string `json:"iconSet"`         // "breeze" | "classic" icon style
+	ShowItemData      bool   `json:"showItemData"`    // developer tool: show the raw item-data button on a message
+	FilePreview       bool   `json:"filePreview"`     // inline attachment preview (PDF + images) on a message
+	PdfZoom           string `json:"pdfZoom"`         // "auto" | "page-actual" | "page-width" inline-PDF zoom
+	InboxNavMode      string `json:"inboxNavMode"`    // "pagination" | "infinite" message-list navigation
+	InboxPageSize     int    `json:"inboxPageSize"`   // rows per page/block (10..200)
+	SmartDarkMail     *bool  `json:"smartDarkMail"`   // intelligent dark-mode HTML email color adaptation (default true)
 
 	MailListColumns *mailListColumnsJSON `json:"mailListColumns"` // per-user message-list column visibility
 }
@@ -266,7 +267,7 @@ func defaultMailListColumns() mailListColumnsJSON {
 // defaulting to system theme, browser language, ISO date, 24h time, and a
 // first-then-last name order when none are stored.
 func readAppearanceSettings(m map[string]json.RawMessage) appearanceSettingsJSON {
-	a := appearanceSettingsJSON{Theme: "system", Language: "system", DateFormat: "iso", TimeFormat: "24", NameDisplay: "firstlast", ShortcutMode: "extended", IconSet: "breeze", FilePreview: true, PdfZoom: "page-width", InboxNavMode: "pagination", InboxPageSize: defaultInboxPageSize}
+	a := appearanceSettingsJSON{Theme: "system", Language: "system", DateFormat: "iso", TimeFormat: "24", NameDisplay: "firstlast", ShortcutMode: "extended", ShortcutProfile: "hermex", IconSet: "breeze", FilePreview: true, PdfZoom: "page-width", InboxNavMode: "pagination", InboxPageSize: defaultInboxPageSize}
 	readSetting(m, "webmailAppearanceSettings", &a)
 	return clampAppearance(a)
 }
@@ -282,6 +283,7 @@ func clampAppearance(a appearanceSettingsJSON) appearanceSettingsJSON {
 	a.TimeFormat = oneOf(a.TimeFormat, "24", "12", "24")
 	a.NameDisplay = oneOf(a.NameDisplay, "firstlast", "firstlast", "lastfirst")
 	a.ShortcutMode = oneOf(a.ShortcutMode, "extended", "off", "basic", "extended")
+	a.ShortcutProfile = oneOf(a.ShortcutProfile, "hermex", "hermex", "gmail", "outlook", "vim")
 	a.IconSet = oneOf(a.IconSet, "breeze", "breeze", "classic")
 	a.PdfZoom = oneOf(a.PdfZoom, "page-width", "auto", "page-actual", "page-width")
 	a.InboxNavMode = oneOf(a.InboxNavMode, "pagination", "infinite", "pagination")
@@ -359,6 +361,9 @@ func (s *Server) handlePutAppearanceSettings(w http.ResponseWriter, r *http.Requ
 		a.StartupFolder = in.StartupFolder
 		a.AutoCc = in.AutoCc
 		a.ShortcutMode = in.ShortcutMode
+		if in.ShortcutProfile != "" {
+			a.ShortcutProfile = in.ShortcutProfile
+		}
 		a.IconSet = in.IconSet
 		a.ShowItemData = in.ShowItemData
 		a.FilePreview = in.FilePreview

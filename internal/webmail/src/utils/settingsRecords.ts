@@ -21,6 +21,7 @@ export function defaultAppearance(): AppearanceRecord {
     startupFolder: "",
     autoCc: "",
     shortcutMode: "extended",
+    shortcutProfile: "hermex",
     iconSet: "breeze",
     showItemData: false,
     filePreview: true,

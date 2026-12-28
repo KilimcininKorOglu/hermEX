@@ -3,7 +3,7 @@ import { toast } from "sonner"
 import { useTheme } from "@/components/theme-provider"
 import { useI18n } from "@/hooks/useI18n"
 import api, { type CalendarSettings } from "@/utils/api"
-import { setShortcutMode, type ShortcutMode } from "@/utils/shortcutMode"
+import { setShortcutMode, setShortcutProfile, type ShortcutMode, type ShortcutProfile } from "@/utils/shortcutMode"
 import { applyIconSet } from "@/utils/iconSet"
 import { setMailColumns } from "@/utils/mailListColumns"
 import { applyUnreadBorder, applySmartDarkMail } from "@/utils/displayPrefs"
@@ -28,8 +28,9 @@ type Theme = "light" | "dark" | "system"
 // mirrorAppearance applies a record outside React at once: the cookie mirrors
 // the key hooks and the inbox read, and the classes on <html>.
 function mirrorAppearance(rec: AppearanceRecord) {
-  // Mirror the shortcut mode to its cookie so the key hooks pick it up live.
+  // Mirror the shortcut mode and profile to cookies so key hooks pick them up live.
   setShortcutMode(rec.shortcutMode as ShortcutMode)
+  setShortcutProfile(rec.shortcutProfile as ShortcutProfile)
   // Apply the icon set to the document root immediately for a live preview.
   applyIconSet(rec.iconSet)
   // Mirror the message-list columns to their cookie so the inbox re-reads live.

@@ -1341,6 +1341,7 @@ export interface AppearanceSettings {
   startupFolder: string
   autoCc: string
   shortcutMode: string // "off" | "basic" | "extended" keyboard-shortcut level
+  shortcutProfile?: string // "hermex" | "gmail" | "outlook" | "vim" keybinding profile
   iconSet: string // "breeze" | "classic" icon style
   showItemData: boolean // developer tool: show the raw item-data button on a message
   filePreview: boolean // inline attachment preview (PDF + images) on a message
@@ -3910,6 +3911,10 @@ class API {
     return this.post<SubscriptionBulkResult>('/subscriptions/bulk-action', req)
   }
 
+  async runSenderMacro(req: SenderMacroRequest): Promise<SenderMacroResponse> {
+    return this.post<SenderMacroResponse>('/mail/sender-macro', req)
+  }
+
   // Disposable Masked Emails
   async getMaskedEmails(params?: {
     q?: string
@@ -5609,6 +5614,38 @@ export interface MobileConfigDownloadParams {
   components?: string[]
   auth?: 'auto' | 'password' | 'oauth2'
   platform?: 'ios' | 'macos'
+}
+
+export type SenderMacroAction =
+  | 'archive_all'
+  | 'archive_block'
+  | 'archive_unsubscribe'
+  | 'archive_block_unsubscribe'
+  | 'delete_block'
+
+export interface SenderMacroRequest {
+  senderEmail: string
+  messageId?: string
+  action: SenderMacroAction
+  dryRun?: boolean
+}
+
+export interface SenderMacroResponse {
+  ok: boolean
+  dryRun: boolean
+  action: SenderMacroAction
+  senderEmail: string
+  matchedCount: number
+  capped?: boolean
+  archivedCount?: number
+  deletedCount?: number
+  senderBlocked?: boolean
+  blockSupported?: boolean
+  hasUnsubscribe: boolean
+  unsubscribeStatus?: string
+  unsubscribeMethod?: string
+  unsubscribeWebUrl?: string
+  affectedFolders: string[]
 }
 
 function withOwnerQuery(path: string, owner?: string): string {

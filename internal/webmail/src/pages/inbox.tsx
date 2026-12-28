@@ -24,8 +24,10 @@ import {
   PanelRight,
   AlarmClock,
   HardDrive,
+  UserX,
 } from "lucide-react"
 import { SnoozePopover } from "@/components/snooze-popover"
+import { SenderMacroDialog } from "@/components/sender-macro-dialog"
 import { WelcomeBanner } from "@/components/welcome-banner"
 import { EmailDetailPage } from "@/pages/email-detail"
 import { useI18n } from "@/hooks/useI18n"
@@ -33,7 +35,9 @@ import { formatAbsolute } from "@/utils/date"
 import { deleteCookie, getCookie, setCookie } from "@/utils/cookies"
 import { useAuth } from "@/contexts/AuthContext"
 import { WELCOME_COOKIE } from "@/components/prefs-sync"
-import { emptyListKey, formatSenderDisplay, formatSize, listKeysActive, nextListIndex, rowTone, type ViewMode } from "@/utils/inboxList"
+import { emptyListKey, formatSenderDisplay, formatSize, listKeysActive, listShortcutAction, rowTone, type ViewMode } from "@/utils/inboxList"
+import { getShortcutMode, getShortcutProfile } from "@/utils/shortcutMode"
+import { splitAddress } from "@/utils/address"
 import { getMailColumns } from "@/utils/mailListColumns"
 import type { MailListColumns } from "@/utils/api"
 import { cn } from "@/lib/utils"
@@ -130,6 +134,7 @@ interface EmailRowProps {
   onArchive: () => void
   onSnooze: (isoUntil: string) => Promise<void>
   onDelete: () => void
+  onSenderMacro?: () => void
 }
 
 type TFunc = (key: string, params?: Record<string, string>) => string
@@ -258,6 +263,7 @@ function RowMenu({
   onToggleStar,
   onArchive,
   onDelete,
+  onSenderMacro,
 }: {
   starred: boolean
   t: TFunc
@@ -265,6 +271,7 @@ function RowMenu({
   onToggleStar: (e: React.MouseEvent) => void
   onArchive: () => void
   onDelete: () => void
+  onSenderMacro?: () => void
 }) {
   return (
     <DropdownMenu>
@@ -291,6 +298,12 @@ function RowMenu({
           <Archive className="mr-2 h-4 w-4" />
           {t("common.archive")}
         </DropdownMenuItem>
+        {onSenderMacro && (
+          <DropdownMenuItem onClick={stopThen(onSenderMacro)}>
+            <UserX className="mr-2 h-4 w-4" />
+            {t("senderMacro.menuTrigger")}
+          </DropdownMenuItem>
+        )}
         <DropdownMenuSeparator />
         <DropdownMenuItem className="text-destructive" onClick={stopThen(onDelete)}>
           <Trash2 className="mr-2 h-4 w-4" />
@@ -320,6 +333,7 @@ export function EmailRow({
   onArchive,
   onSnooze,
   onDelete,
+  onSenderMacro,
 }: EmailRowProps) {
   // A completed follow-up flag is not tinted, because the point of the tint is
   // what still needs doing.
@@ -398,6 +412,7 @@ export function EmailRow({
             onToggleStar={onToggleStar}
             onArchive={onArchive}
             onDelete={onDelete}
+            onSenderMacro={onSenderMacro}
           />
         </div>
       </div>
@@ -408,25 +423,78 @@ export function EmailRow({
 // useListKeys binds j/k list navigation: j → next email, k → previous, Enter →
 // open. Ignored while typing in an input/textarea so ordinary text entry never
 // hijacks the keys.
-function useListKeys(emails: Email[], selectedId: string | null, select: (id: string) => void) {
+interface ListKeyHandlers {
+  onArchive: (id: string) => void
+  onDelete: (id: string) => void
+  onMarkRead: (id: string) => void
+  onMarkUnread: (id: string) => void
+  onToggleStar: (id: string) => void
+  onToggleSelect: (id: string) => void
+  onSenderCleanup: (email: Email) => void
+}
+
+function useListKeys(emails: Email[], selectedId: string | null, select: (id: string) => void, handlers: ListKeyHandlers) {
   const navigate = useNavigate()
+  const chordRef = useRef<string | null>(null)
+  const timerRef = useRef<number | null>(null)
+  const handlersRef = useRef(handlers)
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (!listKeysActive(e) || emails.length === 0) return
-      const idx = selectedId ? emails.findIndex((em) => em.id === selectedId) : -1
-      const next = nextListIndex(e.key, idx, emails.length)
-      if (next !== null) {
-        e.preventDefault()
-        select(emails[next].id)
-        return
-      }
-      if (e.key === "Enter" && selectedId) {
-        e.preventDefault()
-        navigate(`/email/${selectedId}`)
+    handlersRef.current = handlers
+  })
+
+  useEffect(() => {
+    const clearChord = () => {
+      chordRef.current = null
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current)
+        timerRef.current = null
       }
     }
+    const onKey = (e: KeyboardEvent) => {
+      if (!listKeysActive(e) || emails.length === 0) return
+      const act = listShortcutAction(e.key, getShortcutMode(), getShortcutProfile(), chordRef.current)
+      if (!act) {
+        clearChord()
+        return
+      }
+      if (act.type === "chord") {
+        e.preventDefault()
+        clearChord()
+        chordRef.current = act.chord
+        timerRef.current = window.setTimeout(clearChord, 1000)
+        return
+      }
+      clearChord()
+      const idx = selectedId ? emails.findIndex((em) => em.id === selectedId) : -1
+      const active = idx >= 0 ? emails[idx] : emails[0]
+      if (act.type === "next" || act.type === "prev" || act.type === "top" || act.type === "bottom") {
+        e.preventDefault()
+        const targetIdx = act.type === "top"
+          ? 0
+          : act.type === "bottom"
+            ? emails.length - 1
+            : act.type === "next"
+              ? (idx < 0 ? 0 : Math.min(idx + 1, emails.length - 1))
+              : (idx < 0 ? 0 : Math.max(idx - 1, 0))
+        select(emails[targetIdx].id)
+        return
+      }
+      if (!active) return
+      e.preventDefault()
+      if (act.type === "open") navigate(`/email/${active.id}`)
+      else if (act.type === "select") handlersRef.current.onToggleSelect(active.id)
+      else if (act.type === "archive") handlersRef.current.onArchive(active.id)
+      else if (act.type === "delete") handlersRef.current.onDelete(active.id)
+      else if (act.type === "markRead") handlersRef.current.onMarkRead(active.id)
+      else if (act.type === "markUnread") handlersRef.current.onMarkUnread(active.id)
+      else if (act.type === "star") handlersRef.current.onToggleStar(active.id)
+      else if (act.type === "senderCleanup") handlersRef.current.onSenderCleanup(active)
+    }
     window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
+    return () => {
+      window.removeEventListener("keydown", onKey)
+      clearChord()
+    }
   }, [emails, selectedId, navigate, select])
 }
 
@@ -911,6 +979,7 @@ export function InboxPage({ folder = "inbox" }: InboxPageProps) {
     return () => document.removeEventListener("mail-columns-changed", onCols)
   }, [])
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [macroTarget, setMacroTarget] = useState<{ senderEmail: string; messageId?: string } | null>(null)
   const setPreview = (p: "none" | "right") => {
     setPreviewPane(p)
     setCookie("hermex-preview-pane", p)
@@ -970,7 +1039,44 @@ export function InboxPage({ folder = "inbox" }: InboxPageProps) {
   // inboxEmails is already the server page for the current folder/filter/sort.
   const emails: Email[] = useMemo(() => inboxEmails.map(toEmail), [inboxEmails])
 
-  useListKeys(emails, selectedId, setSelectedId)
+  const openSenderMacro = (email: Email) => {
+    const senderEmail = (email.fromEmail.includes("@") ? email.fromEmail : splitAddress(email.from || "").email).trim().toLowerCase()
+    if (!senderEmail || !senderEmail.includes("@")) return
+    setMacroTarget({ senderEmail, messageId: email.id })
+  }
+
+  const toggleStarById = async (id: string) => {
+    const email = emails.find((em) => em.id === id)
+    if (!email) return
+    const next = !email.starred
+    try {
+      await api.setFlag(id, "\\Flagged", next)
+      patchInbox([id], { starred: next })
+    } catch (err) {
+      console.error("Failed to update star:", err)
+      toast.error(t("inbox.failedToUpdateStar"))
+    }
+  }
+
+  const markReadById = async (id: string, read: boolean) => {
+    try {
+      await api.setFlag(id, "\\Seen", read)
+      patchInbox([id], { read })
+    } catch (err) {
+      console.error("Failed to update read flag:", err)
+      toast.error(read ? t("inbox.failedToMarkAsRead") : t("emailDetail.failedToMarkUnread"))
+    }
+  }
+
+  useListKeys(emails, selectedId, setSelectedId, {
+    onArchive: (id) => void archiveEmails([id]),
+    onDelete: (id) => void deleteEmails([id]),
+    onMarkRead: (id) => void markReadById(id, true),
+    onMarkUnread: (id) => void markReadById(id, false),
+    onToggleStar: (id) => void toggleStarById(id),
+    onToggleSelect: (id) => sel.toggle(id),
+    onSenderCleanup: openSenderMacro,
+  })
 
   const threadGroups = useThreadGroups(viewType)
 
@@ -1140,8 +1246,24 @@ export function InboxPage({ folder = "inbox" }: InboxPageProps) {
       onArchive={() => archiveEmails([email.id])}
       onSnooze={(iso) => snoozeEmails([email.id], iso)}
       onDelete={() => deleteEmails([email.id])}
+      onSenderMacro={() => openSenderMacro(email)}
     />
   )
+
+  const selectedSenders = useMemo(() => {
+    const seen = new Set<string>()
+    const out: { senderEmail: string; messageId: string }[] = []
+    for (const id of sel.ids) {
+      const em = emails.find((item) => item.id === id)
+      if (!em) continue
+      const addr = (em.fromEmail.includes("@") ? em.fromEmail : splitAddress(em.from || "").email).trim().toLowerCase()
+      if (addr && addr.includes("@") && !seen.has(addr)) {
+        seen.add(addr)
+        out.push({ senderEmail: addr, messageId: em.id })
+      }
+    }
+    return out
+  }, [sel.ids, emails])
 
   return (
     <div className="space-y-4">
@@ -1165,6 +1287,29 @@ export function InboxPage({ folder = "inbox" }: InboxPageProps) {
                   </Button>
                 }
               />
+              {selectedSenders.length === 1 && (
+                <Button variant="outline" size="sm" onClick={() => setMacroTarget(selectedSenders[0])}>
+                  <UserX className="h-4 w-4 mr-1" />
+                  {t("senderMacro.menuTrigger")}
+                </Button>
+              )}
+              {selectedSenders.length > 1 && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="outline" size="sm">
+                      <UserX className="h-4 w-4 mr-1" />
+                      {t("senderMacro.menuTrigger")}
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start">
+                    {selectedSenders.map((entry) => (
+                      <DropdownMenuItem key={entry.senderEmail} onClick={() => setMacroTarget(entry)}>
+                        {entry.senderEmail}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
             </div>
           ) : (
             <FolderActions
@@ -1249,6 +1394,16 @@ export function InboxPage({ folder = "inbox" }: InboxPageProps) {
         </div>
         {previewPane === "right" && <PreviewPane selectedId={selectedId} t={t} />}
       </div>
+      <SenderMacroDialog
+        open={macroTarget !== null}
+        onOpenChange={(open) => { if (!open) setMacroTarget(null) }}
+        senderEmail={macroTarget?.senderEmail ?? ""}
+        messageId={macroTarget?.messageId}
+        onCompleted={() => {
+          sel.clear()
+          void refreshInbox()
+        }}
+      />
     </div>
   )
 }

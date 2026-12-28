@@ -1,5 +1,5 @@
 import { cn } from "@/lib/utils"
-import { getShortcutMode } from "@/utils/shortcutMode"
+import { getShortcutMode, type ShortcutMode, type ShortcutProfile } from "@/utils/shortcutMode"
 
 export type ViewMode = "list" | "compact"
 
@@ -49,12 +49,84 @@ export function listKeysActive(e: KeyboardEvent): boolean {
   return !(e.metaKey || e.ctrlKey || e.altKey)
 }
 
+export type ListShortcutAction =
+  | { type: "next" | "prev" | "top" | "bottom" | "open" | "select" | "archive" | "delete" | "markRead" | "markUnread" | "star" | "senderCleanup" }
+  | { type: "chord"; chord: "g" | "d" | "e" }
+
 // nextListIndex returns the row a j/k (or arrow) key moves the selection to,
 // or null for any other key. With no selection both keys pick the first row.
 export function nextListIndex(key: string, idx: number, count: number): number | null {
   if (key === "j" || key === "ArrowDown") return idx < 0 ? 0 : Math.min(idx + 1, count - 1)
   if (key === "k" || key === "ArrowUp") return idx < 0 ? 0 : Math.max(idx - 1, 0)
   return null
+}
+
+function listChordAction(profile: ShortcutProfile, chord: string | null, key: string): ListShortcutAction | null {
+  if (profile !== "vim" || !chord) return null
+  if (chord === "g" && key === "g") return { type: "top" }
+  if (chord === "d" && key === "d") return { type: "delete" }
+  if (chord === "e" && key === "a") return { type: "archive" }
+  return null
+}
+
+function profileExtendedListAction(profile: ShortcutProfile, key: string): ListShortcutAction | null {
+  if (key === "B") return { type: "senderCleanup" }
+  if (profile === "gmail") {
+    if (key === "e") return { type: "archive" }
+    if (key === "#") return { type: "delete" }
+    if (key === "s") return { type: "star" }
+    if (key === "x") return { type: "select" }
+    if (key === "I") return { type: "markRead" }
+    if (key === "U") return { type: "markUnread" }
+    return null
+  }
+  if (profile === "outlook") {
+    if (key === "e") return { type: "archive" }
+    if (key === "Delete" || key === "Backspace") return { type: "delete" }
+    if (key === "s") return { type: "star" }
+    if (key === "x") return { type: "select" }
+    if (key === "q") return { type: "markRead" }
+    if (key === "u") return { type: "markUnread" }
+    return null
+  }
+  if (profile === "vim") {
+    if (key === "d") return { type: "chord", chord: "d" }
+    if (key === "e") return { type: "chord", chord: "e" }
+    if (key === "g") return { type: "chord", chord: "g" }
+    if (key === "G") return { type: "bottom" }
+    if (key === "E") return { type: "archive" }
+    if (key === "x") return { type: "delete" }
+    if (key === "m") return { type: "star" }
+    if (key === "v" || key === " ") return { type: "select" }
+    if (key === "I") return { type: "markRead" }
+    if (key === "u") return { type: "markUnread" }
+    return null
+  }
+  if (key === "#") return { type: "delete" }
+  if (key === "u" || key === "U") return { type: "markUnread" }
+  return null
+}
+
+// listShortcutAction maps a key press to a message-list action using mode,
+// active profile, and any pending two-key chord.
+export function listShortcutAction(
+  key: string,
+  mode: ShortcutMode,
+  profile: ShortcutProfile = "hermex",
+  chord: string | null = null,
+): ListShortcutAction | null {
+  if (mode === "off") return null
+  if (mode === "extended") {
+    const ch = listChordAction(profile, chord, key)
+    if (ch) return ch
+  }
+  if (key === "j" || key === "ArrowDown") return { type: "next" }
+  if (key === "k" || key === "ArrowUp") return { type: "prev" }
+  if (key === "Enter") return { type: "open" }
+  if ((profile === "gmail" || profile === "vim") && key === "o") return { type: "open" }
+  if (profile === "vim" && key === "l") return { type: "open" }
+  if (mode !== "extended") return null
+  return profileExtendedListAction(profile, key)
 }
 
 // emptyListKey is the i18n key of the notice an empty message list shows.

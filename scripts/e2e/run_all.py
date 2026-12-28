@@ -75,6 +75,7 @@ ALL_SUITES = (
     "priority_relay_lanes",
     "caldav_tz_series_conflicts",
     "rule_builder",
+    "sender_macros_shortcuts",
 )
 
 ADMIN_REQUIRED_SUITES = frozenset({
@@ -232,6 +233,8 @@ def build_suite_cmd(suite: str, args: argparse.Namespace, e2e_dir: Path) -> list
         return base + [str(e2e_dir / BASE_USER_SUITES[suite]), "--base-url", args.base_url, "--user", args.user, "--password", args.password] + ins
     if suite == "rule_builder":
         return base + [str(e2e_dir / "rule_builder_test.py"), "--host", args.host, "--base-url", args.base_url, "--user", args.user, "--password", args.password] + ins
+    if suite == "sender_macros_shortcuts":
+        return base + [str(e2e_dir / "sender_macros_shortcuts_test.py"), "--host", args.host, "--base-url", args.base_url, "--user", args.user, "--password", args.password] + ins
     return build_admin_suite_cmd(suite, args, e2e_dir)
 
 

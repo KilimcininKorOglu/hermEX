@@ -6,7 +6,7 @@ import api, { type AppearanceSettings, type UserPrefs } from "@/utils/api"
 import { getCookie, setCookie } from "@/utils/cookies"
 import { describeError } from "@/utils/errorlog"
 import { SUPPORTED_LOCALES } from "@/utils/locale"
-import { setShortcutMode, type ShortcutMode } from "@/utils/shortcutMode"
+import { setShortcutMode, setShortcutProfile, type ShortcutMode, type ShortcutProfile } from "@/utils/shortcutMode"
 import { applyIconSet } from "@/utils/iconSet"
 import { setMailColumns } from "@/utils/mailListColumns"
 import { applyUnreadBorder, applySmartDarkMail } from "@/utils/displayPrefs"
@@ -18,6 +18,7 @@ export const WELCOME_COOKIE = "hermex-welcome-dismissed"
 // mode, the icon set, the message-list columns and the unread border.
 function mirrorAppearance(s: AppearanceSettings) {
   if (s.shortcutMode) setShortcutMode(s.shortcutMode as ShortcutMode)
+  if (s.shortcutProfile) setShortcutProfile(s.shortcutProfile as ShortcutProfile)
   if (s.iconSet) applyIconSet(s.iconSet)
   if (s.mailListColumns) setMailColumns(s.mailListColumns)
   applyUnreadBorder(s.unreadBorder)
