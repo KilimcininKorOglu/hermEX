@@ -177,6 +177,8 @@ def open_imap(host: str, port: int, user: str, password: str, insecure: bool, se
 
 
 def imap_flags_for_uid(conn: imaplib.IMAP4_SSL, uid: str) -> str:
+    # RFC 9051: refresh the selected mailbox snapshot before reading external flag changes.
+    conn.noop()
     typ, data = conn.uid("FETCH", uid, "(FLAGS)")
     if typ != "OK" or not data:
         return ""
