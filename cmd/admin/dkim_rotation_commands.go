@@ -23,7 +23,7 @@ var dkimRotationCommands = []command{
 	{
 		name:    "set-dkim-rotation-defaults",
 		args:    "[options]...",
-		note:    "configure global DKIM rotation defaults (--enabled, --interval-days, --grace-days, --key-type, --selector-prefix, --auto-publish-dns, --revoke-mode, --check-interval-min)",
+		note:    "configure global DKIM rotation defaults (--enabled, --interval-days, --grace-days, --key-type=rsa|ed25519|dual, --selector-prefix, --auto-publish-dns, --revoke-mode, --check-interval-min)",
 		minArgs: 1, maxArgs: 0,
 		run: runSetDKIMRotationDefaults,
 	},

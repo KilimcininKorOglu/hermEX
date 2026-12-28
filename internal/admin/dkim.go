@@ -8,6 +8,7 @@ import (
 
 	"hermex/internal/directory"
 	"hermex/internal/dkimsign"
+	"hermex/internal/logging"
 )
 
 // dkimSelector is the DKIM selector hermEX publishes under
@@ -25,39 +26,103 @@ const DefaultDKIMSelector = dkimSelector
 // the default output mode. The private key is never included. A failed read sets
 // DKIMError instead, because the panel would otherwise say the domain has no key and
 // offer to generate one, which replaces a published key and breaks signing.
+type dkimOutputEntry struct {
+	Selector   string
+	KeyType    string
+	RecordName string
+	Output     string
+}
+
+type dkimModeInput struct {
+	SigningMode string `json:"signing_mode"`
+}
+
 func (s *Server) dkimData(domain string) map[string]any {
-	data := map[string]any{"DKIMHasKey": false}
+	data := map[string]any{
+		"DKIMHasKey":      false,
+		"DKIMSigningMode": directory.DKIMSigningModeSingle,
+	}
 	keys, err := s.dir.ListDKIMKeys(domain)
 	if err != nil {
 		data["DKIMError"] = s.notice("dkim.unread", err)
 		return data
 	}
+	if mode, mErr := s.dir.GetDKIMSigningMode(domain); mErr == nil && mode != "" {
+		data["DKIMSigningMode"] = mode
+	}
 	if len(keys) > 0 {
-		data["DKIMHasKey"] = true
-		data["DKIMKeys"] = keys
-		var activeKey directory.DKIMKeyInfo
-		foundActive := false
-		for idx := range keys {
-			if keys[idx].Active {
-				activeKey = keys[idx]
-				foundActive = true
-				break
-			}
-		}
-		if !foundActive {
-			activeKey = keys[0]
-		}
-		recordName := activeKey.Selector + "._domainkey." + domain
-		data["DKIMSelector"] = activeKey.Selector
-		data["DKIMEnabled"] = activeKey.Enabled
-		data["DKIMPublicTXT"] = activeKey.PublicTXT
-		data["DKIMRecordName"] = recordName
-		data["DKIMOutputMode"] = dkimOutputRecord
-		data["DKIMOutput"] = dkimOutput(dkimOutputRecord, recordName, activeKey.PublicTXT)
-		data["DKIMPendingKeys"] = filterDKIMByStatus(keys, directory.DKIMStatusPendingDNS)
+		populateDKIMKeyData(data, domain, keys, dkimOutputRecord)
 	}
 	s.fillDomainDKIMRotationData(data, domain)
 	return data
+}
+
+func populateDKIMKeyData(data map[string]any, domain string, keys []directory.DKIMKeyInfo, mode string) {
+	data["DKIMHasKey"] = true
+	data["DKIMKeys"] = keys
+	activeKeys := activeDKIMKeys(keys)
+	primary := pickPrimaryDKIMKey(keys, activeKeys)
+	recordName := primary.Selector + "._domainkey." + domain
+	data["DKIMActiveKeys"] = activeKeys
+	data["DKIMSelector"] = primary.Selector
+	data["DKIMEnabled"] = anyDKIMEnabled(activeKeys, primary)
+	data["DKIMPublicTXT"] = primary.PublicTXT
+	data["DKIMRecordName"] = recordName
+	data["DKIMOutputMode"] = mode
+	data["DKIMOutput"] = dkimOutput(mode, recordName, primary.PublicTXT)
+	data["DKIMActiveOutputs"] = buildDKIMOutputs(domain, activeKeys, primary, mode)
+	data["DKIMPendingKeys"] = filterDKIMByStatus(keys, directory.DKIMStatusPendingDNS)
+}
+
+func activeDKIMKeys(keys []directory.DKIMKeyInfo) []directory.DKIMKeyInfo {
+	out := make([]directory.DKIMKeyInfo, 0, 2)
+	for i := range keys {
+		if keys[i].Active && keys[i].Status != directory.DKIMStatusRetired {
+			out = append(out, keys[i])
+		}
+	}
+	return out
+}
+
+func pickPrimaryDKIMKey(keys, activeKeys []directory.DKIMKeyInfo) directory.DKIMKeyInfo {
+	if len(activeKeys) > 0 {
+		return activeKeys[0]
+	}
+	return keys[0]
+}
+
+func anyDKIMEnabled(activeKeys []directory.DKIMKeyInfo, primary directory.DKIMKeyInfo) bool {
+	if len(activeKeys) == 0 {
+		return primary.Enabled
+	}
+	for i := range activeKeys {
+		if activeKeys[i].Enabled {
+			return true
+		}
+	}
+	return false
+}
+
+func buildDKIMOutputs(domain string, activeKeys []directory.DKIMKeyInfo, primary directory.DKIMKeyInfo, mode string) []dkimOutputEntry {
+	src := activeKeys
+	if len(src) == 0 {
+		src = []directory.DKIMKeyInfo{primary}
+	}
+	out := make([]dkimOutputEntry, 0, len(src))
+	for i := range src {
+		recName := src[i].Selector + "._domainkey." + domain
+		kt := src[i].KeyType
+		if kt == "" {
+			kt = dkimsign.KeyRSA
+		}
+		out = append(out, dkimOutputEntry{
+			Selector:   src[i].Selector,
+			KeyType:    kt,
+			RecordName: recName,
+			Output:     dkimOutput(mode, recName, src[i].PublicTXT),
+		})
+	}
+	return out
 }
 
 func filterDKIMByStatus(keys []directory.DKIMKeyInfo, status string) []directory.DKIMKeyInfo {
@@ -296,19 +361,77 @@ func (s *Server) handleUIDKIMOutput(w http.ResponseWriter, r *http.Request) {
 	}
 	data := s.dkimData(dd.Name)
 	mode := r.URL.Query().Get("mode")
-	recordNameVal, hasRec := data["DKIMRecordName"]
-	var recordName string
-	if hasRec && recordNameVal != nil {
-		recordName = recordNameVal.(string)
+	if keysRaw, ok := data["DKIMKeys"].([]directory.DKIMKeyInfo); ok && len(keysRaw) > 0 {
+		populateDKIMKeyData(data, dd.Name, keysRaw, mode)
 	}
-	publicTXTVal, hasTxt := data["DKIMPublicTXT"]
-	var publicTXT string
-	if hasTxt && publicTXTVal != nil {
-		publicTXT = publicTXTVal.(string)
-	}
-	data["DKIMOutputMode"] = mode
-	data["DKIMOutput"] = dkimOutput(mode, recordName, publicTXT)
 	s.render(w, r, "dkim-output", data)
+}
+
+func (s *Server) handleGetDomainDKIMMode(w http.ResponseWriter, r *http.Request) {
+	dd, ok := s.dkimDomainAPIRead(w, r)
+	if !ok {
+		return
+	}
+	mode, err := s.dir.GetDKIMSigningMode(dd.Name)
+	if err != nil {
+		s.fail(w, "could not read DKIM signing mode", err, http.StatusInternalServerError)
+		return
+	}
+	keys, kErr := s.dir.ListDKIMKeys(dd.Name)
+	if kErr != nil {
+		s.fail(w, "could not list DKIM keys", kErr, http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]any{
+		"domain":       dd.Name,
+		"signing_mode": mode,
+		"active_keys":  activeDKIMKeys(keys),
+	})
+}
+
+func (s *Server) handleSetDomainDKIMMode(w http.ResponseWriter, r *http.Request) {
+	dd, ok := s.dkimDomainAPIWrite(w, r)
+	if !ok {
+		return
+	}
+	var in dkimModeInput
+	if !readJSON(w, r, &in) {
+		return
+	}
+	mode := strings.ToLower(strings.TrimSpace(in.SigningMode))
+	if err := s.dir.SetDKIMSigningMode(dd.Name, mode); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	keys, kErr := s.dir.ListDKIMKeys(dd.Name)
+	if kErr != nil {
+		s.fail(w, "could not list DKIM keys", kErr, http.StatusInternalServerError)
+		return
+	}
+	s.auditAction(r, "domain_dkim.signing_mode.update", logging.Fields{"domain": dd.Name, "signing_mode": mode})
+	writeJSON(w, map[string]any{
+		"domain":       dd.Name,
+		"signing_mode": mode,
+		"active_keys":  activeDKIMKeys(keys),
+	})
+}
+
+func (s *Server) handleUIDKIMSigningMode(w http.ResponseWriter, r *http.Request) {
+	dd, ok := s.dkimDomainWrite(w, r)
+	if !ok {
+		return
+	}
+	mode := strings.ToLower(strings.TrimSpace(r.FormValue("signing_mode")))
+	if mode != directory.DKIMSigningModeSingle && mode != directory.DKIMSigningModeDual {
+		s.dkimPanel(w, r, dd, errorNotice("dkim.badSigningMode"))
+		return
+	}
+	if err := s.dir.SetDKIMSigningMode(dd.Name, mode); err != nil {
+		s.dkimPanel(w, r, dd, s.failNotice("dkim.modeSaveFailed", err))
+		return
+	}
+	s.auditSettingChangeReq(r, claimsOf(r).Login, "domain_dkim.signing_mode.update", logging.Fields{"domain": dd.Name, "signing_mode": mode})
+	s.dkimPanel(w, r, dd, okNotice("dkim.modeSaved"))
 }
 
 // handleUIDKIMActivate designates a selector as the active signing key for the domain.

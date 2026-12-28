@@ -1799,8 +1799,12 @@ func (f *fakeDir) SetDKIMKey(domain, selector string, privPEM []byte, publicTXT 
 		status = directory.DKIMStatusActive
 	}
 	f.dkimPrivKeys[dom+"|"+selector] = string(privPEM)
+	kt := "rsa"
+	if strings.Contains(strings.ToLower(publicTXT), "k=ed25519") {
+		kt = "ed25519"
+	}
 	f.upsertFakeDKIM(dom, directory.DKIMKeyInfo{
-		Selector: selector, PublicTXT: publicTXT, Active: active, Status: status, CreatedAt: time.Now().UnixMilli(),
+		Selector: selector, PublicTXT: publicTXT, Active: active, Status: status, KeyType: kt, CreatedAt: time.Now().UnixMilli(),
 	})
 	return nil
 }
@@ -1873,6 +1877,8 @@ func (f *fakeDir) SetActiveDKIMKey(domain, selector string) error {
 	f.dkimSelector = selector
 	f.dkimEnabled = true
 	dom := strings.ToLower(domain)
+	targetType := fakeDKIMKeyTypeOf(f.dkimKeys[dom], selector)
+	dual := f.isFakeDualDKIM(dom)
 	for i := range f.dkimKeys[dom] {
 		if f.dkimKeys[dom][i].Selector == selector {
 			if f.dkimKeys[dom][i].Status == directory.DKIMStatusRetired {
@@ -1881,7 +1887,7 @@ func (f *fakeDir) SetActiveDKIMKey(domain, selector string) error {
 			f.dkimKeys[dom][i].Active = true
 			f.dkimKeys[dom][i].Enabled = true
 			f.dkimKeys[dom][i].Status = directory.DKIMStatusActive
-		} else {
+		} else if !dual || fakeDKIMKeyType(f.dkimKeys[dom][i]) == targetType {
 			f.dkimKeys[dom][i].Active = false
 			if f.dkimKeys[dom][i].Status == directory.DKIMStatusActive {
 				f.dkimKeys[dom][i].Status = directory.DKIMStatusPendingDNS
@@ -1889,6 +1895,45 @@ func (f *fakeDir) SetActiveDKIMKey(domain, selector string) error {
 		}
 	}
 	return nil
+}
+func (f *fakeDir) GetDKIMSigningMode(domain string) (string, error) {
+	if f.isFakeDualDKIM(strings.ToLower(strings.TrimSpace(domain))) {
+		return directory.DKIMSigningModeDual, nil
+	}
+	return directory.DKIMSigningModeSingle, nil
+}
+func (f *fakeDir) SetDKIMSigningMode(domain, mode string) error {
+	m := strings.ToLower(strings.TrimSpace(mode))
+	if m != directory.DKIMSigningModeSingle && m != directory.DKIMSigningModeDual {
+		return errors.New("directory: invalid dkim signing_mode")
+	}
+	if f.dkimRotationPolicies == nil {
+		f.dkimRotationPolicies = map[string]directory.DKIMRotationPolicy{}
+	}
+	dom := strings.ToLower(strings.TrimSpace(domain))
+	cur := f.dkimRotationPolicies[dom]
+	cur.Domain = dom
+	cur.SigningMode = m
+	f.dkimRotationPolicies[dom] = cur
+	return nil
+}
+func (f *fakeDir) isFakeDualDKIM(dom string) bool {
+	eff, err := f.EffectiveDKIMRotationPolicy(dom)
+	return err == nil && eff.SigningMode == directory.DKIMSigningModeDual
+}
+func fakeDKIMKeyType(k directory.DKIMKeyInfo) string {
+	if k.KeyType == "ed25519" || strings.Contains(strings.ToLower(k.PublicTXT), "k=ed25519") {
+		return "ed25519"
+	}
+	return "rsa"
+}
+func fakeDKIMKeyTypeOf(keys []directory.DKIMKeyInfo, selector string) string {
+	for i := range keys {
+		if keys[i].Selector == selector {
+			return fakeDKIMKeyType(keys[i])
+		}
+	}
+	return "rsa"
 }
 func (f *fakeDir) DeleteDKIMKey(domain string) error {
 	f.dkimFound = false
@@ -1952,6 +1997,9 @@ func (f *fakeDir) SetDKIMRotationPolicy(p directory.DKIMRotationPolicy) error {
 	dom := strings.ToLower(p.Domain)
 	cur := f.dkimRotationPolicies[dom]
 	p.Domain = dom
+	if p.SigningMode == "" {
+		p.SigningMode = cur.SigningMode
+	}
 	p.LastRotatedAt = cur.LastRotatedAt
 	p.LastCheckedAt = cur.LastCheckedAt
 	p.LastError = cur.LastError
@@ -1974,12 +2022,16 @@ func (f *fakeDir) EffectiveDKIMRotationPolicy(domain string) (directory.Effectiv
 		return directory.EffectiveDKIMRotationPolicy{}, err
 	}
 	eff := directory.EffectiveDKIMRotationPolicy{
-		Domain: pol.Domain, Enabled: defs.Enabled, IntervalDays: defs.IntervalDays,
+		Domain: pol.Domain, SigningMode: pol.SigningMode, Enabled: defs.Enabled, IntervalDays: defs.IntervalDays,
 		GracePeriodDays: defs.GracePeriodDays, KeyType: defs.KeyType, SelectorPrefix: defs.SelectorPrefix,
 		AutoPublishDNS: defs.AutoPublishDNS, RevokeMode: defs.RevokeMode,
 		DNSProviderID: pol.DNSProviderID, LastRotatedAt: pol.LastRotatedAt, LastCheckedAt: pol.LastCheckedAt,
 		LastError: pol.LastError, HasOverride: found,
 	}
+	applyFakeDKIMPolicyOverrides(&eff, pol)
+	return eff, nil
+}
+func applyFakeDKIMPolicyOverrides(eff *directory.EffectiveDKIMRotationPolicy, pol directory.DKIMRotationPolicy) {
 	if pol.Enabled != nil {
 		eff.Enabled = *pol.Enabled
 	}
@@ -2001,7 +2053,12 @@ func (f *fakeDir) EffectiveDKIMRotationPolicy(domain string) (directory.Effectiv
 	if pol.RevokeMode != "" {
 		eff.RevokeMode = pol.RevokeMode
 	}
-	return eff, nil
+	if eff.SigningMode == "" {
+		eff.SigningMode = directory.DKIMSigningModeSingle
+		if eff.KeyType == directory.DKIMKeyTypeDual {
+			eff.SigningMode = directory.DKIMSigningModeDual
+		}
+	}
 }
 func (f *fakeDir) ListDKIMRotationPolicies() ([]directory.DKIMRotationPolicy, error) {
 	var out []directory.DKIMRotationPolicy
@@ -2056,6 +2113,8 @@ func (f *fakeDir) MarkDKIMKeyDNSVerified(domain, selector string, verifiedAtMs i
 func (f *fakeDir) PromoteDKIMKey(domain, selector string, graceDays int, nowMs int64) error {
 	dom := strings.ToLower(domain)
 	f.seedLegacyFakeDKIM(dom)
+	targetType := fakeDKIMKeyTypeOf(f.dkimKeys[dom], selector)
+	dual := f.isFakeDualDKIM(dom)
 	retireAt := nowMs + int64(graceDays)*86400*1000
 	found := false
 	for i := range f.dkimKeys[dom] {
@@ -2067,7 +2126,7 @@ func (f *fakeDir) PromoteDKIMKey(domain, selector string, graceDays int, nowMs i
 			k.Active, k.Enabled, k.Status, k.ActivatedAt = true, true, directory.DKIMStatusActive, nowMs
 			f.dkimSelector, f.dkimPublicTXT, f.dkimEnabled = k.Selector, k.PublicTXT, true
 			found = true
-		} else if k.Active || k.Status == directory.DKIMStatusActive {
+		} else if (!dual || fakeDKIMKeyType(*k) == targetType) && (k.Active || k.Status == directory.DKIMStatusActive) {
 			k.Active, k.Enabled, k.Status, k.RetireAfter = false, false, directory.DKIMStatusRetiring, retireAt
 			delete(f.dkimPrivKeys, dom+"|"+k.Selector)
 		}

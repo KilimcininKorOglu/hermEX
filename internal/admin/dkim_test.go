@@ -345,3 +345,32 @@ func TestDKIMKeyRotationEndpoints(t *testing.T) {
 	wantStatus(t, htmxPOST(t, ts, "/admin/ui/domains/1/dkim/hermex/activate", session, csrf, url.Values{}), http.StatusOK, "own activate")
 	wantStatus(t, htmxPOST(t, ts, "/admin/ui/domains/1/dkim/hermex/delete", session, csrf, url.Values{}), http.StatusOK, "own delete selector")
 }
+
+func TestDKIMDualSigningModeAPIUIAndRBAC(t *testing.T) {
+	d := dkimTestDir()
+	ts := adminServer(t, d)
+	sess, csrf := loginCookies(t, ts)
+
+	wantStatus(t, authedReq(t, ts, http.MethodPut, "/admin/domains/1/dkim/mode", sess, csrf, `{"signing_mode":"bogus"}`), http.StatusBadRequest, "reject invalid mode")
+	modeBody := wantBody(t, authedReq(t, ts, http.MethodPut, "/admin/domains/1/dkim/mode", sess, csrf, `{"signing_mode":"dual"}`), http.StatusOK, "set dual mode")
+	wantContains(t, modeBody, `"signing_mode":"dual"`, "mode response dual")
+
+	wantStatus(t, htmxPOST(t, ts, "/admin/ui/domains/1/dkim/generate", sess, csrf, url.Values{"selector": {"rsa1"}, "keytype": {"rsa"}}), http.StatusOK, "gen rsa1")
+	wantStatus(t, htmxPOST(t, ts, "/admin/ui/domains/1/dkim/generate", sess, csrf, url.Values{"selector": {"ed1"}, "keytype": {"ed25519"}}), http.StatusOK, "gen ed1")
+	wantStatus(t, htmxPOST(t, ts, "/admin/ui/domains/1/dkim/rsa1/activate", sess, csrf, url.Values{}), http.StatusOK, "activate rsa1")
+	panel := wantBody(t, htmxPOST(t, ts, "/admin/ui/domains/1/dkim/ed1/activate", sess, csrf, url.Values{}), http.StatusOK, "activate ed1")
+	wantContains(t, panel, "rsa1", "panel keeps rsa1")
+	wantContains(t, panel, "ed1", "panel shows ed1")
+
+	_, outHTML := dkimOutputFragment(t, ts, "/admin/ui/domains/1/dkim/output?mode=txt", sess)
+	wantContains(t, outHTML, "rsa1._domainkey.hermex.test", "output lists rsa selector")
+	wantContains(t, outHTML, "ed1._domainkey.hermex.test", "output lists ed25519 selector")
+
+	getMode := wantBody(t, authedGET(t, ts, "/admin/domains/1/dkim/mode", sess), http.StatusOK, "get dual mode")
+	wantContains(t, getMode, `"rsa1"`, "active keys include rsa1")
+	wantContains(t, getMode, `"ed1"`, "active keys include ed1")
+
+	d.roles = nil
+	d.perms = []directory.Permission{{Name: directory.PermDomainAdmin, Params: "2"}}
+	wantStatus(t, authedReq(t, ts, http.MethodPut, "/admin/domains/1/dkim/mode", sess, csrf, `{"signing_mode":"single"}`), http.StatusForbidden, "other domain mode write forbidden")
+}

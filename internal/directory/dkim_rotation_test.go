@@ -127,3 +127,62 @@ func TestDKIMLifecyclePromoteAndRetire(t *testing.T) {
 	mustNoErr(t, "read updated state", err)
 	wantEq(t, "last rotated recorded", eff.LastRotatedAt, nowMs)
 }
+
+func TestDKIMDualSigningModeActivationPromotionAndKeys(t *testing.T) {
+	d := setupDKIM(t)
+	if err := d.SetDKIMSigningMode("example.com", "bogus"); err == nil {
+		t.Fatal("expected invalid signing_mode rejection")
+	}
+	mustNoErr(t, "enable dual mode", d.SetDKIMSigningMode("example.com", DKIMSigningModeDual))
+	mode, err := d.GetDKIMSigningMode("example.com")
+	mustNoErr(t, "read signing mode", err)
+	wantEq(t, "signing mode", mode, DKIMSigningModeDual)
+
+	mustNoErr(t, "initial rsa", d.SetDKIMKey("example.com", "rsa1", []byte("RSA1"), "v=DKIM1; k=rsa; p=R1"))
+	mustNoErr(t, "enable rsa", d.SetDKIMEnabled("example.com", true))
+	mustNoErr(t, "stage ed1", d.StageDKIMKey("example.com", "ed1", "ed25519", []byte("ED1"), "v=DKIM1; k=ed25519; p=E1"))
+	mustNoErr(t, "activate ed1", d.SetActiveDKIMKey("example.com", "ed1"))
+
+	keys, err := d.DKIMKeys("example.com")
+	mustNoErr(t, "dual DKIMKeys", err)
+	wantEq(t, "dual key count", len(keys), 2)
+	wantEq(t, "first key ed25519", keys[0].KeyType, "ed25519")
+	wantEq(t, "second key rsa", keys[1].KeyType, "rsa")
+
+	// Updating rotation interval without signing_mode must preserve dual mode.
+	interval := 60
+	mustNoErr(t, "update rotation interval", d.SetDKIMRotationPolicy(DKIMRotationPolicy{Domain: "example.com", IntervalDays: &interval}))
+	modeAfter, mErr := d.GetDKIMSigningMode("example.com")
+	mustNoErr(t, "read signing mode after policy update", mErr)
+	wantEq(t, "preserved dual mode", modeAfter, DKIMSigningModeDual)
+
+	// Promoting rsa2 must retire rsa1 while leaving ed1 active.
+	nowMs := time.Unix(1790000000, 0).UnixMilli()
+	mustNoErr(t, "stage rsa2", d.StageDKIMKey("example.com", "rsa2", "rsa", []byte("RSA2"), "v=DKIM1; k=rsa; p=R2"))
+	mustNoErr(t, "promote rsa2", d.PromoteDKIMKey("example.com", "rsa2", 14, nowMs))
+	assertDualSelectorsAfterPromote(t, d, "ed1", "rsa2", "rsa1")
+
+	// Single-key DKIMKey prefers RSA when both are active.
+	_, singleSel, found, kErr := d.DKIMKey("example.com")
+	mustNoErr(t, "single DKIMKey", kErr)
+	wantEq(t, "single found", found, true)
+	wantEq(t, "single prefers rsa", singleSel, "rsa2")
+}
+
+func assertDualSelectorsAfterPromote(t *testing.T, d *SQLDirectory, wantEd, wantRSA, wantRetiring string) {
+	t.Helper()
+	keys, err := d.DKIMKeys("example.com")
+	mustNoErr(t, "DKIMKeys after promote", err)
+	wantEq(t, "active count after promote", len(keys), 2)
+	wantEq(t, "ed selector kept", keys[0].Selector, wantEd)
+	wantEq(t, "rsa selector promoted", keys[1].Selector, wantRSA)
+	all, lErr := d.ListDKIMKeys("example.com")
+	mustNoErr(t, "ListDKIMKeys", lErr)
+	for i := range all {
+		if all[i].Selector == wantRetiring {
+			wantEq(t, "old rsa retiring", all[i].Status, DKIMStatusRetiring)
+			return
+		}
+	}
+	t.Fatalf("expected retiring selector %q in %+v", wantRetiring, all)
+}

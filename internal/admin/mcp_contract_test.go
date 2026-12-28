@@ -1553,9 +1553,11 @@ func (e *contractEnv) runACMEDNSWebhookTestContract() {
 
 func (e *contractEnv) runDKIMRotationContracts() {
 	e.t.Helper()
+	e.callOK("show_dkim_mode", map[string]any{"domain": "contract.test"})
+	e.callOK("set_dkim_mode", map[string]any{"domain": "contract.test", "signing_mode": "dual"})
 	e.callOK("show_dkim_rotation_defaults", nil)
 	e.callOK("set_dkim_rotation_defaults", map[string]any{
-		"enabled": true, "interval_days": 60, "grace_period_days": 14,
+		"enabled": true, "interval_days": 60, "grace_period_days": 14, "key_type": "dual",
 	})
 	e.callOK("show_dkim_rotation", map[string]any{"domain": "contract.test"})
 	e.callOK("set_dkim_rotation", map[string]any{
@@ -1563,14 +1565,17 @@ func (e *contractEnv) runDKIMRotationContracts() {
 	})
 	rotRaw := e.callOK("rotate_dkim", map[string]any{"domain": "contract.test"})
 	var rotOut struct {
-		StagedSelector string `json:"staged_selector"`
+		StagedSelector  string   `json:"staged_selector"`
+		StagedSelectors []string `json:"staged_selectors"`
 	}
-	if err := json.Unmarshal([]byte(rotRaw), &rotOut); err != nil || rotOut.StagedSelector == "" {
-		e.t.Fatalf("rotate_dkim did not return staged_selector: %s (err=%v)", rotRaw, err)
+	if err := json.Unmarshal([]byte(rotRaw), &rotOut); err != nil || rotOut.StagedSelector == "" || len(rotOut.StagedSelectors) != 2 {
+		e.t.Fatalf("rotate_dkim did not return 2 dual staged_selectors: %s (err=%v)", rotRaw, err)
 	}
-	e.callOK("retire_dkim", map[string]any{"domain": "contract.test", "selector": rotOut.StagedSelector})
+	for _, sel := range rotOut.StagedSelectors {
+		e.callOK("retire_dkim", map[string]any{"domain": "contract.test", "selector": sel})
+	}
 	e.callOK("set_dkim_rotation", map[string]any{"domain": "contract.test", "reset": true})
-	e.callOK("set_dkim_rotation_defaults", map[string]any{"enabled": false, "interval_days": 90})
+	e.callOK("set_dkim_rotation_defaults", map[string]any{"enabled": false, "interval_days": 90, "key_type": "rsa"})
 }
 
 type contractModExecutor struct {

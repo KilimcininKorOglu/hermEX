@@ -31,10 +31,13 @@ type Store interface {
 type ReconcileOutcome struct {
 	Domain          string   `json:"domain"`
 	StagedSelector  string   `json:"staged_selector,omitempty"`
+	StagedSelectors []string `json:"staged_selectors,omitempty"`
 	PromotedSelect  string   `json:"promoted_selector,omitempty"`
+	PromotedSelects []string `json:"promoted_selectors,omitempty"`
 	RetiredSelects  []string `json:"retired_selectors,omitempty"`
 	AutoPublished   bool     `json:"auto_published,omitempty"`
 	AwaitingDNS     string   `json:"awaiting_dns_selector,omitempty"`
+	AwaitingDNSList []string `json:"awaiting_dns_selectors,omitempty"`
 	CheckedAtMillis int64    `json:"checked_at"`
 }
 
@@ -120,6 +123,9 @@ func (e *Engine) ReconcileDomain(ctx context.Context, domain string, forceStage 
 	if err := e.processPendingKeys(ctx, dom, keys, pol, prov, hasProv, nowMs, &out); err != nil {
 		e.recordState(dom, 0, nowMs, err.Error())
 		return out, err
+	}
+	if refreshed, rErr := e.Dir.ListDKIMKeys(dom); rErr == nil {
+		keys = refreshed
 	}
 	if err := e.maybeStageNextKey(ctx, dom, keys, pol, prov, hasProv, now, forceStage, &out); err != nil {
 		e.recordState(dom, 0, nowMs, err.Error())
@@ -235,31 +241,74 @@ func (e *Engine) processPendingKeys(
 	nowMs int64,
 	out *ReconcileOutcome,
 ) error {
+	isDual := isDualRotationPolicy(pol)
 	for i := range keys {
 		k := keys[i]
 		if k.Status != directory.DKIMStatusPendingDNS || k.Active {
 			continue
 		}
-		if err := e.ensurePublished(ctx, domain, &k, hasProv, prov); err != nil {
+		if err := e.processOnePendingKey(ctx, domain, &k, pol, prov, hasProv, nowMs, out); err != nil {
 			return err
 		}
-		recs, lErr := e.lookupTXT(ctx, k.Selector+"._domainkey."+domain)
-		if lErr != nil || !VerifyPublishedDKIMTXT(recs, k.PublicTXT) {
-			out.AwaitingDNS = k.Selector
+		if !isDual {
 			return nil
 		}
-		if err := e.Dir.MarkDKIMKeyDNSVerified(domain, k.Selector, nowMs); err != nil {
-			return err
-		}
-		if err := e.Dir.PromoteDKIMKey(domain, k.Selector, pol.GracePeriodDays, nowMs); err != nil {
-			return err
-		}
-		out.PromotedSelect = k.Selector
-		out.AwaitingDNS = ""
-		e.info("dkim_rotation.promoted", logging.Fields{"domain": domain, "selector": k.Selector})
-		return nil
 	}
 	return nil
+}
+
+func (e *Engine) processOnePendingKey(
+	ctx context.Context,
+	domain string,
+	k *directory.DKIMKeyInfo,
+	pol directory.EffectiveDKIMRotationPolicy,
+	prov directory.ACMEDNSProvider,
+	hasProv bool,
+	nowMs int64,
+	out *ReconcileOutcome,
+) error {
+	if err := e.ensurePublished(ctx, domain, k, hasProv, prov); err != nil {
+		return err
+	}
+	recs, lErr := e.lookupTXT(ctx, k.Selector+"._domainkey."+domain)
+	if lErr != nil || !VerifyPublishedDKIMTXT(recs, k.PublicTXT) {
+		recordAwaiting(out, k.Selector)
+		return nil
+	}
+	if err := e.Dir.MarkDKIMKeyDNSVerified(domain, k.Selector, nowMs); err != nil {
+		return err
+	}
+	if err := e.Dir.PromoteDKIMKey(domain, k.Selector, pol.GracePeriodDays, nowMs); err != nil {
+		return err
+	}
+	recordPromoted(out, k.Selector)
+	e.info("dkim_rotation.promoted", logging.Fields{"domain": domain, "selector": k.Selector})
+	return nil
+}
+
+func recordAwaiting(out *ReconcileOutcome, selector string) {
+	if out.AwaitingDNS == "" {
+		out.AwaitingDNS = selector
+	}
+	out.AwaitingDNSList = append(out.AwaitingDNSList, selector)
+}
+
+func recordPromoted(out *ReconcileOutcome, selector string) {
+	if out.PromotedSelect == "" {
+		out.PromotedSelect = selector
+	}
+	out.PromotedSelects = append(out.PromotedSelects, selector)
+	if out.AwaitingDNS == selector {
+		out.AwaitingDNS = ""
+	}
+}
+
+func recordStaged(out *ReconcileOutcome, selector string) {
+	if out.StagedSelector == "" {
+		out.StagedSelector = selector
+	}
+	out.StagedSelectors = append(out.StagedSelectors, selector)
+	recordAwaiting(out, selector)
 }
 
 func (e *Engine) ensurePublished(ctx context.Context, domain string, k *directory.DKIMKeyInfo, hasProv bool, prov directory.ACMEDNSProvider) error {
@@ -284,26 +333,67 @@ func (e *Engine) maybeStageNextKey(
 	forceStage bool,
 	out *ReconcileOutcome,
 ) error {
-	if hasPendingKey(keys) || out.PromotedSelect != "" {
-		return nil
+	if !isDualRotationPolicy(pol) {
+		if hasPendingKey(keys) || out.PromotedSelect != "" {
+			return nil
+		}
+		if !forceStage && (!pol.Enabled || !isRotationDue(pol, keys, now)) {
+			return nil
+		}
+		sel := NextSelector(pol.SelectorPrefix, keys, now)
+		return e.stageOneKey(ctx, domain, sel, pol.KeyType, prov, hasProv, out)
 	}
-	if !forceStage && (!pol.Enabled || !isRotationDue(pol, keys, now)) {
-		return nil
+	return e.maybeStageDualKeys(ctx, domain, keys, pol, prov, hasProv, now, forceStage, out)
+}
+
+func (e *Engine) maybeStageDualKeys(
+	ctx context.Context,
+	domain string,
+	keys []directory.DKIMKeyInfo,
+	pol directory.EffectiveDKIMRotationPolicy,
+	prov directory.ACMEDNSProvider,
+	hasProv bool,
+	now time.Time,
+	forceStage bool,
+	out *ReconcileOutcome,
+) error {
+	promotedTypes := promotedKeyTypes(keys, out.PromotedSelects)
+	tracked := append([]directory.DKIMKeyInfo(nil), keys...)
+	for _, kt := range []string{dkimsign.KeyRSA, dkimsign.KeyEd25519} {
+		if hasPendingKeyType(tracked, kt) || promotedTypes[kt] {
+			continue
+		}
+		if !forceStage && (!pol.Enabled || !isRotationDueForKeyType(pol, tracked, kt, now)) {
+			continue
+		}
+		sel := NextSelectorForKeyType(pol.SelectorPrefix, kt, tracked, now)
+		if err := e.stageOneKey(ctx, domain, sel, kt, prov, hasProv, out); err != nil {
+			return err
+		}
+		tracked = append(tracked, directory.DKIMKeyInfo{Selector: sel, KeyType: kt, Status: directory.DKIMStatusPendingDNS})
 	}
-	sel := NextSelector(pol.SelectorPrefix, keys, now)
-	privPEM, pubTXT, err := e.generateKey(pol.KeyType)
+	return nil
+}
+
+func (e *Engine) stageOneKey(
+	ctx context.Context,
+	domain, sel, keyType string,
+	prov directory.ACMEDNSProvider,
+	hasProv bool,
+	out *ReconcileOutcome,
+) error {
+	privPEM, pubTXT, err := e.generateKey(keyType)
 	if err != nil {
 		return err
 	}
-	if err := e.Dir.StageDKIMKey(domain, sel, pol.KeyType, privPEM, pubTXT); err != nil {
+	if err := e.Dir.StageDKIMKey(domain, sel, keyType, privPEM, pubTXT); err != nil {
 		return err
 	}
-	out.StagedSelector = sel
-	out.AwaitingDNS = sel
+	recordStaged(out, sel)
 	if err := e.publishStagedDKIM(ctx, domain, sel, pubTXT, prov, hasProv, out); err != nil {
 		return err
 	}
-	e.info("dkim_rotation.staged", logging.Fields{"domain": domain, "selector": sel, "auto_published": out.AutoPublished})
+	e.info("dkim_rotation.staged", logging.Fields{"domain": domain, "selector": sel, "key_type": keyType, "auto_published": out.AutoPublished})
 	return nil
 }
 
@@ -327,6 +417,10 @@ func (e *Engine) publishStagedDKIM(
 	return nil
 }
 
+func isDualRotationPolicy(pol directory.EffectiveDKIMRotationPolicy) bool {
+	return strings.EqualFold(strings.TrimSpace(pol.KeyType), directory.DKIMKeyTypeDual)
+}
+
 func hasPendingKey(keys []directory.DKIMKeyInfo) bool {
 	for i := range keys {
 		if keys[i].Status == directory.DKIMStatusPendingDNS && !keys[i].Active {
@@ -334,6 +428,35 @@ func hasPendingKey(keys []directory.DKIMKeyInfo) bool {
 		}
 	}
 	return false
+}
+
+func hasPendingKeyType(keys []directory.DKIMKeyInfo, keyType string) bool {
+	for i := range keys {
+		if keys[i].Status == directory.DKIMStatusPendingDNS && !keys[i].Active && normalizeKeyType(keys[i].KeyType) == keyType {
+			return true
+		}
+	}
+	return false
+}
+
+func promotedKeyTypes(keys []directory.DKIMKeyInfo, promoted []string) map[string]bool {
+	out := map[string]bool{}
+	for _, sel := range promoted {
+		for i := range keys {
+			if keys[i].Selector == sel {
+				out[normalizeKeyType(keys[i].KeyType)] = true
+			}
+		}
+	}
+	return out
+}
+
+func normalizeKeyType(raw string) string {
+	v := strings.ToLower(strings.TrimSpace(raw))
+	if v == dkimsign.KeyEd25519 {
+		return dkimsign.KeyEd25519
+	}
+	return dkimsign.KeyRSA
 }
 
 func isRotationDue(pol directory.EffectiveDKIMRotationPolicy, keys []directory.DKIMKeyInfo, now time.Time) bool {
@@ -350,6 +473,21 @@ func isRotationDue(pol directory.EffectiveDKIMRotationPolicy, keys []directory.D
 	}
 	if anchorMs == 0 {
 		return len(keys) == 0
+	}
+	return now.Sub(time.UnixMilli(anchorMs)) >= interval
+}
+
+func isRotationDueForKeyType(pol directory.EffectiveDKIMRotationPolicy, keys []directory.DKIMKeyInfo, keyType string, now time.Time) bool {
+	interval := time.Duration(pol.IntervalDays) * 24 * time.Hour
+	var anchorMs int64
+	for i := range keys {
+		if keys[i].Active && keys[i].Status == directory.DKIMStatusActive && normalizeKeyType(keys[i].KeyType) == keyType {
+			anchorMs = max(keys[i].ActivatedAt, keys[i].CreatedAt)
+			break
+		}
+	}
+	if anchorMs == 0 {
+		return true
 	}
 	return now.Sub(time.UnixMilli(anchorMs)) >= interval
 }

@@ -384,6 +384,8 @@ type Directory interface {
 	SetActiveDKIMKey(domain, selector string) error
 	GetDKIMKeyInfo(domain string) (directory.DKIMKeyInfo, bool, error)
 	ListDKIMKeys(domain string) ([]directory.DKIMKeyInfo, error)
+	GetDKIMSigningMode(domain string) (string, error)
+	SetDKIMSigningMode(domain, mode string) error
 	DeleteDKIMKey(domain string) error
 	DeleteDKIMKeySelector(domain, selector string) error
 	GetDKIMRotationDefaults() (directory.DKIMRotationDefaults, bool, error)
@@ -1884,7 +1886,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /admin/ui/domains/{domainID}/createdefaults", s.handleUISaveDomainDefaults)
 	mux.HandleFunc("POST /admin/ui/domains/{domainID}/dkim/generate", s.handleUIDKIMGenerate)
 	mux.HandleFunc("PUT /admin/ui/domains/{domainID}/dkim/enable", s.handleUIDKIMEnable)
+	mux.HandleFunc("POST /admin/ui/domains/{domainID}/dkim/mode", s.handleUIDKIMSigningMode)
 	mux.HandleFunc("POST /admin/ui/domains/{domainID}/dkim/delete", s.handleUIDKIMDelete)
+	mux.Handle("GET /admin/domains/{domainID}/dkim/mode", s.protect(http.HandlerFunc(s.handleGetDomainDKIMMode)))
+	mux.Handle("PUT /admin/domains/{domainID}/dkim/mode", s.protect(http.HandlerFunc(s.handleSetDomainDKIMMode)))
 	mux.HandleFunc("POST /admin/ui/domains/{domainID}/dkim/{selector}/activate", s.handleUIDKIMActivate)
 	mux.HandleFunc("POST /admin/ui/domains/{domainID}/dkim/{selector}/delete", s.handleUIDKIMDeleteSelector)
 	mux.HandleFunc("GET /admin/ui/domains/{domainID}/dkim/output", s.handleUIDKIMOutput)

@@ -510,6 +510,23 @@ func TestCheckDomainDNSWithPendingAndRetiringDKIM(t *testing.T) {
 	}
 }
 
+func TestCheckDomainDNSIncludesSecondActiveDKIM(t *testing.T) {
+	r := acmeResolver()
+	r.txt["rsa1._domainkey.acme.test"] = []string{"v=DKIM1; k=rsa; p=R1"}
+	r.txt["ed1._domainkey.acme.test"] = []string{"v=DKIM1; k=ed25519; p=E1"}
+	rep := checkDomainDNSWithOptions(context.Background(), r, "acme.test", "mail.acme.test", "rsa1", DomainCheckOptions{
+		ExtraDKIMKeys: []directory.DKIMKeyInfo{
+			{Selector: "rsa1", Status: directory.DKIMStatusActive, KeyType: "rsa", PublicTXT: "v=DKIM1; k=rsa; p=R1"},
+			{Selector: "ed1", Status: directory.DKIMStatusActive, KeyType: "ed25519", PublicTXT: "v=DKIM1; k=ed25519; p=E1"},
+		},
+	})
+	primary, pOK := reportItem(rep, "DKIM")
+	secondary, sOK := reportItem(rep, "DKIM (ed1)")
+	if !pOK || !primary.OK || !sOK || !secondary.OK {
+		t.Fatalf("expected both active DKIM checks OK, primary=%+v(%v) secondary=%+v(%v)", primary, pOK, secondary, sOK)
+	}
+}
+
 func TestCheckDomainDNSWithWildcardMX(t *testing.T) {
 	r := acmeResolver()
 	r.mx["_hermex-wildcard-probe.acme.test"] = []*net.MX{{Host: "mail.acme.test.", Pref: 10}}

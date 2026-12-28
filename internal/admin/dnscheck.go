@@ -640,6 +640,9 @@ func (c *dnsChecker) checkExtraDKIM(keys []directory.DKIMKeyInfo) {
 			continue
 		}
 		switch k.Status {
+		case directory.DKIMStatusActive:
+			qname := k.Selector + "._domainkey." + c.domain
+			c.txt("DKIM ("+k.Selector+")", qname, "v=DKIM1", "no v=DKIM1 TXT record at "+qname)
 		case directory.DKIMStatusPendingDNS:
 			c.checkPendingDKIM(k)
 		case directory.DKIMStatusRetiring:

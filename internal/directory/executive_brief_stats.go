@@ -328,9 +328,13 @@ func (d *SQLDirectory) queryBriefAuthTraffic(domainIDs []int64, startUnix, endUn
 func (d *SQLDirectory) seedBriefDomainList(domainIDs []int64, byID map[int64]*BriefDomainAuthTraffic) (err error) {
 	ph, args := buildIDPlaceholders(domainIDs)
 	rows, err := d.db.Query(
-		`SELECT d.id, d.domainname, COALESCE(k.selector, '')
+		`SELECT d.id, d.domainname, COALESCE((
+		   SELECT k.selector FROM dkim_keys k
+		    WHERE k.domain = d.domainname AND k.enabled = 1 AND k.active = 1
+		    ORDER BY CASE WHEN k.key_type = 'rsa' THEN 0 ELSE 1 END, k.created_at DESC
+		    LIMIT 1
+		 ), '')
 		 FROM domains d
-		 LEFT JOIN dkim_keys k ON k.domain = d.domainname AND k.enabled = 1 AND k.active = 1
 		 WHERE d.id IN (`+ph+`)`, args...,
 	)
 	if err != nil {

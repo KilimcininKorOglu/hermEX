@@ -159,12 +159,18 @@ type mcpDeleteDKIMIn struct {
 	Selector string `json:"selector,omitempty" jsonschema:"optional selector to delete; omit to delete all"`
 }
 
+type mcpSetDKIMModeIn struct {
+	Domain      string `json:"domain" jsonschema:"domain name or numeric ID"`
+	SigningMode string `json:"signing_mode" jsonschema:"single or dual (concurrent RSA + Ed25519)"`
+}
+
 type mcpSetDKIMRotationIn struct {
 	Domain          string `json:"domain" jsonschema:"domain name or numeric ID"`
+	SigningMode     string `json:"signing_mode,omitempty" jsonschema:"single or dual"`
 	Enabled         *bool  `json:"enabled,omitempty"`
 	IntervalDays    *int   `json:"interval_days,omitempty"`
 	GracePeriodDays *int   `json:"grace_period_days,omitempty"`
-	KeyType         string `json:"key_type,omitempty"`
+	KeyType         string `json:"key_type,omitempty" jsonschema:"rsa, ed25519, or dual"`
 	SelectorPrefix  string `json:"selector_prefix,omitempty"`
 	AutoPublishDNS  *bool  `json:"auto_publish_dns,omitempty"`
 	RevokeMode      string `json:"revoke_mode,omitempty"`
@@ -963,6 +969,16 @@ func (s *Server) registerDomainDKIMMutationTools(srv *mcp.Server, sess mcpSessio
 }
 
 func (s *Server) registerDomainDKIMRotationMCPTools(srv *mcp.Server, sess mcpSession) {
+	apiCallTool(s, srv, sess, tierDomainRead, false, "show_dkim_mode", "Show DKIM signing mode (single or dual) and active selectors for a domain",
+		func(in mcpDomainIn) (string, string, any, error) {
+			id, err := s.resolveDomainID(in.Domain)
+			return http.MethodGet, "/admin/domains/" + id + "/dkim/mode", nil, err
+		})
+	apiCallTool(s, srv, sess, tierDomainWrite, true, "set_dkim_mode", "Set DKIM signing mode to single or dual (concurrent RSA + Ed25519)",
+		func(in mcpSetDKIMModeIn) (string, string, any, error) {
+			id, err := s.resolveDomainID(in.Domain)
+			return http.MethodPut, "/admin/domains/" + id + "/dkim/mode", dkimModeInput{SigningMode: in.SigningMode}, err
+		})
 	apiCallTool(s, srv, sess, tierDomainRead, false, "show_dkim_rotation", "Show effective DKIM rotation policy and lifecycle keys for a domain",
 		func(in mcpDomainIn) (string, string, any, error) {
 			id, err := s.resolveDomainID(in.Domain)
@@ -978,7 +994,7 @@ func (s *Server) registerDomainDKIMRotationMCPTools(srv *mcp.Server, sess mcpSes
 				return http.MethodDelete, "/admin/domains/" + id + "/dkim/rotation", nil, nil
 			}
 			return http.MethodPut, "/admin/domains/" + id + "/dkim/rotation", dkimRotationPolicyInput{
-				Enabled: in.Enabled, IntervalDays: in.IntervalDays, GracePeriodDays: in.GracePeriodDays,
+				SigningMode: in.SigningMode, Enabled: in.Enabled, IntervalDays: in.IntervalDays, GracePeriodDays: in.GracePeriodDays,
 				KeyType: in.KeyType, SelectorPrefix: in.SelectorPrefix, AutoPublishDNS: in.AutoPublishDNS,
 				RevokeMode: in.RevokeMode, DNSProviderID: in.DNSProviderID,
 			}, nil

@@ -17,17 +17,17 @@ hermEX; modern SMTP aktarım güvenliğini, kriptografik marka doğrulamasını,
 
 ### Gelen ve Giden Güvenlik Yığını
 
-| Standart | Referans | hermEX Davranışı |
-|---|---|---|
-| **SPF** | RFC 7208 | HAProxy/nginx arkasında `PROXY protocol` desteğiyle gerçek istemci IP adresini `MAIL FROM` ve `HELO` alanlarına göre sınırlı DNS timeout'larıyla doğrular. |
-| **DKIM** | RFC 6376, RFC 8463 | Yetkili giden iletileri alan adı başına **RSA-2048** veya **Ed25519** çoklu selector anahtarlarıyla (`dkim_keys`, `key_secret` ile şifreli) imzalar; gelen imzaları doğrular. |
-| **DMARC** | RFC 7489 | Alan adı DMARC hizalamasını (`p=none`, `quarantine`, `reject`) uygular. `p=reject` allowlist kurallarının önündedir. Gelen `rua`/`ruf` raporlarını işler ve isteğe bağlı giden toplu rapor üretir (`set-dmarc-sending`). |
-| **ARC** | RFC 8617 | Yönlendirilen iletileri RSA tabanlı `ARC-Seal`, `ARC-Message-Signature` ve `ARC-Authentication-Results` ile mühürler. |
-| **SRS0** | Sender Rewriting Scheme | Kimlik doğrulamasız yönlendirmelerde zarf gönderenini HMAC ve `srs.MaxAge` ile yeniden yazar. |
-| **MTA-STS ve TLS-RPT** | RFC 8461, RFC 8460 | `/.well-known/mta-sts.txt` politikasını (`off`, `testing`, `none`, `enforce`) yayınlar, giden teslimatlarda karşı sunucuyu doğrular ve `POST /tlsrpt` ile `postmaster@` raporlarını kaydeder. |
-| **DANE TLSA** | RFC 6698, RFC 7672 | Domain için `dane_enabled` açıldığında `_25._tcp.<mx>` (`3 1 1 <sha256>`) kaydını tarif eder ve giden relay bağlantılarında DANE sertifika doğrulamasını uygular. |
-| **REQUIRETLS** | RFC 8689 | Submission ve giden relay'de ESMTP `REQUIRETLS` bayrağını korur; doğrulanmış TLS olmayan karşı sunuculara düşürmeyi reddeder. |
-| **PROXY Protocol** | v1 ve v2 | L4 proxy/HAProxy arkasında SPF, rate limit ve audit için gerçek kaynak IP bilgisini korur. |
+| Standart               | Referans                | hermEX Davranışı                                                                                                                                                                                                         |
+|------------------------|-------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **SPF**                | RFC 7208                | HAProxy/nginx arkasında `PROXY protocol` desteğiyle gerçek istemci IP adresini `MAIL FROM` ve `HELO` alanlarına göre sınırlı DNS timeout'larıyla doğrular.                                                               |
+| **DKIM**               | RFC 6376, RFC 8463      | Yetkili giden iletileri alan adı başına **RSA-2048**, **Ed25519** veya eşzamanlı **çift (RSA + Ed25519)** çoklu selector anahtarlarıyla (`dkim_keys`, `key_secret` ile şifreli) imzalar; gelen imzaları doğrular.        |
+| **DMARC**              | RFC 7489                | Alan adı DMARC hizalamasını (`p=none`, `quarantine`, `reject`) uygular. `p=reject` allowlist kurallarının önündedir. Gelen `rua`/`ruf` raporlarını işler ve isteğe bağlı giden toplu rapor üretir (`set-dmarc-sending`). |
+| **ARC**                | RFC 8617                | Yönlendirilen iletileri RSA tabanlı `ARC-Seal`, `ARC-Message-Signature` ve `ARC-Authentication-Results` ile mühürler.                                                                                                    |
+| **SRS0**               | Sender Rewriting Scheme | Kimlik doğrulamasız yönlendirmelerde zarf gönderenini HMAC ve `srs.MaxAge` ile yeniden yazar.                                                                                                                            |
+| **MTA-STS ve TLS-RPT** | RFC 8461, RFC 8460      | `/.well-known/mta-sts.txt` politikasını (`off`, `testing`, `none`, `enforce`) yayınlar, giden teslimatlarda karşı sunucuyu doğrular ve `POST /tlsrpt` ile `postmaster@` raporlarını kaydeder.                            |
+| **DANE TLSA**          | RFC 6698, RFC 7672      | Domain için `dane_enabled` açıldığında `_25._tcp.<mx>` (`3 1 1 <sha256>`) kaydını tarif eder ve giden relay bağlantılarında DANE sertifika doğrulamasını uygular.                                                        |
+| **REQUIRETLS**         | RFC 8689                | Submission ve giden relay'de ESMTP `REQUIRETLS` bayrağını korur; doğrulanmış TLS olmayan karşı sunuculara düşürmeyi reddeder.                                                                                            |
+| **PROXY Protocol**     | v1 ve v2                | L4 proxy/HAProxy arkasında SPF, rate limit ve audit için gerçek kaynak IP bilgisini korur.                                                                                                                               |
 
 ```bash
 # RSA veya Ed25519 DKIM selector üret ve etkinleştir
@@ -37,10 +37,24 @@ hermex-admin enable-dkim example.com sel2026
 hermex-admin activate-dkim example.com sel2026
 hermex-admin export-dkim example.com
 
+# Eşzamanlı RFC 8463 çift imzalama (RSA + Ed25519) aç
+hermex-admin set-dkim-mode example.com dual
+hermex-admin show-dkim-mode example.com
+
 # MTA-STS ve giden DMARC raporlaması
 hermex-admin set-mtasts enforce 86400 --confirm-enforce
 hermex-admin set-dmarc-sending --enabled=on
 ```
+
+### Çift DKIM İmzalama (RFC 8463 Ek A.3)
+
+RSA'dan Ed25519'a geçiş yapan domain'ler her giden iletiyi ayrı `selector` kullanarak her iki algoritmayla eşzamanlı imzalayabilir:
+
+- **Açık İmzalama Modu**: Bir domain'i Admin Panel DKIM bölümü, REST (`GET`/`PUT /admin/domains/{id}/dkim/mode`), CLI (`show-dkim-mode`, `set-dkim-mode`) veya MCP (`show_dkim_mode`, `set_dkim_mode`) üzerinden `single` (varsayılan) ve `dual` arasında geçirin. `dual` modda aktivasyon ve rotasyon yalnızca aynı algoritmadaki (`rsa` veya `ed25519`) eski anahtarları devre dışı bırakır veya emekliye ayırır.
+- **Bağımsız Başlık Sırası ve Fail-Open**: MTA, Webmail, DAV, JMAP ve IMAP giden postalarında `a=ed25519-sha256` imzası `a=rsa-sha256` üstünde yer alır ve iki imza da özgün ileti üzerinde bağımsız hesaplanır (RFC 8463 Ek A.3). Bir anahtar başarısız olursa hata loglanır ve diğer geçerli imza yine de eklenir.
+- **ARC Mühürleme**: Yönlendirme sırasındaki ARC imzalaması (`internal/mta/forward.go`) tek anahtarla çalışır; alıcı uyumluluğu için önce RSA seçilir, yoksa Ed25519 kullanılır.
+- **DNS Reçetesi ve Denetimi**: `dns-records`, Admin Panel DNS tablosu, DNS Sync ve `check-dns` tüm aktif selector'ları birlikte listeler ve canlı olarak doğrular.
+- **Zamanlanmış Çift Rotasyon**: Küresel veya domain politikasında `key_type=dual` seçildiğinde `<prefix>-rsa-YYYYMM` ve `<prefix>-ed25519-YYYYMM` selector'ları eşzamanlı hazırlanır, doğrulanır, yükseltilir ve emekliye ayrılır. Açıkça `signing_mode` belirlenmediyse `key_type=dual` otomatik olarak `dual` modunu etkinleştirir.
 
 ### Zamanlanmış DKIM Anahtar Rotasyonu (RFC 6376 / RFC 5863)
 
@@ -107,13 +121,13 @@ ClamAV (`clamd:3310`) geçici tarayıcı kesintilerinde postayı kaybetmemek iç
 
 Karantinadaki iletiler canlı posta kutularından izole edilir ve **Admin -> AV Quarantine** (`/admin/ui/avquarantine`) üzerinden yönetilir:
 
-| Yetenek | HTTP Endpoint | CLI (`hermex-admin`) | MCP Tool |
-|---|---|---|---|
+| Yetenek                                 | HTTP Endpoint                                                                                    | CLI (`hermex-admin`)                                                                | MCP Tool                                                                            |
+|-----------------------------------------|--------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------|
 | Listeleme / Ayarlar / Domain politikası | `GET /admin/av-quarantine`, `/admin/av-quarantine/settings`, `PUT /admin/domains/{id}/av-policy` | `show-av-quarantine-settings`, `set-av-quarantine-settings`, `set-domain-av-policy` | `show_av_quarantine_settings`, `set_av_quarantine_settings`, `set_domain_av_policy` |
-| Güvenli metadata ve metin önizleme | `GET /admin/av-quarantine/{id}` | `show-av-quarantine <id>` | `show_av_quarantine` |
-| Ham `.eml` veya şifreli ZIP indirme | `GET /admin/av-quarantine/{id}/download?format=zip\|eml&password=...` | `download-av-quarantine <id> <out> [--format=zip\|eml] [--password=P]` | `download_av_quarantine` |
-| Anti-loop başlıklarıyla serbest bırakma | `POST /admin/av-quarantine/{id}/release` | API / MCP üzerinden | `release_quarantine` |
-| Talebi reddetme / Kalıcı silme | `POST /admin/av-quarantine/{id}/deny-request`, `DELETE /admin/av-quarantine/{id}` | `deny-av-quarantine-request <id>`, `delete-av-quarantine <id>` | `deny_av_quarantine_request`, `delete_av_quarantine` |
+| Güvenli metadata ve metin önizleme      | `GET /admin/av-quarantine/{id}`                                                                  | `show-av-quarantine <id>`                                                           | `show_av_quarantine`                                                                |
+| Ham `.eml` veya şifreli ZIP indirme     | `GET /admin/av-quarantine/{id}/download?format=zip\|eml&password=...`                            | `download-av-quarantine <id> <out> [--format=zip\|eml] [--password=P]`              | `download_av_quarantine`                                                            |
+| Anti-loop başlıklarıyla serbest bırakma | `POST /admin/av-quarantine/{id}/release`                                                         | API / MCP üzerinden                                                                 | `release_quarantine`                                                                |
+| Talebi reddetme / Kalıcı silme          | `POST /admin/av-quarantine/{id}/deny-request`, `DELETE /admin/av-quarantine/{id}`                | `deny-av-quarantine-request <id>`, `delete-av-quarantine <id>`                      | `deny_av_quarantine_request`, `delete_av_quarantine`                                |
 
 Serbest bırakılan iletilere `X-Hermex-Quarantine-Released: id=<id>` ve `X-Forefront-Antispam-Report: SFV:SKQ;` başlıkları eklenir; böylece yeniden tarama döngüsü oluşmaz. İçerik inceleme, ZIP indirme, serbest bırakma ve silme yalnızca `SystemAdmin` ve `QuarantineOperator` rollerine açıktır (`SystemAdminRO` `403 Forbidden` alır).
 

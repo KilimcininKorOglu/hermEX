@@ -138,17 +138,28 @@ func (f *fakeRotateStore) MarkDKIMKeyDNSVerified(domain, selector string, verifi
 func (f *fakeRotateStore) PromoteDKIMKey(domain, selector string, graceDays int, nowMs int64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	dual := f.policies[domain].KeyType == directory.DKIMKeyTypeDual
+	targetType := fakeRotateKeyTypeOf(f.keys[domain], selector)
 	retireAt := nowMs + int64(graceDays)*86400*1000
 	for i := range f.keys[domain] {
 		k := &f.keys[domain][i]
 		if k.Selector == selector {
 			k.Active, k.Enabled, k.Status, k.ActivatedAt = true, true, directory.DKIMStatusActive, nowMs
-		} else if k.Active || k.Status == directory.DKIMStatusActive {
+		} else if (!dual || normalizeKeyType(k.KeyType) == targetType) && (k.Active || k.Status == directory.DKIMStatusActive) {
 			k.Active, k.Enabled, k.Status, k.RetireAfter = false, false, directory.DKIMStatusRetiring, retireAt
 			delete(f.privs, domain+"|"+k.Selector)
 		}
 	}
 	return nil
+}
+
+func fakeRotateKeyTypeOf(keys []directory.DKIMKeyInfo, selector string) string {
+	for i := range keys {
+		if keys[i].Selector == selector {
+			return normalizeKeyType(keys[i].KeyType)
+		}
+	}
+	return "rsa"
 }
 
 func (f *fakeRotateStore) RetireDKIMKey(domain, selector string, nowMs int64) error {
@@ -323,5 +334,33 @@ func TestLibDNSPublisherRejectsAcmeDNS(t *testing.T) {
 	}, "example.com", "hermex", "v=DKIM1; p=ABC")
 	if err == nil || !strings.Contains(err.Error(), "acmedns") {
 		t.Fatalf("expected acmedns rejection error, got %v", err)
+	}
+}
+
+func TestDualRotationStagesVerifiesAndPromotesBothAlgorithms(t *testing.T) {
+	now := time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)
+	store := newFakeRotateStore("dual.test")
+	provID := int64(9)
+	store.providers[provID] = directory.ACMEDNSProvider{ID: provID, Name: "cf", Provider: directory.ACMEDNSProviderCloudflare, Enabled: true}
+	store.policies["dual.test"] = directory.EffectiveDKIMRotationPolicy{
+		Domain: "dual.test", SigningMode: directory.DKIMSigningModeDual, Enabled: true,
+		IntervalDays: 90, GracePeriodDays: 14, KeyType: directory.DKIMKeyTypeDual,
+		SelectorPrefix: "mail", AutoPublishDNS: true, RevokeMode: directory.DKIMRevokeDelete,
+		DNSProviderID: &provID,
+	}
+	pub := newMemPublisher()
+	eng := &Engine{Dir: store, LookupTXT: pub.lookupTXT, Publisher: pub, GenerateKey: testGenerateKey, Now: func() time.Time { return now }}
+
+	out1 := mustReconcileOK(t, eng, "dual.test")
+	if len(out1.StagedSelectors) != 2 || out1.StagedSelectors[0] != "mail-rsa-202612" || out1.StagedSelectors[1] != "mail-ed25519-202612" {
+		t.Fatalf("dual stage selectors = %+v, want [mail-rsa-202612 mail-ed25519-202612]", out1.StagedSelectors)
+	}
+	out2 := mustReconcileOK(t, eng, "dual.test")
+	if len(out2.PromotedSelects) != 2 {
+		t.Fatalf("dual promote count = %d (%+v), want 2", len(out2.PromotedSelects), out2.PromotedSelects)
+	}
+	keys, err := store.ListDKIMKeys("dual.test")
+	if err != nil || len(keys) != 2 || !keys[0].Active || !keys[1].Active {
+		t.Fatalf("expected both RSA and Ed25519 keys active concurrently, got %+v (err=%v)", keys, err)
 	}
 }

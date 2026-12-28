@@ -43,6 +43,7 @@ type dkimRotationDefaultsInput struct {
 }
 
 type dkimRotationPolicyInput struct {
+	SigningMode     string `json:"signing_mode,omitempty"`
 	Enabled         *bool  `json:"enabled,omitempty"`
 	IntervalDays    *int   `json:"interval_days,omitempty"`
 	GracePeriodDays *int   `json:"grace_period_days,omitempty"`
@@ -251,6 +252,7 @@ func (s *Server) handleSetDomainDKIMRotation(w http.ResponseWriter, r *http.Requ
 	}
 	pol := directory.DKIMRotationPolicy{
 		Domain:          dd.Name,
+		SigningMode:     strings.TrimSpace(in.SigningMode),
 		Enabled:         in.Enabled,
 		IntervalDays:    in.IntervalDays,
 		GracePeriodDays: in.GracePeriodDays,

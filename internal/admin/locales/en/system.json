@@ -1357,6 +1357,7 @@
     "intervalDays": "Rotation interval (days, 7-3650)",
     "graceDays": "Grace period (days, 1-365)",
     "keyType": "Default algorithm",
+    "keyTypeDual": "Dual (RSA + Ed25519)",
     "selectorPrefix": "Selector prefix (produces <prefix>-YYYYMM)",
     "autoPublish": "Auto-publish DNS TXT records via matching DNS provider",
     "revokeMode": "Grace-period retirement mode",

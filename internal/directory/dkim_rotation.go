@@ -46,6 +46,7 @@ type DKIMRotationDefaults struct {
 // DKIMRotationPolicy holds per-domain overrides and live rotation state.
 type DKIMRotationPolicy struct {
 	Domain          string `json:"domain"`
+	SigningMode     string `json:"signing_mode,omitempty"`
 	Enabled         *bool  `json:"enabled,omitempty"`
 	IntervalDays    *int   `json:"interval_days,omitempty"`
 	GracePeriodDays *int   `json:"grace_period_days,omitempty"`
@@ -63,6 +64,7 @@ type DKIMRotationPolicy struct {
 // EffectiveDKIMRotationPolicy is the resolved policy for a domain combining defaults and overrides.
 type EffectiveDKIMRotationPolicy struct {
 	Domain          string `json:"domain"`
+	SigningMode     string `json:"signing_mode"`
 	Enabled         bool   `json:"enabled"`
 	IntervalDays    int    `json:"interval_days"`
 	GracePeriodDays int    `json:"grace_period_days"`
@@ -141,8 +143,19 @@ func validateDKIMRotationKeyType(raw string, fillDefault bool) (string, error) {
 		}
 		return "", nil
 	}
-	if v != "rsa" && v != "ed25519" {
+	if v != "rsa" && v != "ed25519" && v != DKIMKeyTypeDual {
 		return "", fmt.Errorf("directory: invalid dkim key_type %q", raw)
+	}
+	return v, nil
+}
+
+func validateDKIMSigningMode(raw string) (string, error) {
+	v := strings.ToLower(strings.TrimSpace(raw))
+	if v == "" {
+		return "", nil
+	}
+	if v != DKIMSigningModeSingle && v != DKIMSigningModeDual {
+		return "", fmt.Errorf("directory: invalid dkim signing_mode %q", raw)
 	}
 	return v, nil
 }
@@ -214,6 +227,9 @@ func validateDKIMPolicyBounds(pol DKIMRotationPolicy) error {
 
 func normalizeDKIMPolicyStrings(pol *DKIMRotationPolicy) error {
 	var err error
+	if pol.SigningMode, err = validateDKIMSigningMode(pol.SigningMode); err != nil {
+		return err
+	}
 	if pol.KeyType, err = validateDKIMRotationKeyType(pol.KeyType, false); err != nil {
 		return err
 	}
@@ -282,15 +298,16 @@ func (d *SQLDirectory) SetDKIMRotationDefaults(in DKIMRotationDefaults) error {
 func scanDKIMPolicyRow(scan func(...any) error) (DKIMRotationPolicy, error) {
 	var p DKIMRotationPolicy
 	var enabled, intervalDays, graceDays, autoPub, dnsProvID sql.NullInt64
-	var keyType, selPrefix, revokeMode sql.NullString
+	var signingMode, keyType, selPrefix, revokeMode sql.NullString
 	err := scan(
-		&p.Domain, &enabled, &intervalDays, &graceDays, &keyType, &selPrefix,
+		&p.Domain, &signingMode, &enabled, &intervalDays, &graceDays, &keyType, &selPrefix,
 		&autoPub, &revokeMode, &dnsProvID, &p.LastRotatedAt, &p.LastCheckedAt,
 		&p.LastError, &p.UpdatedAt,
 	)
 	if err != nil {
 		return DKIMRotationPolicy{}, err
 	}
+	p.SigningMode = strings.ToLower(strings.TrimSpace(signingMode.String))
 	p.Enabled = nullableBoolPtr(enabled)
 	p.IntervalDays = nullableIntPtr(intervalDays)
 	p.GracePeriodDays = nullableIntPtr(graceDays)
@@ -338,7 +355,7 @@ func nullableInt64Arg(v *int64) sql.NullInt64 {
 	return sql.NullInt64{Int64: *v, Valid: true}
 }
 
-const dkimPolicySelectCols = `domain, enabled, interval_days, grace_period_days, key_type, selector_prefix, auto_publish_dns, revoke_mode, dns_provider_id, last_rotated_at, last_checked_at, last_error, updated_at`
+const dkimPolicySelectCols = `domain, signing_mode, enabled, interval_days, grace_period_days, key_type, selector_prefix, auto_publish_dns, revoke_mode, dns_provider_id, last_rotated_at, last_checked_at, last_error, updated_at`
 
 // GetDKIMRotationPolicy reads the stored override and runtime state for a domain.
 func (d *SQLDirectory) GetDKIMRotationPolicy(domain string) (DKIMRotationPolicy, bool, error) {
@@ -393,15 +410,16 @@ func (d *SQLDirectory) SetDKIMRotationPolicy(in DKIMRotationPolicy) error {
 	nowMs := time.Now().UnixMilli()
 	_, err = d.db.Exec(
 		`INSERT INTO dkim_rotation_policies
-		   (domain, enabled, interval_days, grace_period_days, key_type, selector_prefix, auto_publish_dns, revoke_mode, dns_provider_id, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		   (domain, signing_mode, enabled, interval_days, grace_period_days, key_type, selector_prefix, auto_publish_dns, revoke_mode, dns_provider_id, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON DUPLICATE KEY UPDATE
+		   signing_mode = COALESCE(VALUES(signing_mode), signing_mode),
 		   enabled = VALUES(enabled), interval_days = VALUES(interval_days),
 		   grace_period_days = VALUES(grace_period_days), key_type = VALUES(key_type),
 		   selector_prefix = VALUES(selector_prefix), auto_publish_dns = VALUES(auto_publish_dns),
 		   revoke_mode = VALUES(revoke_mode), dns_provider_id = VALUES(dns_provider_id),
 		   updated_at = VALUES(updated_at)`,
-		norm.Domain, nullableBoolArg(norm.Enabled), nullableIntArg(norm.IntervalDays),
+		norm.Domain, nullableStringArg(norm.SigningMode), nullableBoolArg(norm.Enabled), nullableIntArg(norm.IntervalDays),
 		nullableIntArg(norm.GracePeriodDays), nullableStringArg(norm.KeyType),
 		nullableStringArg(norm.SelectorPrefix), nullableBoolArg(norm.AutoPublishDNS),
 		nullableStringArg(norm.RevokeMode), nullableInt64Arg(norm.DNSProviderID), nowMs,
@@ -449,16 +467,26 @@ func mergeDKIMRotationPolicy(pol DKIMRotationPolicy, hasRow bool, defs DKIMRotat
 		HasOverride:     hasRow && policyHasExplicitOverride(pol),
 	}
 	applyDKIMOverrides(&eff, pol)
+	if eff.SigningMode == "" {
+		if eff.KeyType == DKIMKeyTypeDual {
+			eff.SigningMode = DKIMSigningModeDual
+		} else {
+			eff.SigningMode = DKIMSigningModeSingle
+		}
+	}
 	return eff
 }
 
 func policyHasExplicitOverride(pol DKIMRotationPolicy) bool {
-	return pol.Enabled != nil || pol.IntervalDays != nil || pol.GracePeriodDays != nil ||
-		pol.KeyType != "" || pol.SelectorPrefix != "" || pol.AutoPublishDNS != nil ||
-		pol.RevokeMode != "" || pol.DNSProviderID != nil
+	return pol.SigningMode != "" || pol.Enabled != nil || pol.IntervalDays != nil ||
+		pol.GracePeriodDays != nil || pol.KeyType != "" || pol.SelectorPrefix != "" ||
+		pol.AutoPublishDNS != nil || pol.RevokeMode != "" || pol.DNSProviderID != nil
 }
 
 func applyDKIMOverrides(eff *EffectiveDKIMRotationPolicy, pol DKIMRotationPolicy) {
+	if pol.SigningMode != "" {
+		eff.SigningMode = pol.SigningMode
+	}
 	if pol.Enabled != nil {
 		eff.Enabled = *pol.Enabled
 	}
@@ -488,6 +516,9 @@ func (d *SQLDirectory) StageDKIMKey(domain, selector, keyType string, privPEM []
 	kt, err := validateDKIMRotationKeyType(keyType, true)
 	if err != nil {
 		return err
+	}
+	if kt == DKIMKeyTypeDual {
+		return errors.New("directory: staged dkim key_type must be rsa or ed25519")
 	}
 	sealed, err := d.wrapKey(wrapDKIM, string(privPEM))
 	if err != nil {
@@ -539,7 +570,8 @@ func (d *SQLDirectory) MarkDKIMKeyDNSVerified(domain, selector string, verifiedA
 }
 
 // PromoteDKIMKey atomically transitions signing to selector, clearing private keys on
-// superseded active keys and placing them into retiring grace period.
+// superseded active keys and placing them into retiring grace period. In dual mode,
+// only superseded keys with the same key_type are retired.
 func (d *SQLDirectory) PromoteDKIMKey(domain, selector string, graceDays int, nowMs int64) (err error) {
 	if graceDays < 1 {
 		graceDays = DefaultDKIMRotationGraceDays
@@ -553,16 +585,16 @@ func (d *SQLDirectory) PromoteDKIMKey(domain, selector string, graceDays int, no
 		return err
 	}
 	defer rollbackTx(tx, &err)
-	if err := ensurePromotableDKIMRow(tx, dom, selector); err != nil {
+	keyType, err := ensurePromotableDKIMRow(tx, dom, selector)
+	if err != nil {
+		return err
+	}
+	dual, err := isDualDKIMModeTx(tx, dom)
+	if err != nil {
 		return err
 	}
 	retireAfterMs := nowMs + int64(graceDays)*int64(24*time.Hour/time.Millisecond)
-	if _, err := tx.Exec(
-		`UPDATE dkim_keys
-		    SET active = 0, enabled = 0, status = ?, private_key = '', retire_after = ?
-		  WHERE domain = ? AND selector <> ? AND (active = 1 OR status = ?)`,
-		DKIMStatusRetiring, retireAfterMs, dom, selector, DKIMStatusActive,
-	); err != nil {
+	if err := retireSupersededDKIM(tx, dom, selector, keyType, retireAfterMs, dual); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(
@@ -576,19 +608,38 @@ func (d *SQLDirectory) PromoteDKIMKey(domain, selector string, graceDays int, no
 	return tx.Commit()
 }
 
-func ensurePromotableDKIMRow(tx *sql.Tx, domain, selector string) error {
-	var curStatus, priv string
-	err := tx.QueryRow(
-		`SELECT status, private_key FROM dkim_keys WHERE domain = ? AND selector = ? FOR UPDATE`,
-		domain, selector,
-	).Scan(&curStatus, &priv)
-	if err != nil {
+func retireSupersededDKIM(tx *sql.Tx, dom, selector, keyType string, retireAfterMs int64, dual bool) error {
+	if dual {
+		_, err := tx.Exec(
+			`UPDATE dkim_keys
+			    SET active = 0, enabled = 0, status = ?, private_key = '', retire_after = ?
+			  WHERE domain = ? AND selector <> ? AND key_type = ? AND (active = 1 OR status = ?)`,
+			DKIMStatusRetiring, retireAfterMs, dom, selector, keyType, DKIMStatusActive,
+		)
 		return err
 	}
-	if curStatus == DKIMStatusRetired || strings.TrimSpace(priv) == "" {
-		return fmt.Errorf("directory: cannot promote retired dkim selector %q", selector)
+	_, err := tx.Exec(
+		`UPDATE dkim_keys
+		    SET active = 0, enabled = 0, status = ?, private_key = '', retire_after = ?
+		  WHERE domain = ? AND selector <> ? AND (active = 1 OR status = ?)`,
+		DKIMStatusRetiring, retireAfterMs, dom, selector, DKIMStatusActive,
+	)
+	return err
+}
+
+func ensurePromotableDKIMRow(tx *sql.Tx, domain, selector string) (string, error) {
+	var curStatus, priv, kt, pub string
+	err := tx.QueryRow(
+		`SELECT status, private_key, key_type, public_txt FROM dkim_keys WHERE domain = ? AND selector = ? FOR UPDATE`,
+		domain, selector,
+	).Scan(&curStatus, &priv, &kt, &pub)
+	if err != nil {
+		return "", err
 	}
-	return nil
+	if curStatus == DKIMStatusRetired || strings.TrimSpace(priv) == "" {
+		return "", fmt.Errorf("directory: cannot promote retired dkim selector %q", selector)
+	}
+	return normalizeStoredDKIMKeyType(kt, pub), nil
 }
 
 // RetireDKIMKey marks a selector permanently retired and ensures its private key is empty.

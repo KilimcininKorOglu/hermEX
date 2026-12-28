@@ -35,6 +35,17 @@ func NextSelector(prefix string, existing []directory.DKIMKeyInfo, now time.Time
 	return trimSelector(base+"-"+ym, fmt.Sprintf("-%d", now.UTC().Unix()%100000))
 }
 
+// NextSelectorForKeyType produces an algorithm-tagged selector (<prefix>-<keyType>-YYYYMM)
+// for dual-signing rotation so concurrent RSA and Ed25519 keys never collide.
+func NextSelectorForKeyType(prefix, keyType string, existing []directory.DKIMKeyInfo, now time.Time) string {
+	base := normalizePrefix(prefix)
+	kt := strings.ToLower(strings.TrimSpace(keyType))
+	if kt == "" {
+		return NextSelector(base, existing, now)
+	}
+	return NextSelector(base+"-"+kt, existing, now)
+}
+
 func normalizePrefix(raw string) string {
 	p := strings.ToLower(strings.TrimSpace(raw))
 	if p == "" {

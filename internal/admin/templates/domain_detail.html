@@ -435,7 +435,15 @@
 {{template "notice" .DKIMNotice}}
 {{if .DKIMError}}<p class="error">{{t .DKIMError}}</p>
 {{else if .DKIMHasKey}}
-<p>{{t "dkim.status"}} {{if .DKIMEnabled}}<span class="status status-ok"><strong>{{t "dkim.enabled"}}</strong></span>{{else}}<span class="status status-warn"><strong>{{t "dkim.notSigning"}}</strong></span>{{end}} ({{t "dkim.selector"}} <code>{{.DKIMSelector}}</code>).</p>
+<p>{{t "dkim.status"}} {{if .DKIMEnabled}}<span class="status status-ok"><strong>{{t "dkim.enabled"}}</strong></span>{{else}}<span class="status status-warn"><strong>{{t "dkim.notSigning"}}</strong></span>{{end}} ({{if gt (len .DKIMActiveKeys) 1}}{{t "dkim.activeSelectors"}} {{range $i, $k := .DKIMActiveKeys}}{{if $i}}, {{end}}<code>{{$k.Selector}}</code>{{end}}{{else}}{{t "dkim.selector"}} <code>{{.DKIMSelector}}</code>{{end}}).</p>
+<form class="inline" hx-post="/admin/ui/domains/{{.Domain.ID}}/dkim/mode" hx-target="#dkim-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "dkim.signingMode"}}
+<select name="signing_mode">
+<option value="single"{{if ne .DKIMSigningMode "dual"}} selected{{end}}>{{t "dkim.modeSingle"}}</option>
+<option value="dual"{{if eq .DKIMSigningMode "dual"}} selected{{end}}>{{t "dkim.modeDual"}}</option>
+</select></label>
+<button type="submit" class="secondary">{{t "dkim.saveMode"}}</button>
+</form>
 {{if .DKIMKeys}}
 <table class="grid">
 <thead><tr><th>{{t "dkim.selectorLabel"}}</th><th>{{t "dkim.colType"}}</th><th>{{t "dkim.colLifecycle"}}</th><th></th></tr></thead>
@@ -524,6 +532,7 @@
 <option value=""{{if eq .DKIMRotationOverride.KeyType ""}} selected{{end}}>{{t "dkim.inheritOption"}} ({{.DKIMRotation.KeyType}})</option>
 <option value="rsa"{{if eq .DKIMRotationOverride.KeyType "rsa"}} selected{{end}}>rsa</option>
 <option value="ed25519"{{if eq .DKIMRotationOverride.KeyType "ed25519"}} selected{{end}}>ed25519</option>
+<option value="dual"{{if eq .DKIMRotationOverride.KeyType "dual"}} selected{{end}}>{{t "dkim.rotationKeyTypeDual"}}</option>
 </select></label>
 <label>{{t "dkim.rotationPrefix"}} <input type="text" name="selector_prefix" maxlength="32" value="{{.DKIMRotationOverride.SelectorPrefix}}" placeholder="{{.DKIMRotation.SelectorPrefix}}"></label>
 <label>{{t "dkim.rotationRevokeMode"}}
@@ -565,7 +574,12 @@
 </div>{{end}}
 
 {{define "dkim-output"}}<div id="dkim-output">
-{{if .DKIMError}}<p class="error">{{t .DKIMError}}</p>{{else}}
+{{if .DKIMError}}<p class="error">{{t .DKIMError}}</p>{{else if gt (len .DKIMActiveOutputs) 1}}
+{{range .DKIMActiveOutputs}}
+<p class="hint">{{t "dkim.name"}} <code>{{.RecordName}}</code> ({{.KeyType}})</p>
+<pre class="dns-record">{{.Output}}</pre>
+{{end}}
+{{else}}
 <p class="hint">{{t "dkim.name"}} <code>{{.DKIMRecordName}}</code></p>
 <pre class="dns-record">{{.DKIMOutput}}</pre>
 {{end}}

@@ -255,6 +255,18 @@ func prescribeExtraDKIMRecords(domain, primaryName string, keys []directory.DKIM
 
 func buildExtraDKIMRecord(qname string, k directory.DKIMKeyInfo) (PrescribedRecord, bool) {
 	switch k.Status {
+	case directory.DKIMStatusActive:
+		kt := strings.ToLower(strings.TrimSpace(k.KeyType))
+		if kt == "" {
+			kt = "rsa"
+		}
+		return PrescribedRecord{
+			Label: "DKIM",
+			Name:  qname,
+			Type:  "TXT",
+			Value: k.PublicTXT,
+			Note:  "Lets receivers verify the " + kt + " signature on this domain's outbound mail.",
+		}, true
 	case directory.DKIMStatusPendingDNS:
 		return PrescribedRecord{
 			Label: "DKIM (Pending)",

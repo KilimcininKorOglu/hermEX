@@ -130,6 +130,20 @@ var domainCommands = []command{
 		run: runListDKIM,
 	},
 	{
+		name:    "show-dkim-mode",
+		args:    "<domain>",
+		note:    "show DKIM signing mode (single or dual) and active selectors for a domain",
+		minArgs: 2, maxArgs: 2,
+		run: runShowDKIMMode,
+	},
+	{
+		name:    "set-dkim-mode",
+		args:    "<domain> <single|dual>",
+		note:    "set DKIM signing mode to single or dual (concurrent RSA + Ed25519)",
+		minArgs: 3, maxArgs: 3,
+		run: runSetDKIMMode,
+	},
+	{
 		name:    "activate-dkim",
 		args:    "<domain> <selector>",
 		note:    "set the active DKIM signing key selector for a domain",
@@ -1251,6 +1265,48 @@ func runActivateDKIM(c *cmdContext) {
 		log.Fatalf("hermex-admin: activate-dkim: %v", err)
 	}
 	outf("active DKIM selector for %s set to %s\n", domain, selector)
+}
+
+func runShowDKIMMode(c *cmdContext) {
+	domain := strings.ToLower(strings.TrimSpace(c.args[1]))
+	if err := requireDomainOrAliasExists(c.dir, domain); err != nil {
+		log.Fatalf("hermex-admin: show-dkim-mode: %v", err)
+	}
+	writeDKIMModeJSON(c.dir, "show-dkim-mode", domain)
+}
+
+func runSetDKIMMode(c *cmdContext) {
+	domain := strings.ToLower(strings.TrimSpace(c.args[1]))
+	mode := strings.ToLower(strings.TrimSpace(c.args[2]))
+	if err := requireDomainOrAliasExists(c.dir, domain); err != nil {
+		log.Fatalf("hermex-admin: set-dkim-mode: %v", err)
+	}
+	if err := c.dir.SetDKIMSigningMode(domain, mode); err != nil {
+		log.Fatalf("hermex-admin: set-dkim-mode: %v", err)
+	}
+	writeDKIMModeJSON(c.dir, "set-dkim-mode", domain)
+}
+
+func writeDKIMModeJSON(dir *directory.SQLDirectory, cmd, domain string) {
+	mode, err := dir.GetDKIMSigningMode(domain)
+	if err != nil {
+		log.Fatalf("hermex-admin: %s: %v", cmd, err)
+	}
+	keys, kErr := dir.ListDKIMKeys(domain)
+	if kErr != nil {
+		log.Fatalf("hermex-admin: %s: %v", cmd, kErr)
+	}
+	active := make([]directory.DKIMKeyInfo, 0, 2)
+	for i := range keys {
+		if keys[i].Active && keys[i].Status != directory.DKIMStatusRetired {
+			active = append(active, keys[i])
+		}
+	}
+	writeDKIMCLIJSON(cmd, map[string]any{
+		"domain":       domain,
+		"signing_mode": mode,
+		"active_keys":  active,
+	})
 }
 
 func runDeleteDKIM(c *cmdContext) {

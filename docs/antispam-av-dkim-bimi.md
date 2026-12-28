@@ -17,17 +17,17 @@ hermEX combines modern SMTP transport authentication, cryptographic brand verifi
 
 ### Inbound & Outbound Authentication Stack
 
-| Standard | Reference | Behavior in hermEX |
-|---|---|---|
-| **SPF** | RFC 7208 | Evaluates connecting IP (`PROXY protocol` aware when behind HAProxy/nginx) against `MAIL FROM` and `HELO` domains with bounded DNS lookup deadlines. |
-| **DKIM** | RFC 6376, RFC 8463 | Signs outbound authorized mail with per-domain **RSA-2048** or **Ed25519** multi-selector keys (`dkim_keys` encrypted at rest with `key_secret`). Verifies inbound DKIM signatures. |
-| **DMARC** | RFC 7489 | Enforces domain DMARC alignment (`p=none`, `quarantine`, `reject`). `p=reject` overrides allowlists. Parses inbound `rua`/`ruf` reports and optionally emits daily outbound aggregates (`set-dmarc-sending`). |
-| **ARC** | RFC 8617 | Seals forwarding hops with RSA `ARC-Seal`, `ARC-Message-Signature`, and `ARC-Authentication-Results` (`internal/mta` forwarding engine). |
-| **SRS0** | Sender Rewriting Scheme | Rewrites envelope sender on unauthenticated forwards using HMAC timestamps checked against `srs.MaxAge`. |
-| **MTA-STS & TLS-RPT** | RFC 8461, RFC 8460 | Serves `/.well-known/mta-sts.txt` (`off`, `testing`, `none`, `enforce`), validates outbound peer MTA-STS policies, and ingests TLS-RPT JSON reports on `POST /tlsrpt` and `postmaster@`. |
-| **DANE TLSA** | RFC 6698, RFC 7672 | Prescribes `_25._tcp.<mx>` (`3 1 1 <sha256>`) DNS records when enabled per domain (`dane_enabled`) and enforces outbound DANE certificate validation on relay connections. |
-| **REQUIRETLS** | RFC 8689 | Honors ESMTP `REQUIRETLS` on submission and outbound relay; refuses downgrade delivery to peers lacking verified TLS (`TLS-Required: No` respected on opt-out). |
-| **PROXY Protocol** | v1 & v2 | Preserves real client source IP behind trusted L4 proxies/HAProxy before SPF, rate limiting, and audit checks. |
+| Standard              | Reference               | Behavior in hermEX                                                                                                                                                                                                        |
+|-----------------------|-------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **SPF**               | RFC 7208                | Evaluates connecting IP (`PROXY protocol` aware when behind HAProxy/nginx) against `MAIL FROM` and `HELO` domains with bounded DNS lookup deadlines.                                                                      |
+| **DKIM**              | RFC 6376, RFC 8463      | Signs outbound authorized mail with per-domain **RSA-2048**, **Ed25519**, or concurrent **dual (RSA + Ed25519)** multi-selector keys (`dkim_keys` encrypted at rest with `key_secret`). Verifies inbound DKIM signatures. |
+| **DMARC**             | RFC 7489                | Enforces domain DMARC alignment (`p=none`, `quarantine`, `reject`). `p=reject` overrides allowlists. Parses inbound `rua`/`ruf` reports and optionally emits daily outbound aggregates (`set-dmarc-sending`).             |
+| **ARC**               | RFC 8617                | Seals forwarding hops with RSA `ARC-Seal`, `ARC-Message-Signature`, and `ARC-Authentication-Results` (`internal/mta` forwarding engine).                                                                                  |
+| **SRS0**              | Sender Rewriting Scheme | Rewrites envelope sender on unauthenticated forwards using HMAC timestamps checked against `srs.MaxAge`.                                                                                                                  |
+| **MTA-STS & TLS-RPT** | RFC 8461, RFC 8460      | Serves `/.well-known/mta-sts.txt` (`off`, `testing`, `none`, `enforce`), validates outbound peer MTA-STS policies, and ingests TLS-RPT JSON reports on `POST /tlsrpt` and `postmaster@`.                                  |
+| **DANE TLSA**         | RFC 6698, RFC 7672      | Prescribes `_25._tcp.<mx>` (`3 1 1 <sha256>`) DNS records when enabled per domain (`dane_enabled`) and enforces outbound DANE certificate validation on relay connections.                                                |
+| **REQUIRETLS**        | RFC 8689                | Honors ESMTP `REQUIRETLS` on submission and outbound relay; refuses downgrade delivery to peers lacking verified TLS (`TLS-Required: No` respected on opt-out).                                                           |
+| **PROXY Protocol**    | v1 & v2                 | Preserves real client source IP behind trusted L4 proxies/HAProxy before SPF, rate limiting, and audit checks.                                                                                                            |
 
 ```bash
 # Generate and activate RSA or Ed25519 DKIM selectors
@@ -37,10 +37,24 @@ hermex-admin enable-dkim example.com sel2026
 hermex-admin activate-dkim example.com sel2026
 hermex-admin export-dkim example.com
 
+# Enable concurrent RFC 8463 dual signing (RSA + Ed25519)
+hermex-admin set-dkim-mode example.com dual
+hermex-admin show-dkim-mode example.com
+
 # Configure MTA-STS and outbound DMARC reporting
 hermex-admin set-mtasts enforce 86400 --confirm-enforce
 hermex-admin set-dmarc-sending --enabled=on
 ```
+
+### Dual DKIM Signing (RFC 8463 Appendix A.3)
+
+Domains migrating from RSA to Ed25519 can sign every outbound message with both algorithms concurrently using distinct selectors:
+
+- **Explicit Signing Mode**: Switch a domain between `single` (default) and `dual` via the Admin Panel DKIM section, REST (`GET`/`PUT /admin/domains/{id}/dkim/mode`), CLI (`show-dkim-mode`, `set-dkim-mode`), or MCP (`show_dkim_mode`, `set_dkim_mode`). In `dual` mode, activation and rotation only deactivate or retire superseded keys of the same algorithm (`rsa` or `ed25519`).
+- **Independent Header Order & Fail-Open**: Outbound mail across MTA, Webmail, DAV, JMAP, and IMAP emits `a=ed25519-sha256` above `a=rsa-sha256`, each computed independently over the original headers and body per RFC 8463 Appendix A.3. If one key fails to parse or sign, the error is logged and the other valid signature is still attached.
+- **ARC Sealing**: Forwarding hops sealed with ARC (`internal/mta/forward.go`) remain single-key, preferring RSA for receiver compatibility with fallback to Ed25519.
+- **DNS Prescription & Check**: `dns-records`, the Admin Panel DNS table, DNS Sync, and `check-dns` list and verify every active selector simultaneously.
+- **Scheduled Dual Rotation**: Set `key_type=dual` globally or per domain to stage, verify, promote, and retire separate `<prefix>-rsa-YYYYMM` and `<prefix>-ed25519-YYYYMM` selectors concurrently. Setting `key_type=dual` automatically implies `dual` signing mode unless `signing_mode` is explicitly overridden.
 
 ### Scheduled DKIM Key Rotation (RFC 6376 / RFC 5863)
 
@@ -107,13 +121,13 @@ ClamAV (`clamd:3310`) runs in fail-open mode at SMTP `DATA`, `DeliverAndRelay`, 
 
 Quarantined payloads are stored safely (isolated from live mailboxes) and can be managed from **Admin -> AV Quarantine** (`/admin/ui/avquarantine`):
 
-| Capability | HTTP Endpoint | CLI (`hermex-admin`) | MCP Tool |
-|---|---|---|---|
-| List / Settings / Domain policy | `GET /admin/av-quarantine`, `/admin/av-quarantine/settings`, `PUT /admin/domains/{id}/av-policy` | `show-av-quarantine-settings`, `set-av-quarantine-settings`, `set-domain-av-policy` | `show_av_quarantine_settings`, `set_av_quarantine_settings`, `set_domain_av_policy` |
-| Inspect headers & safe plain-text preview | `GET /admin/av-quarantine/{id}` | `show-av-quarantine <id>` | `show_av_quarantine` |
-| Download raw `.eml` or password-protected ZIP | `GET /admin/av-quarantine/{id}/download?format=zip\|eml&password=...` | `download-av-quarantine <id> <out> [--format=zip\|eml] [--password=P]` | `download_av_quarantine` |
-| Release with anti-loop headers | `POST /admin/av-quarantine/{id}/release` | CLI via API / MCP | `release_quarantine` |
-| Deny user release request / Delete item | `POST /admin/av-quarantine/{id}/deny-request`, `DELETE /admin/av-quarantine/{id}` | `deny-av-quarantine-request <id>`, `delete-av-quarantine <id>` | `deny_av_quarantine_request`, `delete_av_quarantine` |
+| Capability                                    | HTTP Endpoint                                                                                    | CLI (`hermex-admin`)                                                                | MCP Tool                                                                            |
+|-----------------------------------------------|--------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------|
+| List / Settings / Domain policy               | `GET /admin/av-quarantine`, `/admin/av-quarantine/settings`, `PUT /admin/domains/{id}/av-policy` | `show-av-quarantine-settings`, `set-av-quarantine-settings`, `set-domain-av-policy` | `show_av_quarantine_settings`, `set_av_quarantine_settings`, `set_domain_av_policy` |
+| Inspect headers & safe plain-text preview     | `GET /admin/av-quarantine/{id}`                                                                  | `show-av-quarantine <id>`                                                           | `show_av_quarantine`                                                                |
+| Download raw `.eml` or password-protected ZIP | `GET /admin/av-quarantine/{id}/download?format=zip\|eml&password=...`                            | `download-av-quarantine <id> <out> [--format=zip\|eml] [--password=P]`              | `download_av_quarantine`                                                            |
+| Release with anti-loop headers                | `POST /admin/av-quarantine/{id}/release`                                                         | CLI via API / MCP                                                                   | `release_quarantine`                                                                |
+| Deny user release request / Delete item       | `POST /admin/av-quarantine/{id}/deny-request`, `DELETE /admin/av-quarantine/{id}`                | `deny-av-quarantine-request <id>`, `delete-av-quarantine <id>`                      | `deny_av_quarantine_request`, `delete_av_quarantine`                                |
 
 When an item is released, hermEX injects `X-Hermex-Quarantine-Released: id=<id>` and `X-Forefront-Antispam-Report: SFV:SKQ;` anti-loop headers so re-delivery bypasses infinite re-quarantine. Only `SystemAdmin` and `QuarantineOperator` (not `SystemAdminRO`) can inspect, download, release, deny, or delete quarantine items or phishing payloads.
 

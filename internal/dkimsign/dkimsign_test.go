@@ -308,3 +308,130 @@ func TestFromHeaderDomain(t *testing.T) {
 		}
 	}
 }
+
+type fakeMultiKeys struct {
+	keys []SigningKeyMaterial
+	err  error
+}
+
+func (f fakeMultiKeys) DKIMKey(string) ([]byte, string, bool, error) {
+	if len(f.keys) == 0 {
+		return nil, "", false, f.err
+	}
+	return f.keys[0].PrivPEM, f.keys[0].Selector, true, f.err
+}
+
+func (f fakeMultiKeys) DKIMKeys(string) ([]SigningKeyMaterial, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.keys, nil
+}
+
+func TestDualSignRFC8463OrderAndIndependentVerification(t *testing.T) {
+	rsaPEM, rsaTXT := generated(t, KeyRSA)
+	edPEM, edTXT := generated(t, KeyEd25519)
+	keys := fakeMultiKeys{keys: []SigningKeyMaterial{
+		{PrivPEM: rsaPEM, Selector: "rsa2026", KeyType: KeyRSA},
+		{PrivPEM: edPEM, Selector: "ed2026", KeyType: KeyEd25519},
+	}}
+	signed := (&Signer{Keys: keys}).Sign([]byte(testMsg))
+	assertDualSignaturesVerify(t, signed, rsaTXT, edTXT)
+}
+
+func assertDualSignaturesVerify(t *testing.T, signed []byte, rsaTXT, edTXT string) {
+	t.Helper()
+	raw := string(signed)
+	edIdx := strings.Index(raw, "a=ed25519-sha256")
+	rsaIdx := strings.Index(raw, "a=rsa-sha256")
+	if edIdx < 0 || rsaIdx < 0 || edIdx > rsaIdx {
+		t.Fatalf("expected ed25519 signature above rsa signature (RFC 8463 Appendix A.3), edIdx=%d rsaIdx=%d", edIdx, rsaIdx)
+	}
+	if !bytes.HasSuffix(signed, []byte(testMsg)) {
+		t.Fatal("dual signing did not preserve original message body verbatim")
+	}
+	lookup := dualTestLookup(rsaTXT, edTXT)
+	assertDualVerifyOK(t, signed, lookup)
+	assertDualTamperedFails(t, signed, lookup)
+}
+
+func dualTestLookup(rsaTXT, edTXT string) func(string) ([]string, error) {
+	return func(name string) ([]string, error) {
+		switch name {
+		case "rsa2026._domainkey.example.com":
+			return []string{rsaTXT}, nil
+		case "ed2026._domainkey.example.com":
+			return []string{edTXT}, nil
+		default:
+			return nil, fmt.Errorf("unexpected lookup %q", name)
+		}
+	}
+}
+
+func assertDualVerifyOK(t *testing.T, signed []byte, lookup func(string) ([]string, error)) {
+	t.Helper()
+	vs, err := dkim.VerifyWithOptions(bytes.NewReader(signed), &dkim.VerifyOptions{LookupTXT: lookup})
+	if err != nil {
+		t.Fatalf("verify dual signed message: %v", err)
+	}
+	if len(vs) != 2 || vs[0].Err != nil || vs[1].Err != nil {
+		t.Fatalf("expected 2 valid signatures, got %+v", vs)
+	}
+}
+
+func assertDualTamperedFails(t *testing.T, signed []byte, lookup func(string) ([]string, error)) {
+	t.Helper()
+	tampered := bytes.Replace(signed, []byte("BODYTOKEN"), []byte("TAMPERED!"), 1)
+	tvs, err := dkim.VerifyWithOptions(bytes.NewReader(tampered), &dkim.VerifyOptions{LookupTXT: lookup})
+	if err != nil || len(tvs) != 2 || tvs[0].Err == nil || tvs[1].Err == nil {
+		t.Fatalf("expected both signatures to fail on tampered body, got %+v (err=%v)", tvs, err)
+	}
+}
+
+func TestDualSignFailOpenPerSignature(t *testing.T) {
+	rsaPEM, rsaTXT := generated(t, KeyRSA)
+	sink := &captureSink{}
+	keys := fakeMultiKeys{keys: []SigningKeyMaterial{
+		{PrivPEM: []byte("corrupt-pem"), Selector: "ed2026", KeyType: KeyEd25519},
+		{PrivPEM: rsaPEM, Selector: "rsa2026", KeyType: KeyRSA},
+	}}
+	signed := (&Signer{Keys: keys, Logger: logging.New(sink)}).Sign([]byte(testMsg))
+	if len(sink.events) != 1 || sink.events[0].Fields["stage"] != "key" {
+		t.Fatalf("expected 1 key error log event, got %+v", sink.events)
+	}
+	lookup := func(name string) ([]string, error) {
+		if name == "rsa2026._domainkey.example.com" {
+			return []string{rsaTXT}, nil
+		}
+		return nil, fmt.Errorf("unexpected lookup %q", name)
+	}
+	vs, err := dkim.VerifyWithOptions(bytes.NewReader(signed), &dkim.VerifyOptions{LookupTXT: lookup})
+	if err != nil || len(vs) != 1 || vs[0].Err != nil {
+		t.Fatalf("expected valid RSA signature despite broken Ed25519 key, got %+v (err=%v)", vs, err)
+	}
+}
+
+func TestSigningKeyARCSelectionPrefersRSA(t *testing.T) {
+	rsaPEM, rsaTXT := generated(t, KeyRSA)
+	edPEM, edTXT := generated(t, KeyEd25519)
+	if rsaTXT == "" || edTXT == "" {
+		t.Fatal("generated empty DNS TXT")
+	}
+	both := fakeMultiKeys{keys: []SigningKeyMaterial{
+		{PrivPEM: edPEM, Selector: "ed2026", KeyType: KeyEd25519},
+		{PrivPEM: rsaPEM, Selector: "rsa2026", KeyType: KeyRSA},
+	}}
+	assertARCKeySelected(t, both, "rsa2026")
+	edOnly := fakeMultiKeys{keys: []SigningKeyMaterial{
+		{PrivPEM: edPEM, Selector: "ed2026", KeyType: KeyEd25519},
+	}}
+	assertARCKeySelected(t, edOnly, "ed2026")
+}
+
+func assertARCKeySelected(t *testing.T, keys KeyProvider, wantSel string) {
+	t.Helper()
+	key, sel, found, err := SigningKey(keys, "example.com")
+	if err != nil || !found || sel != wantSel || key == nil {
+		t.Fatalf("ARC SigningKey = (sel=%q found=%v err=%v), want %s", sel, found, err, wantSel)
+	}
+}

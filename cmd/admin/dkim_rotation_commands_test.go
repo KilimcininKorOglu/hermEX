@@ -31,6 +31,14 @@ func TestDKIMRotationDefaultsCLIFlags(t *testing.T) {
 	wantStrEq(t, "revoke_mode", defs.RevokeMode, directory.DKIMRevokeEmptyP)
 }
 
+func TestDKIMRotationDualKeyTypeFlag(t *testing.T) {
+	var defs directory.DKIMRotationDefaults
+	if err := parseDKIMRotationDefaultsFlags([]string{"--key-type=dual"}, &defs); err != nil {
+		t.Fatalf("parse dual flag failed: %v", err)
+	}
+	wantStrEq(t, "dual key_type", defs.KeyType, directory.DKIMKeyTypeDual)
+}
+
 func TestDKIMRotationDomainCLIFlags(t *testing.T) {
 	var pol directory.DKIMRotationPolicy
 	reset, err := parseDKIMRotationDomainFlags([]string{

@@ -3,10 +3,19 @@ package directory
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
+	"hermex/internal/dkimsign"
 	"hermex/internal/logging"
+)
+
+// DKIM signing modes stored in dkim_rotation_policies.signing_mode.
+const (
+	DKIMSigningModeSingle = "single"
+	DKIMSigningModeDual   = "dual"
+	DKIMKeyTypeDual       = "dual"
 )
 
 // DKIMKeyInfo is a domain's DKIM key metadata for display, never the private key: the
@@ -48,15 +57,14 @@ func inferDKIMKeyType(publicTXT string) string {
 }
 
 // DKIMKey returns the PEM private key and selector of a domain's ENABLED signing key,
-// for the outbound signer. found is false when the domain has no key or its key is not
-// enabled, so a generated-but-unpublished key never signs. It satisfies
-// dkimsign.KeyProvider.
+// for single-key callers. When dual signing has both RSA and Ed25519 active, RSA is
+// preferred. It satisfies dkimsign.KeyProvider.
 func (d *SQLDirectory) DKIMKey(domain string) (privPEM []byte, selector string, found bool, err error) {
 	var pk, sel string
 	err = d.db.QueryRow(
 		`SELECT private_key, selector FROM dkim_keys
 		  WHERE domain = ? AND enabled = 1 AND status = 'active' AND private_key <> ''
-		  ORDER BY active DESC, created_at DESC LIMIT 1`,
+		  ORDER BY active DESC, CASE WHEN key_type = 'rsa' THEN 0 ELSE 1 END, created_at DESC LIMIT 1`,
 		strings.ToLower(domain)).Scan(&pk, &sel)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, "", false, nil
@@ -69,6 +77,144 @@ func (d *SQLDirectory) DKIMKey(domain string) (privPEM []byte, selector string, 
 		return nil, "", false, err
 	}
 	return []byte(pem), sel, true, nil
+}
+
+// DKIMKeys returns all enabled active signing keys for domain, satisfying
+// dkimsign.MultiKeyProvider. In single mode at most one key is returned; in dual
+// mode up to one Ed25519 key and one RSA key are returned (Ed25519 first per RFC 8463).
+func (d *SQLDirectory) DKIMKeys(domain string) ([]dkimsign.SigningKeyMaterial, error) {
+	dom := strings.ToLower(strings.TrimSpace(domain))
+	dual, err := d.isDualDKIMSigning(dom)
+	if err != nil {
+		return nil, err
+	}
+	if !dual {
+		privPEM, sel, found, kErr := d.DKIMKey(dom)
+		if kErr != nil || !found {
+			return nil, kErr
+		}
+		return []dkimsign.SigningKeyMaterial{{PrivPEM: privPEM, Selector: sel, KeyType: d.dkimKeyTypeOf(dom, sel)}}, nil
+	}
+	return d.loadDualDKIMKeys(dom)
+}
+
+func (d *SQLDirectory) dkimKeyTypeOf(dom, selector string) string {
+	var kt, pub string
+	if err := d.db.QueryRow(`SELECT key_type, public_txt FROM dkim_keys WHERE domain = ? AND selector = ?`, dom, selector).Scan(&kt, &pub); err != nil {
+		return ""
+	}
+	return normalizeStoredDKIMKeyType(kt, pub)
+}
+
+func normalizeStoredDKIMKeyType(kt, pub string) string {
+	v := strings.ToLower(strings.TrimSpace(kt))
+	if v == dkimsign.KeyRSA || v == dkimsign.KeyEd25519 {
+		return v
+	}
+	return inferDKIMKeyType(pub)
+}
+
+func (d *SQLDirectory) loadDualDKIMKeys(dom string) (out []dkimsign.SigningKeyMaterial, err error) {
+	rows, err := d.db.Query(
+		`SELECT private_key, selector, key_type, public_txt FROM dkim_keys
+		  WHERE domain = ? AND enabled = 1 AND status = 'active' AND private_key <> ''
+		  ORDER BY CASE WHEN key_type = 'ed25519' THEN 0 ELSE 1 END, active DESC, created_at DESC`,
+		dom)
+	if err != nil {
+		return nil, err
+	}
+	defer closeRows(rows, &err)
+	return d.collectDualDKIMRows(dom, rows)
+}
+
+func (d *SQLDirectory) collectDualDKIMRows(dom string, rows *sql.Rows) ([]dkimsign.SigningKeyMaterial, error) {
+	seen := map[string]bool{}
+	var out []dkimsign.SigningKeyMaterial
+	var firstOpenErr error
+	for rows.Next() {
+		var pk, sel, kt, pub string
+		if sErr := rows.Scan(&pk, &sel, &kt, &pub); sErr != nil {
+			return nil, sErr
+		}
+		normType := normalizeStoredDKIMKeyType(kt, pub)
+		if seen[normType] {
+			continue
+		}
+		seen[normType] = true
+		pemStr, oErr := d.openDKIMKey(dom, pk)
+		if oErr != nil {
+			d.warn("directory.dkim_open.fail", oErr, logging.Fields{"domain": dom, "selector": sel})
+			if firstOpenErr == nil {
+				firstOpenErr = oErr
+			}
+			continue
+		}
+		out = append(out, dkimsign.SigningKeyMaterial{PrivPEM: []byte(pemStr), Selector: sel, KeyType: normType})
+	}
+	if len(out) == 0 && firstOpenErr != nil {
+		return nil, firstOpenErr
+	}
+	return out, rows.Err()
+}
+
+// GetDKIMSigningMode returns the effective DKIM signing mode ("single" or "dual")
+// for domain. Explicit signing_mode overrides rotation key_type inheritance.
+func (d *SQLDirectory) GetDKIMSigningMode(domain string) (string, error) {
+	dual, err := d.isDualDKIMSigning(strings.ToLower(strings.TrimSpace(domain)))
+	if err != nil {
+		return "", err
+	}
+	if dual {
+		return DKIMSigningModeDual, nil
+	}
+	return DKIMSigningModeSingle, nil
+}
+
+// SetDKIMSigningMode validates and persists the explicit DKIM signing mode for domain.
+func (d *SQLDirectory) SetDKIMSigningMode(domain, mode string) error {
+	dom := strings.ToLower(strings.TrimSpace(domain))
+	if err := ValidateDomain(dom); err != nil {
+		return err
+	}
+	norm, err := validateDKIMSigningMode(mode)
+	if err != nil || norm == "" {
+		return fmt.Errorf("directory: invalid dkim signing_mode %q", mode)
+	}
+	_, err = d.db.Exec(
+		`INSERT INTO dkim_rotation_policies (domain, signing_mode, updated_at)
+		 VALUES (?, ?, ?)
+		 ON DUPLICATE KEY UPDATE signing_mode = VALUES(signing_mode), updated_at = VALUES(updated_at)`,
+		dom, norm, time.Now().UnixMilli(),
+	)
+	return err
+}
+
+func (d *SQLDirectory) isDualDKIMSigning(dom string) (bool, error) {
+	eff, err := d.EffectiveDKIMRotationPolicy(dom)
+	if err != nil {
+		return false, err
+	}
+	return eff.SigningMode == DKIMSigningModeDual, nil
+}
+
+func isDualDKIMModeTx(tx *sql.Tx, dom string) (bool, error) {
+	var polMode, polKeyType sql.NullString
+	err := tx.QueryRow(`SELECT signing_mode, key_type FROM dkim_rotation_policies WHERE domain = ?`, dom).Scan(&polMode, &polKeyType)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+	if m := strings.ToLower(strings.TrimSpace(polMode.String)); m != "" {
+		return m == DKIMSigningModeDual, nil
+	}
+	if kt := strings.ToLower(strings.TrimSpace(polKeyType.String)); kt != "" {
+		return kt == DKIMKeyTypeDual, nil
+	}
+	var defKeyType sql.NullString
+	err = tx.QueryRow(`SELECT key_type FROM dkim_rotation_defaults WHERE id = 1`).Scan(&defKeyType)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+	return strings.ToLower(strings.TrimSpace(defKeyType.String)) == DKIMKeyTypeDual, nil
 }
 
 // openDKIMKey decrypts a stored signing key and, when the row is still plaintext
@@ -186,27 +332,25 @@ func (d *SQLDirectory) SetDKIMEnabledSelector(domain, selector string, enabled b
 	return nil
 }
 
-// SetActiveDKIMKey designates a selector as the active signing key for domain,
-// marking all other selectors for this domain inactive and enabling the selected key.
+// SetActiveDKIMKey designates a selector as active for domain. In single mode all
+// other selectors are deactivated; in dual mode only other selectors of the same
+// key_type are deactivated so one RSA and one Ed25519 key stay active concurrently.
 func (d *SQLDirectory) SetActiveDKIMKey(domain, selector string) (err error) {
-	dom := strings.ToLower(domain)
+	dom := strings.ToLower(strings.TrimSpace(domain))
 	tx, err := d.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer rollbackTx(tx, &err)
-	var curStatus, curPriv string
-	if err := tx.QueryRow(`SELECT status, private_key FROM dkim_keys WHERE domain = ? AND selector = ? FOR UPDATE`, dom, selector).Scan(&curStatus, &curPriv); err != nil {
+	keyType, err := ensureActivatableDKIMRow(tx, dom, selector)
+	if err != nil {
 		return err
 	}
-	if curStatus == DKIMStatusRetired || strings.TrimSpace(curPriv) == "" {
-		return errors.New("directory: cannot activate a retired DKIM key")
+	dual, err := isDualDKIMModeTx(tx, dom)
+	if err != nil {
+		return err
 	}
-	resReset, err := tx.Exec(
-		`UPDATE dkim_keys SET active = 0,
-		   status = CASE WHEN status = 'active' THEN 'pending_dns' ELSE status END
-		  WHERE domain = ? AND selector <> ?`, dom, selector)
-	if err != nil || resReset == nil {
+	if err := deactivateSupersededDKIM(tx, dom, selector, keyType, dual); err != nil {
 		return err
 	}
 	nowMs := time.Now().UnixMilli()
@@ -223,12 +367,49 @@ func (d *SQLDirectory) SetActiveDKIMKey(domain, selector string) (err error) {
 	return tx.Commit()
 }
 
+func ensureActivatableDKIMRow(tx *sql.Tx, dom, selector string) (string, error) {
+	var curStatus, curPriv, curType, curPub string
+	err := tx.QueryRow(
+		`SELECT status, private_key, key_type, public_txt FROM dkim_keys WHERE domain = ? AND selector = ? FOR UPDATE`,
+		dom, selector,
+	).Scan(&curStatus, &curPriv, &curType, &curPub)
+	if err != nil {
+		return "", err
+	}
+	if curStatus == DKIMStatusRetired || strings.TrimSpace(curPriv) == "" {
+		return "", errors.New("directory: cannot activate a retired DKIM key")
+	}
+	return normalizeStoredDKIMKeyType(curType, curPub), nil
+}
+
+func deactivateSupersededDKIM(tx *sql.Tx, dom, selector, keyType string, dual bool) error {
+	var (
+		res sql.Result
+		err error
+	)
+	if dual {
+		res, err = tx.Exec(
+			`UPDATE dkim_keys SET active = 0,
+			   status = CASE WHEN status = 'active' THEN 'pending_dns' ELSE status END
+			  WHERE domain = ? AND selector <> ? AND key_type = ?`, dom, selector, keyType)
+	} else {
+		res, err = tx.Exec(
+			`UPDATE dkim_keys SET active = 0,
+			   status = CASE WHEN status = 'active' THEN 'pending_dns' ELSE status END
+			  WHERE domain = ? AND selector <> ?`, dom, selector)
+	}
+	if err != nil || res == nil {
+		return err
+	}
+	return nil
+}
+
 // GetDKIMKeyInfo returns a domain's active or newest key metadata for display.
 func (d *SQLDirectory) GetDKIMKeyInfo(domain string) (DKIMKeyInfo, bool, error) {
 	row := d.db.QueryRow(
 		`SELECT `+dkimInfoColumns+` FROM dkim_keys
 		  WHERE domain = ? AND status IN ('active', 'pending_dns', 'retiring')
-		  ORDER BY active DESC, created_at DESC LIMIT 1`,
+		  ORDER BY active DESC, CASE WHEN key_type = 'rsa' THEN 0 ELSE 1 END, created_at DESC LIMIT 1`,
 		strings.ToLower(domain))
 	info, err := scanDKIMKeyInfo(row.Scan)
 	if errors.Is(err, sql.ErrNoRows) {

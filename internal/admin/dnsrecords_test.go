@@ -395,6 +395,22 @@ func TestPrescribeDomainDNSWithWildcardMX(t *testing.T) {
 	}
 }
 
+func TestPrescribeDomainDNSIncludesSecondActiveDKIM(t *testing.T) {
+	sts := directory.MTASTSSettings{Enabled: false}
+	recs := PrescribeDomainDNSWithOptions("tenant.com", "mail.hermex.test", "rsa1._domainkey.tenant.com", "v=DKIM1; k=rsa; p=R1", sts, DomainDNSOptions{
+		ExtraDKIMKeys: []directory.DKIMKeyInfo{
+			{Selector: "rsa1", Status: directory.DKIMStatusActive, KeyType: "rsa", PublicTXT: "v=DKIM1; k=rsa; p=R1"},
+			{Selector: "ed1", Status: directory.DKIMStatusActive, KeyType: "ed25519", PublicTXT: "v=DKIM1; k=ed25519; p=E1"},
+		},
+	})
+	if countDNSRec(recs, "DKIM", "TXT", "rsa1._domainkey.tenant.com", "v=DKIM1; k=rsa; p=R1") != 1 {
+		t.Fatal("expected primary active RSA DKIM prescription")
+	}
+	if countDNSRec(recs, "DKIM", "TXT", "ed1._domainkey.tenant.com", "v=DKIM1; k=ed25519; p=E1") != 1 {
+		t.Fatal("expected secondary active Ed25519 DKIM prescription")
+	}
+}
+
 func countDNSRec(recs []PrescribedRecord, label, recType, name, val string) int {
 	n := 0
 	for i := range recs {

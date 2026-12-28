@@ -47,49 +47,134 @@ type KeyProvider interface {
 	DKIMKey(domain string) (privPEM []byte, selector string, found bool, err error)
 }
 
-// Signer prepends a DKIM-Signature to outbound mail using the From-header domain's key.
+// SigningKeyMaterial holds one enabled active signing key for RFC 8463 multi-key signing.
+type SigningKeyMaterial struct {
+	PrivPEM  []byte
+	Selector string
+	KeyType  string
+}
+
+// MultiKeyProvider is optionally implemented by KeyProvider implementations that can
+// return concurrent RSA and Ed25519 signing keys for a domain (RFC 8463 section 6).
+type MultiKeyProvider interface {
+	DKIMKeys(domain string) ([]SigningKeyMaterial, error)
+}
+
+// Signer prepends one or more DKIM-Signature headers to outbound mail using the
+// From-header domain's enabled key(s).
 type Signer struct {
 	Keys   KeyProvider
 	Logger *logging.Logger
 }
 
-// Sign returns body with a DKIM-Signature for the From-header domain prepended, or the
-// original body unchanged when no enabled key exists or anything goes wrong. The
-// signing domain is taken from the From header (not the envelope sender) so d= aligns
-// with the address receivers check for DMARC.
+// Sign returns body with DKIM-Signature header(s) for the From-header domain prepended,
+// or the original body unchanged when no enabled key exists or anything goes wrong.
+// When dual signing is enabled (RFC 8463 Appendix A.3), a=ed25519-sha256 is emitted
+// above a=rsa-sha256, each computed independently over the original message body.
+// Failures are isolated per signature (fail-open).
 func (s *Signer) Sign(body []byte) []byte {
 	domain := fromHeaderDomain(body)
 	if domain == "" {
 		return body
 	}
-	privPEM, selector, found, err := s.Keys.DKIMKey(domain)
+	materials, err := s.lookupSigningKeys(domain)
 	if err != nil {
 		s.logErr(domain, "lookup", err)
 		return body
 	}
-	if !found {
+	if len(materials) == 0 {
 		return body
 	}
-	key, err := parsePrivateKey(privPEM)
+	ordered := orderDualSigningKeys(materials)
+	sigHeaders := s.buildSignatureHeaders(domain, body, ordered)
+	if len(sigHeaders) == 0 {
+		return body
+	}
+	out := make([]byte, 0, len(sigHeaders)+len(body))
+	out = append(out, sigHeaders...)
+	out = append(out, body...)
+	return out
+}
+
+func (s *Signer) lookupSigningKeys(domain string) ([]SigningKeyMaterial, error) {
+	if mp, ok := s.Keys.(MultiKeyProvider); ok {
+		return mp.DKIMKeys(domain)
+	}
+	privPEM, selector, found, err := s.Keys.DKIMKey(domain)
+	if err != nil || !found {
+		return nil, err
+	}
+	return []SigningKeyMaterial{{PrivPEM: privPEM, Selector: selector}}, nil
+}
+
+// orderDualSigningKeys orders Ed25519 before RSA to match RFC 8463 Appendix A.3.
+func orderDualSigningKeys(materials []SigningKeyMaterial) []SigningKeyMaterial {
+	if len(materials) <= 1 {
+		return materials
+	}
+	out := make([]SigningKeyMaterial, 0, len(materials))
+	for i := range materials {
+		if keyTypePriority(materials[i].KeyType) == 0 {
+			out = append(out, materials[i])
+		}
+	}
+	for i := range materials {
+		if keyTypePriority(materials[i].KeyType) != 0 {
+			out = append(out, materials[i])
+		}
+	}
+	return out
+}
+
+func keyTypePriority(keyType string) int {
+	if strings.EqualFold(strings.TrimSpace(keyType), KeyEd25519) {
+		return 0
+	}
+	return 1
+}
+
+func (s *Signer) buildSignatureHeaders(domain string, body []byte, materials []SigningKeyMaterial) []byte {
+	var headers []byte
+	for i := range materials {
+		hdr, err := s.signSingleKey(domain, body, materials[i])
+		if err != nil {
+			continue
+		}
+		headers = append(headers, hdr...)
+	}
+	return headers
+}
+
+func (s *Signer) signSingleKey(domain string, body []byte, m SigningKeyMaterial) ([]byte, error) {
+	key, err := parsePrivateKey(m.PrivPEM)
 	if err != nil {
 		s.logErr(domain, "key", err)
-		return body
+		return nil, err
 	}
-	var out bytes.Buffer
+	var signed bytes.Buffer
 	opts := &dkim.SignOptions{
 		Domain:                 domain,
-		Selector:               selector,
+		Selector:               m.Selector,
 		Signer:                 key,
 		Hash:                   crypto.SHA256,
 		HeaderCanonicalization: dkim.CanonicalizationRelaxed,
 		BodyCanonicalization:   dkim.CanonicalizationRelaxed,
 		HeaderKeys:             signedHeaders,
 	}
-	if err := dkim.Sign(&out, bytes.NewReader(body), opts); err != nil {
+	if err := dkim.Sign(&signed, bytes.NewReader(body), opts); err != nil {
 		s.logErr(domain, "sign", err)
-		return body
+		return nil, err
 	}
-	return out.Bytes()
+	return extractSignatureHeader(signed.Bytes(), body), nil
+}
+
+// extractSignatureHeader isolates the prepended DKIM-Signature header block produced
+// by dkim.Sign over body so multiple signatures stay independent of one another.
+func extractSignatureHeader(signed, origBody []byte) []byte {
+	if len(signed) >= len(origBody) && bytes.HasSuffix(signed, origBody) {
+		return signed[:len(signed)-len(origBody)]
+	}
+	return signed
 }
 
 // logErr records a signing failure when a logger is configured. A missing key is not an
@@ -121,9 +206,13 @@ func fromHeaderDomain(body []byte) string {
 }
 
 // SigningKey returns a domain's enabled key and selector, parsed, for a signer
-// other than the author signature (the ARC sealer). found is false when the
-// domain has no enabled key.
+// other than the author signature (the ARC sealer). When multiple active keys exist,
+// RSA is preferred for receiver compatibility with fallback to Ed25519. found is false
+// when the domain has no enabled key.
 func SigningKey(keys KeyProvider, domain string) (key crypto.Signer, selector string, found bool, err error) {
+	if mp, ok := keys.(MultiKeyProvider); ok {
+		return selectARCKey(mp, domain)
+	}
 	privPEM, selector, found, err := keys.DKIMKey(domain)
 	if err != nil || !found {
 		return nil, "", false, err
@@ -133,6 +222,34 @@ func SigningKey(keys KeyProvider, domain string) (key crypto.Signer, selector st
 		return nil, "", false, err
 	}
 	return key, selector, true, nil
+}
+
+func selectARCKey(mp MultiKeyProvider, domain string) (crypto.Signer, string, bool, error) {
+	materials, err := mp.DKIMKeys(domain)
+	if err != nil || len(materials) == 0 {
+		return nil, "", false, err
+	}
+	if signer, sel, ok := firstValidKey(materials, true); ok {
+		return signer, sel, true, nil
+	}
+	if signer, sel, ok := firstValidKey(materials, false); ok {
+		return signer, sel, true, nil
+	}
+	return nil, "", false, errors.New("dkimsign: no parseable signing key")
+}
+
+func firstValidKey(materials []SigningKeyMaterial, wantRSA bool) (crypto.Signer, string, bool) {
+	for i := range materials {
+		signer, err := parsePrivateKey(materials[i].PrivPEM)
+		if err != nil {
+			continue
+		}
+		_, isRSA := signer.(*rsa.PrivateKey)
+		if isRSA == wantRSA {
+			return signer, materials[i].Selector, true
+		}
+	}
+	return nil, "", false
 }
 
 // parsePrivateKey decodes a PEM private key (PKCS#1 or PKCS#8) into a crypto.Signer.

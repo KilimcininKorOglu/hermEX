@@ -1357,6 +1357,7 @@
     "intervalDays": "Rotasyon aralığı (gün, 7-3650)",
     "graceDays": "Grace period (gün, 1-365)",
     "keyType": "Varsayılan algoritma",
+    "keyTypeDual": "Çift (RSA + Ed25519)",
     "selectorPrefix": "Selector öneki (<prefix>-YYYYMM üretir)",
     "autoPublish": "Eşleşen DNS sağlayıcısı ile DNS TXT kaydını otomatik yayınla",
     "revokeMode": "Grace period sonu emeklilik modu",

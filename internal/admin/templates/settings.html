@@ -169,6 +169,7 @@
 <select name="key_type">
 <option value="rsa"{{if eq .DKIMRotationDefaults.KeyType "rsa"}} selected{{end}}>rsa</option>
 <option value="ed25519"{{if eq .DKIMRotationDefaults.KeyType "ed25519"}} selected{{end}}>ed25519</option>
+<option value="dual"{{if eq .DKIMRotationDefaults.KeyType "dual"}} selected{{end}}>{{t "dkimRotation.keyTypeDual"}}</option>
 </select></label>
 <label>{{t "dkimRotation.selectorPrefix"}} <input type="text" name="selector_prefix" maxlength="32" value="{{.DKIMRotationDefaults.SelectorPrefix}}"></label>
 <label>{{t "dkimRotation.revokeMode"}}
