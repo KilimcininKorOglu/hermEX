@@ -2,6 +2,7 @@ package mta
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
@@ -13,10 +14,14 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+
 	"hermex/internal/cluster"
 	"hermex/internal/directory"
 	"hermex/internal/logging"
 	"hermex/internal/objectstore"
+	"hermex/internal/observability"
 	"hermex/internal/podbridge"
 	"hermex/internal/sieve"
 	"hermex/internal/smtp"
@@ -109,13 +114,18 @@ type DeliverItem struct {
 	SpamFlag      bool   `json:"spam_flag,omitempty"`
 	VirusTested   bool   `json:"virus_tested,omitempty"`
 	VirusLevel    int    `json:"virus_level,omitempty"`
+	TraceID       string `json:"trace_id,omitempty"`
+	Traceparent   string `json:"traceparent,omitempty"`
+	Tracestate    string `json:"tracestate,omitempty"`
 }
 
 // DeliverRequest batches deliveries bound for a single remote backend pod.
 type DeliverRequest struct {
-	From       string        `json:"from"`
-	ReceivedAt int64         `json:"received_at"`
-	Items      []DeliverItem `json:"items"`
+	From        string        `json:"from"`
+	ReceivedAt  int64         `json:"received_at"`
+	Traceparent string        `json:"traceparent,omitempty"`
+	Tracestate  string        `json:"tracestate,omitempty"`
+	Items       []DeliverItem `json:"items"`
 }
 
 // QuotaCheckRequest asks a remote backend pod whether an address is over quota.
@@ -203,9 +213,13 @@ func appendRemoteBatchWithMeta(batches map[int][]DeliverItem, t target, raw, sto
 }
 
 func flushRemoteBatches(batches map[int][]DeliverItem, from string, received time.Time) error {
+	return flushRemoteBatchesWithContext(context.Background(), batches, from, received)
+}
+
+func flushRemoteBatchesWithContext(ctx context.Context, batches map[int][]DeliverItem, from string, received time.Time) error {
 	rt := clusterHook.Load()
 	for nodeID, items := range batches {
-		if err := deliverBatchViaLMTP(rt, nodeID, from, received, items); err != nil {
+		if err := deliverBatchViaLMTPWithContext(ctx, rt, nodeID, from, received, items); err != nil {
 			return err
 		}
 	}
@@ -224,7 +238,11 @@ func overReceiveQuotaFor(t target) error {
 }
 
 func postClusterJSON(nodeID int, path string, body any) (*http.Response, *clusterRuntime, error) {
-	rt, req, err := buildClusterPostReq(nodeID, path, body)
+	return postClusterJSONWithContext(context.Background(), nodeID, path, body)
+}
+
+func postClusterJSONWithContext(ctx context.Context, nodeID int, path string, body any) (*http.Response, *clusterRuntime, error) {
+	rt, req, err := buildClusterPostReqWithContext(ctx, nodeID, path, body)
 	if err != nil {
 		return nil, rt, err
 	}
@@ -234,7 +252,7 @@ func postClusterJSON(nodeID int, path string, body any) (*http.Response, *cluste
 	return resp, rt, err
 }
 
-func buildClusterPostReq(nodeID int, path string, body any) (*clusterRuntime, *http.Request, error) {
+func buildClusterPostReqWithContext(ctx context.Context, nodeID int, path string, body any) (*clusterRuntime, *http.Request, error) {
 	rt, baseURL, err := resolveClusterPostTarget(nodeID)
 	if err != nil {
 		return rt, nil, err
@@ -243,7 +261,7 @@ func buildClusterPostReq(nodeID int, path string, body any) (*clusterRuntime, *h
 	if err != nil {
 		return nil, nil, err
 	}
-	req, err := http.NewRequest(http.MethodPost, baseURL+path, bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+path, bytes.NewReader(payload))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -251,6 +269,7 @@ func buildClusterPostReq(nodeID int, path string, body any) (*clusterRuntime, *h
 	if err := cluster.StampOutboundHTTP(req, rt.secret, 0, "", time.Now()); err != nil {
 		return nil, nil, err
 	}
+	observability.InjectHTTPHeaders(ctx, req.Header)
 	return rt, req, nil
 }
 
@@ -319,10 +338,20 @@ func checkRemoteQuota(nodeID int, addr, kind string) bool {
 	return res.Over
 }
 
-func deliverRemoteBatch(nodeID int, from string, received time.Time, items []DeliverItem) error {
-	resp, rt, err := postClusterJSON(nodeID, ClusterDeliverPath, DeliverRequest{
-		From: from, ReceivedAt: received.Unix(), Items: items,
+func deliverRemoteBatchWithContext(ctx context.Context, nodeID int, from string, received time.Time, items []DeliverItem) error {
+	spanCtx, span := observability.StartTraceSpan(ctx, "cluster.http.deliver", attribute.Int("hermex.target_node", nodeID))
+	defer span.End()
+	tp, ts := observability.FormatTraceContext(spanCtx)
+	for i := range items {
+		if items[i].Traceparent == "" {
+			items[i].Traceparent = tp
+			items[i].Tracestate = ts
+		}
+	}
+	resp, rt, err := postClusterJSONWithContext(spanCtx, nodeID, ClusterDeliverPath, DeliverRequest{
+		From: from, ReceivedAt: received.Unix(), Traceparent: tp, Tracestate: ts, Items: items,
 	})
+	observability.EndSpan(span, err)
 	if err != nil {
 		return err
 	}
@@ -381,6 +410,9 @@ func (h *clusterHandler) handleDeliver(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	ctx := observability.ExtractHTTPHeaders(r.Context(), r.Header)
+	ctx, span := observability.StartTraceSpan(ctx, "cluster.deliver")
+	defer span.End()
 	var req DeliverRequest
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxClusterBodyBytes))
 	if err := dec.Decode(&req); err != nil {
@@ -392,7 +424,7 @@ func (h *clusterHandler) handleDeliver(w http.ResponseWriter, r *http.Request) {
 		received = time.Now()
 	}
 	for idx := range req.Items {
-		if status, err := h.deliverOne(req.From, received, req.Items[idx]); err != nil {
+		if status, err := h.deliverOneWithContext(ctx, req.From, req.Traceparent, req.Tracestate, received, req.Items[idx]); err != nil {
 			h.logFail("cluster.deliver.fail", req.Items[idx].Address, hop, err)
 			http.Error(w, err.Error(), status)
 			return
@@ -417,7 +449,7 @@ func isMailboxMoveLocked(accounts directory.Accounts, addr string) bool {
 	return err == nil && locked
 }
 
-func (h *clusterHandler) deliverOne(from string, received time.Time, item DeliverItem) (int, error) {
+func (h *clusterHandler) deliverOneWithContext(ctx context.Context, from, reqTP, reqTS string, received time.Time, item DeliverItem) (int, error) {
 	if isMailboxMoveLocked(h.accounts, item.Address) {
 		return http.StatusServiceUnavailable, errors.New("mailbox move in progress")
 	}
@@ -429,18 +461,56 @@ func (h *clusterHandler) deliverOne(from string, received time.Time, item Delive
 	if err != nil {
 		return status, err
 	}
-	raw, err := base64.StdEncoding.DecodeString(item.RawB64)
+	raw, stored, status, err := decodeClusterDeliverBytes(from, item)
 	if err != nil {
-		return http.StatusBadRequest, fmt.Errorf("invalid raw_b64: %w", err)
+		return status, err
 	}
-	stored := withReturnPath(raw, from)
+	itemCtx, itemSpan, parentSID := startClusterItemSpan(ctx, reqTP, reqTS, item)
+	defer itemSpan.End()
+	cleanedRaw := observability.StripMessageTraceHeaders(raw)
+	cleanedStored := observability.StripMessageTraceHeaders(stored)
+	meta := buildClusterDeliveryMeta(item)
+	dErr := fileDeliveryWithMeta(h.accounts, from, item.Address, path, cleanedRaw, cleanedStored, received, item.Folder, meta)
+	observability.EndSpan(itemSpan, dErr)
+	msgMeta := extractTraceMessageMeta(cleanedRaw)
+	traceClusterReceiveDelivery(item.TraceID, observability.TraceIDFromContext(itemCtx), msgMeta.msgID, item.Address, item.Folder, dErr, received, observability.SpanIDFromContext(itemCtx), parentSID)
+	if dErr != nil {
+		return http.StatusServiceUnavailable, dErr
+	}
+	return http.StatusOK, nil
+}
+
+func decodeClusterDeliverBytes(from string, item DeliverItem) (raw, stored []byte, status int, err error) {
+	raw, err = base64.StdEncoding.DecodeString(item.RawB64)
+	if err != nil {
+		return nil, nil, http.StatusBadRequest, fmt.Errorf("invalid raw_b64: %w", err)
+	}
+	stored = withReturnPath(raw, from)
 	if item.StoredB64 != "" {
 		stored, err = base64.StdEncoding.DecodeString(item.StoredB64)
 		if err != nil {
-			return http.StatusBadRequest, fmt.Errorf("invalid stored_b64: %w", err)
+			return nil, nil, http.StatusBadRequest, fmt.Errorf("invalid stored_b64: %w", err)
 		}
 	}
-	meta := deliveryMeta{
+	return raw, stored, http.StatusOK, nil
+}
+
+func startClusterItemSpan(ctx context.Context, reqTP, reqTS string, item DeliverItem) (context.Context, trace.Span, string) {
+	tp, ts := item.Traceparent, item.Tracestate
+	if tp == "" {
+		tp, ts = reqTP, reqTS
+	}
+	baseCtx := observability.ExtractTraceContext(ctx, tp, ts)
+	parentSID := observability.ParseTraceparentSpanID(tp)
+	if parentSID == "" {
+		parentSID = observability.SpanIDFromContext(baseCtx)
+	}
+	itemCtx, span := observability.StartTraceSpan(baseCtx, "cluster.deliver.item", attribute.Int("hermex.target_node", item.TargetNode))
+	return itemCtx, span, parentSID
+}
+
+func buildClusterDeliveryMeta(item DeliverItem) deliveryMeta {
+	return deliveryMeta{
 		spam: sieve.SpamInfo{
 			Tested:    item.SpamTested,
 			Score:     item.SpamScore,
@@ -453,10 +523,6 @@ func (h *clusterHandler) deliverOne(from string, received time.Time, item Delive
 		},
 		targetFolder: item.TargetFolder,
 	}
-	if err := fileDeliveryWithMeta(h.accounts, from, item.Address, path, raw, stored, received, item.Folder, meta); err != nil {
-		return http.StatusServiceUnavailable, err
-	}
-	return http.StatusOK, nil
 }
 
 func (h *clusterHandler) handleQuotaCheck(w http.ResponseWriter, r *http.Request) {
@@ -464,6 +530,9 @@ func (h *clusterHandler) handleQuotaCheck(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
+	ctx := observability.ExtractHTTPHeaders(r.Context(), r.Header)
+	_, span := observability.StartTraceSpan(ctx, "cluster.quota_check")
+	defer span.End()
 	var req QuotaCheckRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxQuotaBodyBytes)).Decode(&req); err != nil {
 		http.Error(w, "invalid quota request", http.StatusBadRequest)

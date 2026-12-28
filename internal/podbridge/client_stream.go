@@ -13,6 +13,7 @@ import (
 
 	"hermex/internal/cluster"
 	"hermex/internal/contactio"
+	"hermex/internal/observability"
 )
 
 // ExportParams selects the remote user mailbox format and optional folder/message.
@@ -91,6 +92,7 @@ func (c *Client) postAdminImportStream(ctx context.Context, nodeID int, p Import
 	if err := c.stampRequest(req); err != nil {
 		return nil, err
 	}
+	observability.InjectHTTPHeaders(ctx, req.Header)
 	return c.streamHTTP.Do(req)
 }
 

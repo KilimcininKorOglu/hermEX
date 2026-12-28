@@ -3583,23 +3583,28 @@ func (e *contractEnv) runClusterHAToolContracts() {
 
 func (e *contractEnv) runMessageTraceToolContracts() {
 	e.t.Helper()
+	const contractOTelID = "7bf92f3577b34da6a3ce929d0e0e4736"
+	const contractTP = "00-" + contractOTelID + "-70f067aa0ba902b7-00"
 	tid, err := e.dir.RecordMessageTrace(directory.MessageTrace{
-		MessageID: "<contract-trace@contract.test>",
-		Direction: directory.TraceDirectionInbound,
-		Source:    "smtp",
-		Sender:    "sender@other.test",
-		Recipient: "alice@contract.test",
-		Subject:   "Contract Trace",
-		Status:    directory.TraceStatusReceived,
+		OTelTraceID: contractOTelID,
+		Traceparent: contractTP,
+		MessageID:   "<contract-trace@contract.test>",
+		Direction:   directory.TraceDirectionInbound,
+		Source:      "smtp",
+		Sender:      "sender@other.test",
+		Recipient:   "alice@contract.test",
+		Subject:     "Contract Trace",
+		Status:      directory.TraceStatusReceived,
 	})
 	mustNoErr(e.t, err, "RecordMessageTrace")
 	mustNoErr(e.t, e.dir.AppendMessageTraceEvent(tid, directory.MessageTraceEvent{
+		SpanID:  "70f067aa0ba902b7",
 		Stage:   directory.TraceStageReceive,
 		Status:  directory.TraceStatusReceived,
 		Summary: "accepted",
 	}, directory.MessageTracePatch{}), "AppendMessageTraceEvent")
 
-	listRaw := e.callOK("search_message_traces", map[string]any{"recipient": "alice@contract.test", "limit": 10})
+	listRaw := e.callOK("search_message_traces", map[string]any{"recipient": "alice@contract.test", "otel_trace_id": contractOTelID, "traceparent": contractTP, "limit": 10})
 	if !strings.Contains(listRaw, tid) {
 		e.t.Fatalf("search_message_traces missing trace %s: %s", tid, listRaw)
 	}

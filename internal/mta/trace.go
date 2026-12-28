@@ -2,6 +2,7 @@ package mta
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
@@ -10,6 +11,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 
 	"hermex/internal/antibec"
 	"hermex/internal/directory"
@@ -147,6 +151,88 @@ func (s *session) SetTLSState(st tls.ConnectionState) {
 	s.tlsCurve = observability.FormatTLSCurve(st.CurveID)
 }
 
+type otelTraceFinder interface {
+	FindLatestMessageTraceByOTelID(otelTraceID, recipient string) (string, bool, error)
+}
+
+type traceSpanInfo struct {
+	ctx            context.Context
+	otelTraceID    string
+	traceparent    string
+	tracestate     string
+	rootSpanID     string
+	parentSpanID   string
+	extTraceparent string
+}
+
+func (s *session) initSessionTraceContext(raw []byte) ([]byte, func()) {
+	rawTP, rawTS := observability.ExtractMessageTraceHeaders(raw)
+	cleaned := observability.StripMessageTraceHeaders(raw)
+	var spanCtx context.Context
+	var span trace.Span
+	var parentSpanID, extTP string
+	if (s.lmtp && s.lmtpAuthed) || s.authUser != "" {
+		name := "smtp.submission"
+		if s.lmtp && s.lmtpAuthed {
+			name = "lmtp.receive"
+		}
+		parentCtx := observability.ExtractTraceContext(context.Background(), rawTP, rawTS)
+		sCtx, sp := observability.StartTraceSpan(parentCtx, name)
+		spanCtx, span = sCtx, sp
+		parentSpanID = observability.ParseTraceparentSpanID(rawTP)
+	} else {
+		extTP = rawTP
+		sCtx, sp := observability.StartRootTraceSpan(context.Background(), "smtp.receive", extTP)
+		spanCtx, span = sCtx, sp
+	}
+	tp, ts := observability.FormatTraceContext(spanCtx)
+	s.traceSpan = traceSpanInfo{
+		ctx:            spanCtx,
+		otelTraceID:    observability.TraceIDFromContext(spanCtx),
+		traceparent:    tp,
+		tracestate:     ts,
+		rootSpanID:     observability.SpanIDFromContext(spanCtx),
+		parentSpanID:   parentSpanID,
+		extTraceparent: extTP,
+	}
+	return cleaned, func() { span.End() }
+}
+
+func findMessageTraceID(cfg *messageTraceConfig, otelTraceID, msgID, rcpt string) (string, bool) {
+	if otelTraceID != "" {
+		if finder, ok := cfg.rec.(otelTraceFinder); ok {
+			if tid, found, err := finder.FindLatestMessageTraceByOTelID(otelTraceID, rcpt); err == nil && found {
+				return tid, true
+			}
+		}
+	}
+	if msgID == "" {
+		return "", false
+	}
+	tid, found, err := cfg.rec.FindLatestMessageTraceID(msgID, rcpt)
+	if err != nil || !found {
+		return "", false
+	}
+	return tid, true
+}
+
+func newChildSpanInfo(parent context.Context, name string, attrs ...attribute.KeyValue) (traceSpanInfo, func()) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	parentSID := observability.SpanIDFromContext(parent)
+	spanCtx, span := observability.StartTraceSpan(parent, name, attrs...)
+	tp, ts := observability.FormatTraceContext(spanCtx)
+	return traceSpanInfo{
+		ctx:          spanCtx,
+		otelTraceID:  observability.TraceIDFromContext(spanCtx),
+		traceparent:  tp,
+		tracestate:   ts,
+		rootSpanID:   observability.SpanIDFromContext(spanCtx),
+		parentSpanID: parentSID,
+	}, func() { observability.EndSpan(span, nil) }
+}
+
 func (s *session) traceStart(raw []byte, received time.Time) {
 	cfg := activeTraceConfig()
 	if cfg == nil {
@@ -162,32 +248,59 @@ func (s *session) traceStart(raw []byte, received time.Time) {
 		ipStr = ip.String()
 	}
 	s.traceIDs = make(map[string]string, len(rcpts))
-	src := "smtp"
-	if s.authUser != "" {
-		src = "submission"
+	src := sessionTraceSource(s.lmtp, s.authUser != "")
+	details := map[string]any{"auth_user": s.authUser}
+	if s.traceSpan.extTraceparent != "" {
+		details["external_traceparent"] = s.traceSpan.extTraceparent
 	}
 	for i := range rcpts {
 		rcpt := rcpts[i]
-		dir := traceDirection(s.accounts, s.authUser != "", rcpt)
-		tid := recordStartTrace(cfg, directory.MessageTrace{
-			MessageID:  meta.msgID,
-			Direction:  dir,
-			Source:     src,
-			Sender:     s.from,
-			Recipient:  rcpt,
-			Subject:    meta.subject,
-			SizeBytes:  meta.sizeBytes,
-			RemoteIP:   ipStr,
-			TLSVersion: s.tlsVersion,
-			TLSCipher:  s.tlsCipher,
-			TLSCurve:   s.tlsCurve,
-			Status:     directory.TraceStatusReceived,
-			StartedAt:  received.Unix(),
-		}, "accepted SMTP DATA", map[string]any{"auth_user": s.authUser, "local_mailbox": rcptMeta[rcpt].localPath != ""})
+		tid := s.startOrReuseRecipientTrace(cfg, meta, rcpt, src, ipStr, rcptMeta[rcpt].localPath != "", details, received)
 		if tid != "" {
 			s.traceIDs[strings.ToLower(rcpt)] = tid
 		}
 	}
+}
+
+func sessionTraceSource(isLMTP, authed bool) string {
+	if isLMTP {
+		return "lmtp"
+	}
+	if authed {
+		return "submission"
+	}
+	return "smtp"
+}
+
+func (s *session) startOrReuseRecipientTrace(cfg *messageTraceConfig, meta traceMsgMeta, rcpt, src, ipStr string, localBox bool, baseDetails map[string]any, received time.Time) string {
+	if s.lmtp && s.lmtpAuthed && s.traceSpan.otelTraceID != "" {
+		if existing, found := findMessageTraceID(cfg, s.traceSpan.otelTraceID, meta.msgID, rcpt); found {
+			return existing
+		}
+	}
+	details := map[string]any{"local_mailbox": localBox}
+	for k, v := range baseDetails {
+		details[k] = v
+	}
+	dir := traceDirection(s.accounts, s.authUser != "", rcpt)
+	return recordStartTraceWithSpan(cfg, directory.MessageTrace{
+		OTelTraceID: s.traceSpan.otelTraceID,
+		Traceparent: s.traceSpan.traceparent,
+		Tracestate:  s.traceSpan.tracestate,
+		MessageID:   meta.msgID,
+		Direction:   dir,
+		Source:      src,
+		Sender:      s.from,
+		Recipient:   rcpt,
+		Subject:     meta.subject,
+		SizeBytes:   meta.sizeBytes,
+		RemoteIP:    ipStr,
+		TLSVersion:  s.tlsVersion,
+		TLSCipher:   s.tlsCipher,
+		TLSCurve:    s.tlsCurve,
+		Status:      directory.TraceStatusReceived,
+		StartedAt:   received.Unix(),
+	}, "accepted SMTP DATA", details, s.traceSpan.rootSpanID, s.traceSpan.parentSpanID)
 }
 
 func traceDirection(accounts directory.Accounts, authed bool, rcpt string) string {
@@ -200,23 +313,25 @@ func traceDirection(accounts directory.Accounts, authed bool, rcpt string) strin
 	return directory.TraceDirectionInternal
 }
 
-func recordStartTrace(cfg *messageTraceConfig, tr directory.MessageTrace, summary string, details map[string]any) string {
+func recordStartTraceWithSpan(cfg *messageTraceConfig, tr directory.MessageTrace, summary string, details map[string]any, spanID, parentSpanID string) string {
 	tid, err := cfg.rec.RecordMessageTrace(tr)
 	if err != nil {
 		logTraceFail(cfg, "record", tr.Sender, err)
 		return ""
 	}
 	ev := directory.MessageTraceEvent{
-		Stage:       directory.TraceStageReceive,
-		Status:      directory.TraceStatusReceived,
-		NodeID:      cfg.nodeID,
-		RemoteIP:    tr.RemoteIP,
-		TLSVersion:  tr.TLSVersion,
-		TLSCipher:   tr.TLSCipher,
-		TLSCurve:    tr.TLSCurve,
-		Summary:     summary,
-		DetailsJSON: encodeTraceDetails(details),
-		OccurredAt:  tr.StartedAt,
+		SpanID:       spanID,
+		ParentSpanID: parentSpanID,
+		Stage:        directory.TraceStageReceive,
+		Status:       directory.TraceStatusReceived,
+		NodeID:       cfg.nodeID,
+		RemoteIP:     tr.RemoteIP,
+		TLSVersion:   tr.TLSVersion,
+		TLSCipher:    tr.TLSCipher,
+		TLSCurve:     tr.TLSCurve,
+		Summary:      summary,
+		DetailsJSON:  encodeTraceDetails(details),
+		OccurredAt:   tr.StartedAt,
 	}
 	if aErr := cfg.rec.AppendMessageTraceEvent(tid, ev, directory.MessageTracePatch{}); aErr != nil {
 		logTraceFail(cfg, "append_receive", tr.Sender, aErr)
@@ -287,11 +402,12 @@ func (s *session) traceAV(dec avDecision, virusName string, when time.Time) {
 		summary = "virus detected and quarantined: " + virusName
 	}
 	appendTraceMap(s.traceIDs, nil, directory.MessageTraceEvent{
-		Stage:       directory.TraceStageAntivirus,
-		Status:      verdict,
-		Summary:     summary,
-		DetailsJSON: encodeTraceDetails(map[string]any{"virus": virusName}),
-		OccurredAt:  when.Unix(),
+		ParentSpanID: s.traceSpan.rootSpanID,
+		Stage:        directory.TraceStageAntivirus,
+		Status:       verdict,
+		Summary:      summary,
+		DetailsJSON:  encodeTraceDetails(map[string]any{"virus": virusName}),
+		OccurredAt:   when.Unix(),
 	}, patch)
 }
 
@@ -320,11 +436,12 @@ func (s *session) traceAntispam(sc scoring, when time.Time) {
 		"reasons": strings.Join(sc.verdict.Reasons, "; "),
 	}
 	appendTraceMap(s.traceIDs, nil, directory.MessageTraceEvent{
-		Stage:       directory.TraceStageAntispam,
-		Status:      verdict,
-		Summary:     fmt.Sprintf("score=%d spf=%s dkim=%s dmarc=%s", sc.verdict.Score, sc.verdict.SPF, sc.verdict.DKIM, sc.verdict.DMARC),
-		DetailsJSON: encodeTraceDetails(details),
-		OccurredAt:  when.Unix(),
+		ParentSpanID: s.traceSpan.rootSpanID,
+		Stage:        directory.TraceStageAntispam,
+		Status:       verdict,
+		Summary:      fmt.Sprintf("score=%d spf=%s dkim=%s dmarc=%s", sc.verdict.Score, sc.verdict.SPF, sc.verdict.DKIM, sc.verdict.DMARC),
+		DetailsJSON:  encodeTraceDetails(details),
+		OccurredAt:   when.Unix(),
 	}, patch)
 }
 
@@ -400,7 +517,32 @@ func traceTransportOutcome(traceIDs map[string]string, res transportrule.EvalRes
 	}
 }
 
+func attachRemoteItemTrace(items []DeliverItem, traceID, tp, ts string) {
+	if len(items) == 0 {
+		return
+	}
+	last := &items[len(items)-1]
+	last.TraceID = traceID
+	last.Traceparent = tp
+	last.Tracestate = ts
+}
+
+func traceRemoteBatchOutcome(traceIDs map[string]string, parentSID string, batches map[int][]DeliverItem, err error, when time.Time) {
+	if len(traceIDs) == 0 {
+		return
+	}
+	for nodeID, items := range batches {
+		for idx := range items {
+			traceClusterHandoff(traceIDs, items[idx].Address, nodeID, "cluster", err, when, observability.ParseTraceparentSpanID(items[idx].Traceparent), parentSID)
+		}
+	}
+}
+
 func traceLocalDelivery(traceIDs map[string]string, rcpt string, folder int64, remoteNode int, err error, when time.Time) {
+	traceLocalDeliveryWithSpan(traceIDs, rcpt, folder, remoteNode, err, when, "", "")
+}
+
+func traceLocalDeliveryWithSpan(traceIDs map[string]string, rcpt string, folder int64, remoteNode int, err error, when time.Time, spanID, parentSpanID string) {
 	if len(traceIDs) == 0 {
 		return
 	}
@@ -417,15 +559,77 @@ func traceLocalDelivery(traceIDs map[string]string, rcpt string, folder int64, r
 		patch = directory.MessageTracePatch{Status: new(directory.TraceStatusDeferred), StatusDetail: new(err.Error())}
 	}
 	appendTraceMap(traceIDs, []string{rcpt}, directory.MessageTraceEvent{
-		Stage:       directory.TraceStageDelivery,
-		Status:      st,
-		Summary:     summary,
-		DetailsJSON: encodeTraceDetails(map[string]any{"folder": folderName, "remote_node": remoteNode}),
-		OccurredAt:  when.Unix(),
+		SpanID:       spanID,
+		ParentSpanID: parentSpanID,
+		Stage:        directory.TraceStageDelivery,
+		Status:       st,
+		Summary:      summary,
+		DetailsJSON:  encodeTraceDetails(map[string]any{"folder": folderName, "remote_node": remoteNode}),
+		OccurredAt:   when.Unix(),
 	}, patch)
 }
 
-func traceRelayQueued(traceIDs map[string]string, rcpts []string, requireTLS, forward bool, err error, when time.Time) {
+func traceClusterHandoff(traceIDs map[string]string, rcpt string, targetNode int, transport string, err error, when time.Time, spanID, parentSpanID string) {
+	if len(traceIDs) == 0 {
+		return
+	}
+	st := directory.TraceStatusRelayed
+	summary := fmt.Sprintf("handed off to node %d via %s", targetNode, transport)
+	patch := directory.MessageTracePatch{}
+	if err != nil {
+		st = directory.TraceStatusDeferred
+		summary = fmt.Sprintf("handoff to node %d via %s deferred", targetNode, transport)
+		patch = directory.MessageTracePatch{Status: new(directory.TraceStatusDeferred), StatusDetail: new(err.Error())}
+	}
+	appendTraceMap(traceIDs, []string{rcpt}, directory.MessageTraceEvent{
+		SpanID:       spanID,
+		ParentSpanID: parentSpanID,
+		Stage:        directory.TraceStageClusterHandoff,
+		Status:       st,
+		Summary:      summary,
+		DetailsJSON:  encodeTraceDetails(map[string]any{"target_node": targetNode, "transport": transport}),
+		OccurredAt:   when.Unix(),
+	}, patch)
+}
+
+func traceClusterReceiveDelivery(traceID, otelTraceID, msgID, rcpt string, folder int64, err error, when time.Time, spanID, parentSpanID string) {
+	cfg := activeTraceConfig()
+	if cfg == nil {
+		return
+	}
+	tid := traceID
+	if tid == "" {
+		foundID, ok := findMessageTraceID(cfg, otelTraceID, msgID, rcpt)
+		if !ok {
+			return
+		}
+		tid = foundID
+	}
+	folderName := "Inbox"
+	if folder == int64(mapi.PrivateFIDJunk) {
+		folderName = "Junk"
+	}
+	st := directory.TraceStatusDelivered
+	summary := fmt.Sprintf("delivered to %s on node %d", folderName, cfg.nodeID)
+	patch := directory.MessageTracePatch{Status: new(directory.TraceStatusDelivered), StatusDetail: new(summary)}
+	if err != nil {
+		st = directory.TraceStatusDeferred
+		summary = fmt.Sprintf("delivery deferred on node %d", cfg.nodeID)
+		patch = directory.MessageTracePatch{Status: new(directory.TraceStatusDeferred), StatusDetail: new(err.Error())}
+	}
+	appendOneTrace(cfg, tid, directory.MessageTraceEvent{
+		SpanID:       spanID,
+		ParentSpanID: parentSpanID,
+		Stage:        directory.TraceStageDelivery,
+		Status:       st,
+		NodeID:       cfg.nodeID,
+		Summary:      summary,
+		DetailsJSON:  encodeTraceDetails(map[string]any{"folder": folderName, "node_id": cfg.nodeID}),
+		OccurredAt:   when.Unix(),
+	}, patch)
+}
+
+func traceRelayQueuedWithSpan(traceIDs map[string]string, rcpts []string, requireTLS, forward bool, err error, when time.Time, spanID, parentSpanID string) {
 	if len(traceIDs) == 0 || len(rcpts) == 0 {
 		return
 	}
@@ -441,15 +645,21 @@ func traceRelayQueued(traceIDs map[string]string, rcpts []string, requireTLS, fo
 		patch.Status = new(directory.TraceStatusRelayed)
 	}
 	appendTraceMap(traceIDs, rcpts, directory.MessageTraceEvent{
-		Stage:       directory.TraceStageRelayQueue,
-		Status:      st,
-		Summary:     summary,
-		DetailsJSON: encodeTraceDetails(map[string]any{"require_tls": requireTLS, "forward": forward}),
-		OccurredAt:  when.Unix(),
+		SpanID:       spanID,
+		ParentSpanID: parentSpanID,
+		Stage:        directory.TraceStageRelayQueue,
+		Status:       st,
+		Summary:      summary,
+		DetailsJSON:  encodeTraceDetails(map[string]any{"require_tls": requireTLS, "forward": forward}),
+		OccurredAt:   when.Unix(),
 	}, patch)
 }
 
 func traceSubmissionStart(accounts directory.Accounts, from string, recipients []string, raw []byte, source string, received time.Time) map[string]string {
+	return traceSubmissionStartWithSpan(accounts, from, recipients, raw, source, received, traceSpanInfo{})
+}
+
+func traceSubmissionStartWithSpan(accounts directory.Accounts, from string, recipients []string, raw []byte, source string, received time.Time, sp traceSpanInfo) map[string]string {
 	cfg := activeTraceConfig()
 	if cfg == nil || len(recipients) == 0 {
 		return nil
@@ -465,17 +675,20 @@ func traceSubmissionStart(accounts directory.Accounts, from string, recipients [
 			continue
 		}
 		dir := traceDirection(accounts, source != "fetchmail", rcpt)
-		tid := recordStartTrace(cfg, directory.MessageTrace{
-			MessageID: meta.msgID,
-			Direction: dir,
-			Source:    source,
-			Sender:    from,
-			Recipient: rcpt,
-			Subject:   meta.subject,
-			SizeBytes: meta.sizeBytes,
-			Status:    directory.TraceStatusReceived,
-			StartedAt: received.Unix(),
-		}, "accepted via "+source, map[string]any{"source": source})
+		tid := recordStartTraceWithSpan(cfg, directory.MessageTrace{
+			OTelTraceID: sp.otelTraceID,
+			Traceparent: sp.traceparent,
+			Tracestate:  sp.tracestate,
+			MessageID:   meta.msgID,
+			Direction:   dir,
+			Source:      source,
+			Sender:      from,
+			Recipient:   rcpt,
+			Subject:     meta.subject,
+			SizeBytes:   meta.sizeBytes,
+			Status:      directory.TraceStatusReceived,
+			StartedAt:   received.Unix(),
+		}, "accepted via "+source, map[string]any{"source": source}, sp.rootSpanID, sp.parentSpanID)
 		if tid != "" {
 			out[rcpt] = tid
 		}
@@ -544,11 +757,12 @@ func RecordRelayTraceEvent(tr relay.AttemptTrace) {
 		return
 	}
 	meta := extractTraceMessageMeta(tr.Item.Body)
-	if meta.msgID == "" {
-		return
+	otelTraceID := tr.TraceID
+	if otelTraceID == "" {
+		otelTraceID = observability.ParseTraceparentTraceID(tr.Item.Traceparent)
 	}
-	tid, found, err := cfg.rec.FindLatestMessageTraceID(meta.msgID, tr.Item.Recipient)
-	if err != nil || !found {
+	tid, found := findMessageTraceID(cfg, otelTraceID, meta.msgID, tr.Item.Recipient)
+	if !found {
 		return
 	}
 	patch := relayTracePatch(tr)
@@ -559,6 +773,8 @@ func RecordRelayTraceEvent(tr relay.AttemptTrace) {
 		observability.RecordDeliverabilityBounce(bounceCat, tr.Status)
 	}
 	ev := directory.MessageTraceEvent{
+		SpanID:         tr.SpanID,
+		ParentSpanID:   tr.ParentSpanID,
 		Stage:          tr.Stage,
 		Status:         tr.Status,
 		NodeID:         cfg.nodeID,

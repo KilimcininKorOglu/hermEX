@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"hermex/internal/directory"
+	"hermex/internal/observability"
 )
 
 // MessageTraceStore is the optional directory capability backing message trace API and UI.
@@ -41,6 +42,7 @@ func (s *Server) registerMessageTraceRoutes(mux *http.ServeMux) {
 
 func applyMessageTraceQueryParams(r *http.Request, f *directory.MessageTraceFilter) {
 	q := r.URL.Query()
+	f.OTelTraceID = resolveOTelTraceFilter(q.Get("otel_trace_id"), q.Get("traceparent"))
 	f.Sender = strings.TrimSpace(q.Get("sender"))
 	f.Recipient = strings.TrimSpace(q.Get("recipient"))
 	f.MessageID = strings.TrimSpace(q.Get("message_id"))
@@ -52,6 +54,21 @@ func applyMessageTraceQueryParams(r *http.Request, f *directory.MessageTraceFilt
 	f.Until = parseAuditTimeParam(firstNonEmptyStr(q.Get("until"), q.Get("to")), true)
 	f.Limit = parseBoundedInt(q.Get("limit"), 100, 1000)
 	f.Offset = max(parseBoundedInt(q.Get("offset"), 0, 1000000), 0)
+}
+
+func resolveOTelTraceFilter(otelID, traceparent string) string {
+	if v := strings.ToLower(strings.TrimSpace(otelID)); v != "" {
+		return v
+	}
+	tp := strings.TrimSpace(traceparent)
+	if tp == "" {
+		return ""
+	}
+	if parsed := observability.ParseTraceparentTraceID(tp); parsed != "" {
+		return parsed
+	}
+	// Fail closed on malformed traceparent input so no unrelated traces match.
+	return "__invalid__"
 }
 
 func (s *Server) messageTraceFilterForUser(r *http.Request, userID int64) (directory.MessageTraceFilter, bool, error) {
@@ -187,7 +204,7 @@ func (s *Server) writeMessageTraceJSON(w http.ResponseWriter, items []directory.
 func (s *Server) writeMessageTraceCSV(w http.ResponseWriter, items []directory.MessageTrace) {
 	var buf bytes.Buffer
 	cw := csv.NewWriter(&buf)
-	header := []string{"trace_id", "started_at", "direction", "source", "sender", "recipient", "subject", "message_id", "size_bytes", "remote_ip", "tls_version", "spam_score", "spam_verdict", "av_verdict", "status", "status_detail"}
+	header := []string{"trace_id", "otel_trace_id", "started_at", "direction", "source", "sender", "recipient", "subject", "message_id", "size_bytes", "remote_ip", "tls_version", "spam_score", "spam_verdict", "av_verdict", "status", "status_detail"}
 	if err := cw.Write(header); err != nil {
 		s.fail(w, "csv error", err, http.StatusInternalServerError)
 		return
@@ -195,7 +212,7 @@ func (s *Server) writeMessageTraceCSV(w http.ResponseWriter, items []directory.M
 	for idx := range items {
 		t := items[idx]
 		row := []string{
-			t.TraceID,
+			t.TraceID, t.OTelTraceID,
 			time.Unix(t.StartedAt, 0).UTC().Format(time.RFC3339),
 			t.Direction, t.Source, t.Sender, t.Recipient, t.Subject, t.MessageID,
 			strconv.FormatInt(t.SizeBytes, 10), t.RemoteIP, t.TLSVersion,

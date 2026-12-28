@@ -2,7 +2,9 @@ package observability
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -387,6 +389,309 @@ func TraceIDFromContext(ctx context.Context) string {
 		return ""
 	}
 	return sc.TraceID().String()
+}
+
+// SpanIDFromContext returns the active 16-char W3C span ID or "".
+func SpanIDFromContext(ctx context.Context) string {
+	sc := trace.SpanContextFromContext(ctx)
+	if !sc.IsValid() {
+		return ""
+	}
+	return sc.SpanID().String()
+}
+
+const (
+	w3cTraceparentLen = 55
+	maxTracestateLen  = 512
+)
+
+// ValidateTraceparent reports whether raw conforms strictly to W3C Trace Context v00.
+func ValidateTraceparent(raw string) bool {
+	_, _, _, ok := ParseTraceparent(raw)
+	return ok
+}
+
+// ParseTraceparent parses a strict W3C Trace Context v00 header value.
+func ParseTraceparent(raw string) (traceID, spanID string, flags byte, ok bool) {
+	if !hasTraceparentShape(raw) {
+		return "", "", 0, false
+	}
+	tid, sid, fl := raw[3:35], raw[36:52], raw[53:55]
+	if !validTraceparentIDs(tid, sid, fl) {
+		return "", "", 0, false
+	}
+	flagBytes, err := hex.DecodeString(fl)
+	if err != nil || len(flagBytes) != 1 {
+		return "", "", 0, false
+	}
+	return tid, sid, flagBytes[0], true
+}
+
+func hasTraceparentShape(raw string) bool {
+	return len(raw) == w3cTraceparentLen && raw[2] == '-' && raw[35] == '-' && raw[52] == '-' && raw[0:2] == "00"
+}
+
+func validTraceparentIDs(tid, sid, fl string) bool {
+	if !isLowerHex(tid) || !isLowerHex(sid) || !isLowerHex(fl) {
+		return false
+	}
+	return !isAllZero(tid) && !isAllZero(sid)
+}
+
+func isLowerHex(s string) bool {
+	for i := range len(s) {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func isAllZero(s string) bool {
+	for i := range len(s) {
+		if s[i] != '0' {
+			return false
+		}
+	}
+	return true
+}
+
+// ParseTraceparentTraceID returns the 32-char W3C trace ID from raw, or "" when invalid.
+func ParseTraceparentTraceID(raw string) string {
+	tid, _, _, ok := ParseTraceparent(raw)
+	if !ok {
+		return ""
+	}
+	return tid
+}
+
+// ParseTraceparentSpanID returns the 16-char W3C parent span ID from raw, or "" when invalid.
+func ParseTraceparentSpanID(raw string) string {
+	_, sid, _, ok := ParseTraceparent(raw)
+	if !ok {
+		return ""
+	}
+	return sid
+}
+
+// SanitizeTracestate strips control characters and bounds length to 512 bytes.
+func SanitizeTracestate(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || containsControlChars(trimmed) {
+		return ""
+	}
+	if len(trimmed) > maxTracestateLen {
+		return ""
+	}
+	return trimmed
+}
+
+// FormatTraceContext returns the canonical W3C traceparent and sanitized tracestate
+// from ctx, or empty strings when ctx carries no valid SpanContext.
+func FormatTraceContext(ctx context.Context) (traceparent, tracestate string) {
+	sc := trace.SpanContextFromContext(ctx)
+	if !sc.IsValid() {
+		return "", ""
+	}
+	tp := fmt.Sprintf("00-%s-%s-%02x", sc.TraceID().String(), sc.SpanID().String(), byte(sc.TraceFlags()))
+	ts := SanitizeTracestate(sc.TraceState().String())
+	return tp, ts
+}
+
+// ExtractTraceContext extracts valid W3C traceparent and tracestate values into ctx.
+// Invalid or malformed values are ignored without modifying ctx.
+func ExtractTraceContext(ctx context.Context, traceparent, tracestate string) context.Context {
+	if !ValidateTraceparent(traceparent) {
+		return ctx
+	}
+	carrier := propagation.MapCarrier{"traceparent": traceparent}
+	if ts := SanitizeTracestate(tracestate); ts != "" {
+		carrier["tracestate"] = ts
+	}
+	initPropagator()
+	return otel.GetTextMapPropagator().Extract(ctx, carrier)
+}
+
+func randomSpanContext(parent trace.SpanContext) trace.SpanContext {
+	var tid trace.TraceID
+	var sid trace.SpanID
+	var flags trace.TraceFlags
+	var ts trace.TraceState
+	if parent.IsValid() {
+		tid = parent.TraceID()
+		flags = parent.TraceFlags()
+		ts = parent.TraceState()
+	} else if _, err := rand.Read(tid[:]); err != nil || tid == (trace.TraceID{}) {
+		return trace.SpanContext{}
+	}
+	if _, err := rand.Read(sid[:]); err != nil || sid == (trace.SpanID{}) {
+		return trace.SpanContext{}
+	}
+	return trace.NewSpanContext(trace.SpanContextConfig{
+		TraceID:    tid,
+		SpanID:     sid,
+		TraceFlags: flags,
+		TraceState: ts,
+		Remote:     true,
+	})
+}
+
+// StartTraceSpan starts a child span from ctx and ensures ctx carries a valid W3C
+// Trace Context even when OTLP export is inactive (noop provider), without forcing
+// downstream sampling.
+func StartTraceSpan(ctx context.Context, spanName string, attrs ...attribute.KeyValue) (context.Context, trace.Span) {
+	parent := trace.SpanContextFromContext(ctx)
+	spanCtx, span := StartSpan(ctx, spanName, attrs...)
+	spanSC := span.SpanContext()
+	if spanSC.IsValid() && (!parent.IsValid() || spanSC.SpanID() != parent.SpanID()) {
+		return spanCtx, span
+	}
+	if syn := randomSpanContext(parent); syn.IsValid() {
+		spanCtx = trace.ContextWithRemoteSpanContext(spanCtx, syn)
+	}
+	return spanCtx, span
+}
+
+// StartRootTraceSpan always begins a fresh root trace ID regardless of any parent
+// context in ctx. When externalTraceparent is a valid W3C traceparent, it is attached
+// only as an informative span link and attribute (never trusted as parent).
+func StartRootTraceSpan(ctx context.Context, spanName, externalTraceparent string, attrs ...attribute.KeyValue) (context.Context, trace.Span) {
+	initPropagator()
+	base := trace.ContextWithSpanContext(ctx, trace.SpanContext{})
+	opts := []trace.SpanStartOption{trace.WithNewRoot(), trace.WithAttributes(attrs...)}
+	if ValidateTraceparent(externalTraceparent) {
+		extCtx := ExtractTraceContext(context.Background(), externalTraceparent, "")
+		extSC := trace.SpanContextFromContext(extCtx)
+		if extSC.IsValid() {
+			opts = append(opts, trace.WithLinks(trace.Link{SpanContext: extSC}))
+			opts = append(opts, trace.WithAttributes(attribute.String("hermex.external_traceparent", externalTraceparent)))
+		}
+	}
+	spanCtx, span := otel.Tracer("hermex").Start(base, spanName, opts...)
+	if span.SpanContext().IsValid() {
+		return spanCtx, span
+	}
+	if syn := randomSpanContext(trace.SpanContext{}); syn.IsValid() {
+		spanCtx = trace.ContextWithRemoteSpanContext(spanCtx, syn)
+	}
+	return spanCtx, span
+}
+
+// ExtractMessageTraceHeaders reads Traceparent and Tracestate from the RFC 5322
+// header block of raw, stopping at the first empty line.
+func ExtractMessageTraceHeaders(raw []byte) (traceparent, tracestate string) {
+	hdrEnd := findHeaderBlockEnd(raw)
+	for _, line := range splitUnfoldedHeaders(raw[:hdrEnd]) {
+		name, val, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(name))
+		clean := strings.TrimSpace(val)
+		if key == "traceparent" && traceparent == "" && ValidateTraceparent(clean) {
+			traceparent = clean
+		} else if key == "tracestate" && tracestate == "" {
+			tracestate = SanitizeTracestate(clean)
+		}
+	}
+	return traceparent, tracestate
+}
+
+// StripMessageTraceHeaders removes Traceparent and Tracestate header lines from
+// the RFC 5322 header block of raw while preserving the message body byte-for-byte.
+func StripMessageTraceHeaders(raw []byte) []byte {
+	hdrEnd := findHeaderBlockEnd(raw)
+	if hdrEnd == 0 {
+		return raw
+	}
+	hdr := raw[:hdrEnd]
+	out := make([]byte, 0, len(raw))
+	skipCont := false
+	modified := false
+	for len(hdr) > 0 {
+		line, rest := nextHeaderLine(hdr)
+		hdr = rest
+		if isTraceHeaderLine(line) {
+			skipCont = true
+			modified = true
+			continue
+		}
+		if skipCont && (strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t")) {
+			modified = true
+			continue
+		}
+		skipCont = false
+		out = append(out, line...)
+	}
+	if !modified {
+		return raw
+	}
+	return append(out, raw[hdrEnd:]...)
+}
+
+// SetMessageTraceHeaders replaces any Traceparent/Tracestate headers in raw with
+// the validated traceparent and optional sanitized tracestate values.
+func SetMessageTraceHeaders(raw []byte, traceparent, tracestate string) []byte {
+	if !ValidateTraceparent(traceparent) {
+		return raw
+	}
+	cleaned := StripMessageTraceHeaders(raw)
+	prefix := "Traceparent: " + traceparent + "\r\n"
+	if ts := SanitizeTracestate(tracestate); ts != "" {
+		prefix += "Tracestate: " + ts + "\r\n"
+	}
+	out := make([]byte, 0, len(prefix)+len(cleaned))
+	out = append(out, prefix...)
+	return append(out, cleaned...)
+}
+
+func findHeaderBlockEnd(raw []byte) int {
+	if idx := bytes.Index(raw, []byte("\r\n\r\n")); idx >= 0 {
+		return idx + 2
+	}
+	if idx := bytes.Index(raw, []byte("\n\n")); idx >= 0 {
+		return idx + 1
+	}
+	return len(raw)
+}
+
+func nextHeaderLine(hdr []byte) (line string, rest []byte) {
+	idx := bytes.IndexByte(hdr, '\n')
+	if idx < 0 {
+		return string(hdr), nil
+	}
+	return string(hdr[:idx+1]), hdr[idx+1:]
+}
+
+func isTraceHeaderLine(line string) bool {
+	lower := strings.ToLower(line)
+	return strings.HasPrefix(lower, "traceparent:") || strings.HasPrefix(lower, "tracestate:")
+}
+
+func splitUnfoldedHeaders(hdr []byte) []string {
+	var out []string
+	cur := ""
+	for len(hdr) > 0 {
+		line, rest := nextHeaderLine(hdr)
+		hdr = rest
+		trimmed := strings.TrimRight(line, "\r\n")
+		if trimmed == "" {
+			continue
+		}
+		if (strings.HasPrefix(trimmed, " ") || strings.HasPrefix(trimmed, "\t")) && cur != "" {
+			cur += " " + strings.TrimSpace(trimmed)
+			continue
+		}
+		if cur != "" {
+			out = append(out, cur)
+		}
+		cur = trimmed
+	}
+	if cur != "" {
+		out = append(out, cur)
+	}
+	return out
 }
 
 type statusCaptureWriter struct {

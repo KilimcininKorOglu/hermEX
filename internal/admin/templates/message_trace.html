@@ -13,6 +13,7 @@
 <label>{{t "msgtrace.sender"}} <input type="text" name="sender" value="{{.Filter.Sender}}"></label>
 <label>{{t "msgtrace.recipient"}} <input type="text" name="recipient" value="{{.Filter.Recipient}}"></label>
 <label>{{t "msgtrace.messageId"}} <input type="text" name="message_id" value="{{.Filter.MessageID}}"></label>
+<label>{{t "msgtrace.otelTraceId"}} <input type="text" name="otel_trace_id" value="{{.Filter.OTelTraceID}}" placeholder="4bf92f3577b34da6a3ce929d0e0e4736"></label>
 <label>{{t "msgtrace.query"}} <input type="text" name="q" value="{{.Filter.Query}}"></label>
 <label>{{t "msgtrace.status"}}
 <select name="status">
@@ -104,6 +105,8 @@
 {{template "card-head" (dict "Icon" "file-text" "Title" "msgtrace.summaryTitle" "Desc" "")}}
 <dl class="kv">
 <dt>{{t "msgtrace.traceId"}}</dt><dd><code>{{.Trace.TraceID}}</code></dd>
+{{if .Trace.OTelTraceID}}<dt>{{t "msgtrace.otelTraceId"}}</dt><dd><code>{{.Trace.OTelTraceID}}</code></dd>{{end}}
+{{if .Trace.Traceparent}}<dt>{{t "msgtrace.traceparent"}}</dt><dd><code>{{.Trace.Traceparent}}</code></dd>{{end}}
 <dt>{{t "msgtrace.messageId"}}</dt><dd><code>{{.Trace.MessageID}}</code></dd>
 <dt>{{t "msgtrace.time"}}</dt><dd>{{template "when" .Started}}</dd>
 <dt>{{t "msgtrace.direction"}} / {{t "msgtrace.source"}}</dt><dd>{{.Trace.Direction}} / {{.Trace.Source}}</dd>
@@ -118,12 +121,33 @@
 </dl>
 </section>
 
+{{if .Events}}
+<section class="card">
+{{template "card-head" (dict "Icon" "activity" "Title" "msgtrace.graphTitle" "Desc" "msgtrace.graphDesc")}}
+<div class="trace-graph" role="list" aria-label="{{t "msgtrace.graphTitle"}}">
+{{range .Events}}
+<div class="trace-span-row {{.DepthClass}}" role="listitem">
+<div class="trace-span-label">
+<code>{{.Stage}}</code>
+<span class="trace-node-pill">node {{.NodeID}}</span>
+<span class="trace-span-ids">{{if .SpanID}}<code>{{.SpanID}}</code>{{end}}{{if .ParentSpanID}} &larr; <code>{{.ParentSpanID}}</code>{{end}}</span>
+</div>
+<div class="trace-track" aria-hidden="true">
+<span class="trace-bar {{.BarClass}} {{.OffsetClass}} {{.WidthClass}}"></span>
+</div>
+<div class="trace-span-meta"><code>{{.Status}}</code> +{{.DeltaSec}}s</div>
+</div>
+{{end}}
+</div>
+</section>
+{{end}}
+
 <section class="card">
 {{template "card-head" (dict "Icon" "history" "Title" "msgtrace.detailTitle" "Desc" "")}}
 {{if .Events}}
 <div class="table-wrap"><table class="grid">
 <thead><tr>
-<th>{{t "msgtrace.time"}}</th><th>{{t "msgtrace.stage"}}</th><th>{{t "msgtrace.status"}}</th>
+<th>{{t "msgtrace.time"}}</th><th>{{t "msgtrace.stage"}}</th><th>{{t "msgtrace.spanId"}}</th><th>{{t "msgtrace.status"}}</th>
 <th>{{t "msgtrace.node"}}</th><th>{{t "msgtrace.host"}}</th><th>{{t "msgtrace.egressIp"}}</th>
 <th>{{t "msgtrace.tls"}}</th><th>{{t "msgtrace.policy"}}</th><th>{{t "msgtrace.smtpCode"}}</th>
 <th>{{t "msgtrace.summary"}}</th>
@@ -133,6 +157,7 @@
 <tr>
 <td>{{template "when" .Occurred}}</td>
 <td><code>{{.Stage}}</code></td>
+<td>{{if .SpanID}}<code>{{.SpanID}}</code>{{end}}{{if .ParentSpanID}}<br><small>&larr; <code>{{.ParentSpanID}}</code></small>{{end}}</td>
 <td><code>{{.Status}}</code></td>
 <td>{{.NodeID}}</td>
 <td>{{.HostOrIP}}</td>

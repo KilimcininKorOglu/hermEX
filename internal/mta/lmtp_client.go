@@ -2,6 +2,7 @@ package mta
 
 import (
 	"bufio"
+	"context"
 	"crypto/tls"
 	"encoding/base64"
 	"errors"
@@ -12,7 +13,10 @@ import (
 	"strings"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+
 	"hermex/internal/logging"
+	"hermex/internal/observability"
 	"hermex/internal/smtp"
 )
 
@@ -31,17 +35,30 @@ type lmtpClientConn struct {
 }
 
 func deliverRemoteTargetLMTPFirst(localHost string, t target, from string, raw, stored []byte, folder int64, meta deliveryMeta, received time.Time) error {
+	return deliverRemoteTargetLMTPFirstWithContext(context.Background(), localHost, t, from, raw, stored, folder, meta, received, "", "")
+}
+
+func deliverRemoteTargetLMTPFirstWithContext(ctx context.Context, localHost string, t target, from string, raw, stored []byte, folder int64, meta deliveryMeta, received time.Time, traceID, parentSID string) error {
+	sp, end := newChildSpanInfo(ctx, "cluster.lmtp.deliver", attribute.Int("hermex.target_node", t.homeserver))
+	defer end()
+	if parentSID != "" {
+		sp.parentSpanID = parentSID
+	}
 	item := makeDeliverItem(t, raw, stored, folder, meta)
+	item.TraceID = traceID
+	item.Traceparent = sp.traceparent
+	item.Tracestate = sp.tracestate
 	rt := clusterHook.Load()
+	wireRaw := observability.SetMessageTraceHeaders(raw, sp.traceparent, sp.tracestate)
 	if rt != nil && rt.router != nil && len(rt.secret) > 0 {
-		if lmtpErr, tried := tryClusterLMTPItem(rt, localHost, t.homeserver, from, t.addr, raw); tried {
+		if lmtpErr, tried := tryClusterLMTPItem(rt, localHost, t.homeserver, from, t.addr, wireRaw); tried {
 			if !errors.Is(lmtpErr, errLMTPFallback) {
 				return lmtpErr
 			}
 			logClusterWarn(rt.logger, "cluster.lmtp.fallback_http", t.addr, t.homeserver, lmtpErr)
 		}
 	}
-	if err := deliverRemoteBatch(t.homeserver, from, received, []DeliverItem{item}); err != nil {
+	if err := deliverRemoteBatchWithContext(sp.ctx, t.homeserver, from, received, []DeliverItem{item}); err != nil {
 		return &smtp.TempError{Message: "4.3.0 could not deliver the message, please retry later"}
 	}
 	return nil
@@ -91,13 +108,13 @@ func tryClusterLMTPItem(rt *clusterRuntime, localHost string, nodeID int, from, 
 	return err, true
 }
 
-func deliverBatchViaLMTP(rt *clusterRuntime, nodeID int, from string, received time.Time, items []DeliverItem) error {
+func deliverBatchViaLMTPWithContext(ctx context.Context, rt *clusterRuntime, nodeID int, from string, received time.Time, items []DeliverItem) error {
 	if !hasInternalLMTPAddr(rt, nodeID) {
-		return deliverRemoteBatch(nodeID, from, received, items)
+		return deliverRemoteBatchWithContext(ctx, nodeID, from, received, items)
 	}
 	var fallback []DeliverItem
 	for i := range items {
-		useFallback, lerr := deliverBatchItemLMTP(rt, nodeID, from, items[i])
+		useFallback, lerr := deliverBatchItemLMTPWithContext(ctx, rt, nodeID, from, &items[i])
 		if useFallback {
 			fallback = append(fallback, items[i])
 			continue
@@ -109,7 +126,7 @@ func deliverBatchViaLMTP(rt *clusterRuntime, nodeID int, from string, received t
 	if len(fallback) == 0 {
 		return nil
 	}
-	return deliverRemoteBatch(nodeID, from, received, fallback)
+	return deliverRemoteBatchWithContext(ctx, nodeID, from, received, fallback)
 }
 
 func hasInternalLMTPAddr(rt *clusterRuntime, nodeID int) bool {
@@ -120,12 +137,18 @@ func hasInternalLMTPAddr(rt *clusterRuntime, nodeID int) bool {
 	return ok && strings.TrimSpace(srv.InternalLMTPAddr) != ""
 }
 
-func deliverBatchItemLMTP(rt *clusterRuntime, nodeID int, from string, item DeliverItem) (bool, error) {
+func deliverBatchItemLMTPWithContext(ctx context.Context, rt *clusterRuntime, nodeID int, from string, item *DeliverItem) (bool, error) {
 	raw, err := base64.StdEncoding.DecodeString(item.RawB64)
 	if err != nil {
 		return true, nil
 	}
-	lerr, tried := tryClusterLMTPItem(rt, rt.hostname, nodeID, from, item.Address, raw)
+	baseCtx := observability.ExtractTraceContext(ctx, item.Traceparent, item.Tracestate)
+	sp, end := newChildSpanInfo(baseCtx, "cluster.lmtp.deliver", attribute.Int("hermex.target_node", nodeID))
+	defer end()
+	item.Traceparent = sp.traceparent
+	item.Tracestate = sp.tracestate
+	wireRaw := observability.SetMessageTraceHeaders(raw, sp.traceparent, sp.tracestate)
+	lerr, tried := tryClusterLMTPItem(rt, rt.hostname, nodeID, from, item.Address, wireRaw)
 	if !tried || errors.Is(lerr, errLMTPFallback) {
 		return true, nil
 	}

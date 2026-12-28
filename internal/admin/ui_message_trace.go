@@ -2,6 +2,7 @@ package admin
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 
@@ -10,6 +11,7 @@ import (
 
 type traceListRow struct {
 	TraceID     string
+	OTelTraceID string
 	Started     stamp
 	Direction   string
 	Source      string
@@ -25,17 +27,27 @@ type traceListRow struct {
 }
 
 type traceEventRow struct {
-	Occurred    stamp
-	Stage       string
-	Status      string
-	NodeID      int
-	HostOrIP    string
-	EgressIP    string
-	TLSLabel    string
-	TLSPolicy   string
-	SMTPCode    int
-	Summary     string
-	DetailsJSON string
+	Occurred     stamp
+	SpanID       string
+	ParentSpanID string
+	Depth        int
+	DepthClass   string
+	OffsetClass  string
+	WidthClass   string
+	OffsetPct    float64
+	WidthPct     float64
+	DeltaSec     int64
+	BarClass     string
+	Stage        string
+	Status       string
+	NodeID       int
+	HostOrIP     string
+	EgressIP     string
+	TLSLabel     string
+	TLSPolicy    string
+	SMTPCode     int
+	Summary      string
+	DetailsJSON  string
 }
 
 func (s *Server) handleUIMessageTracePage(w http.ResponseWriter, r *http.Request) {
@@ -106,6 +118,7 @@ func toTraceListRows(items []directory.MessageTrace, c clock) []traceListRow {
 		t := items[i]
 		out[i] = traceListRow{
 			TraceID:     t.TraceID,
+			OTelTraceID: t.OTelTraceID,
 			Started:     c.unix(t.StartedAt),
 			Direction:   t.Direction,
 			Source:      t.Source,
@@ -157,29 +170,150 @@ func (s *Server) handleUIMessageTraceDetail(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	c := requestClock(r)
-	evRows := make([]traceEventRow, len(det.Events))
-	for i := range det.Events {
-		ev := det.Events[i]
-		evRows[i] = traceEventRow{
-			Occurred:    c.unix(ev.OccurredAt),
-			Stage:       ev.Stage,
-			Status:      ev.Status,
-			NodeID:      ev.NodeID,
-			HostOrIP:    firstNonEmptyStr(ev.RemoteHost, ev.RemoteIP),
-			EgressIP:    ev.EgressIP,
-			TLSLabel:    joinTLSLabel(ev.TLSVersion, ev.TLSCipher),
-			TLSPolicy:   ev.TLSPolicy,
-			SMTPCode:    ev.SMTPCode,
-			Summary:     ev.Summary,
-			DetailsJSON: ev.DetailsJSON,
-		}
-	}
+	evRows := buildTraceWaterfallRows(det.Events, c)
 	s.render(w, r, "message_trace_detail.html", map[string]any{
 		"Nav":     "messagetrace",
 		"Trace":   det.Trace,
 		"Started": c.unix(det.Trace.StartedAt),
 		"Events":  evRows,
 	})
+}
+
+func buildTraceWaterfallRows(events []directory.MessageTraceEvent, c clock) []traceEventRow {
+	if len(events) == 0 {
+		return []traceEventRow{}
+	}
+	ordered := orderSpansDepthFirst(events)
+	minTs, maxTs := traceEventBounds(events)
+	spanSec := max(maxTs-minTs, 1)
+	rows := make([]traceEventRow, len(ordered))
+	for i := range ordered {
+		ev := ordered[i].ev
+		delta := max(ev.OccurredAt-minTs, 0)
+		offset := (float64(delta) / float64(spanSec)) * 88.0
+		width := max(12.0, 100.0-offset)
+		if i+1 < len(ordered) {
+			nextDelta := max(ordered[i+1].ev.OccurredAt-minTs, delta)
+			width = max(8.0, ((float64(nextDelta-delta))/float64(spanSec))*88.0)
+		}
+		if offset+width > 100.0 {
+			width = max(4.0, 100.0-offset)
+		}
+		depth := min(ordered[i].depth, 6)
+		rows[i] = traceEventRow{
+			Occurred:     c.unix(ev.OccurredAt),
+			SpanID:       ev.SpanID,
+			ParentSpanID: ev.ParentSpanID,
+			Depth:        depth,
+			DepthClass:   fmt.Sprintf("trace-depth-%d", depth),
+			OffsetClass:  bucketClass("trace-off", offset, 0, 9),
+			WidthClass:   bucketClass("trace-w", width, 1, 10),
+			OffsetPct:    roundPct(offset),
+			WidthPct:     roundPct(width),
+			DeltaSec:     delta,
+			BarClass:     traceBarClass(ev.Status),
+			Stage:        ev.Stage,
+			Status:       ev.Status,
+			NodeID:       ev.NodeID,
+			HostOrIP:     firstNonEmptyStr(ev.RemoteHost, ev.RemoteIP),
+			EgressIP:     ev.EgressIP,
+			TLSLabel:     joinTLSLabel(ev.TLSVersion, ev.TLSCipher),
+			TLSPolicy:    ev.TLSPolicy,
+			SMTPCode:     ev.SMTPCode,
+			Summary:      ev.Summary,
+			DetailsJSON:  ev.DetailsJSON,
+		}
+	}
+	return rows
+}
+
+type orderedTraceSpan struct {
+	ev    directory.MessageTraceEvent
+	depth int
+}
+
+func orderSpansDepthFirst(events []directory.MessageTraceEvent) []orderedTraceSpan {
+	roots, children := buildSpanTreeIndex(events)
+	visited := make([]bool, len(events))
+	out := make([]orderedTraceSpan, 0, len(events))
+	var walk func(idx, depth int)
+	walk = func(idx, depth int) {
+		if visited[idx] {
+			return
+		}
+		visited[idx] = true
+		out = append(out, orderedTraceSpan{ev: events[idx], depth: depth})
+		if sid := events[idx].SpanID; sid != "" {
+			for _, child := range children[sid] {
+				walk(child, depth+1)
+			}
+		}
+	}
+	for _, r := range roots {
+		walk(r, 0)
+	}
+	for i := range events {
+		walk(i, 0)
+	}
+	return out
+}
+
+func buildSpanTreeIndex(events []directory.MessageTraceEvent) (roots []int, children map[string][]int) {
+	known := make(map[string]bool, len(events))
+	for i := range events {
+		if events[i].SpanID != "" {
+			known[events[i].SpanID] = true
+		}
+	}
+	children = make(map[string][]int)
+	for i := range events {
+		p := events[i].ParentSpanID
+		if p != "" && p != events[i].SpanID && known[p] {
+			children[p] = append(children[p], i)
+		} else {
+			roots = append(roots, i)
+		}
+	}
+	return roots, children
+}
+
+func traceEventBounds(events []directory.MessageTraceEvent) (minTs, maxTs int64) {
+	minTs, maxTs = events[0].OccurredAt, events[0].OccurredAt
+	for i := 1; i < len(events); i++ {
+		if events[i].OccurredAt < minTs {
+			minTs = events[i].OccurredAt
+		}
+		if events[i].OccurredAt > maxTs {
+			maxTs = events[i].OccurredAt
+		}
+	}
+	return minTs, maxTs
+}
+
+func traceBarClass(status string) string {
+	switch status {
+	case directory.TraceStatusDelivered, directory.TraceStatusRelayed, "clean", "ham", "queued":
+		return "trace-bar-ok"
+	case directory.TraceStatusDeferred, directory.TraceStatusModerated, directory.TraceStatusQuarantined, "held":
+		return "trace-bar-warn"
+	case directory.TraceStatusBounced, directory.TraceStatusRejected, directory.TraceStatusFailed, directory.TraceStatusDropped, "infected", "spam", "error":
+		return "trace-bar-err"
+	default:
+		return "trace-bar-info"
+	}
+}
+
+func roundPct(v float64) float64 {
+	parsed, err := strconv.ParseFloat(fmt.Sprintf("%.1f", v), 64)
+	if err != nil {
+		return v
+	}
+	return parsed
+}
+
+func bucketClass(prefix string, pct float64, minVal, maxVal int) string {
+	b := min(max(int((pct+5.0)/10.0), minVal), maxVal)
+	return fmt.Sprintf("%s-%d", prefix, b)
 }
 
 func joinTLSLabel(ver, cipher string) string {

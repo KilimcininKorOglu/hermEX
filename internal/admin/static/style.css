@@ -997,3 +997,43 @@ button, .btn, .icon-button, input[type="checkbox"], input[type="radio"] {
 		--ring: #ffff00;
 	}
 }
+
+.trace-graph { display: flex; flex-direction: column; gap: 0.45rem; }
+.trace-span-row { display: grid; grid-template-columns: minmax(15rem, 22rem) minmax(10rem, 1fr) 8.5rem; gap: 0.75rem; align-items: center; }
+.trace-span-label { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; font-size: 0.875rem; }
+.trace-depth-1 .trace-span-label { padding-left: 1rem; }
+.trace-depth-2 .trace-span-label { padding-left: 2rem; }
+.trace-depth-3 .trace-span-label { padding-left: 3rem; }
+.trace-depth-4 .trace-span-label { padding-left: 4rem; }
+.trace-depth-5 .trace-span-label { padding-left: 5rem; }
+.trace-depth-6 .trace-span-label { padding-left: 6rem; }
+.trace-node-pill { font-size: 0.75rem; padding: 0.08rem 0.4rem; border: 1px solid var(--border); border-radius: 999px; background: var(--muted); color: var(--foreground); }
+.trace-span-ids { font-size: 0.75rem; color: var(--muted-foreground); }
+.trace-track { position: relative; height: 0.85rem; background: var(--muted); border: 1px solid var(--border); border-radius: 4px; overflow: hidden; }
+.trace-bar { position: absolute; top: 0; bottom: 0; min-width: 6px; border-radius: 3px; background: var(--primary); }
+.trace-off-0 { left: 0%; }
+.trace-off-1 { left: 10%; }
+.trace-off-2 { left: 20%; }
+.trace-off-3 { left: 30%; }
+.trace-off-4 { left: 40%; }
+.trace-off-5 { left: 50%; }
+.trace-off-6 { left: 60%; }
+.trace-off-7 { left: 70%; }
+.trace-off-8 { left: 80%; }
+.trace-off-9 { left: 90%; }
+.trace-w-1 { width: 10%; }
+.trace-w-2 { width: 20%; }
+.trace-w-3 { width: 30%; }
+.trace-w-4 { width: 40%; }
+.trace-w-5 { width: 50%; }
+.trace-w-6 { width: 60%; }
+.trace-w-7 { width: 70%; }
+.trace-w-8 { width: 80%; }
+.trace-w-9 { width: 90%; }
+.trace-w-10 { width: 100%; }
+.trace-bar-ok { background: var(--success-text); }
+.trace-bar-warn { background: var(--warning-text); }
+.trace-bar-err { background: var(--destructive-text); }
+.trace-bar-info { background: var(--primary); }
+.trace-span-meta { font-size: 0.8rem; text-align: right; color: var(--muted-foreground); white-space: nowrap; }
+@media (max-width: 900px) { .trace-span-row { grid-template-columns: 1fr; gap: 0.25rem; } .trace-span-meta { text-align: left; } }

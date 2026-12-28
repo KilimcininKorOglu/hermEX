@@ -9,13 +9,14 @@ import (
 	"time"
 
 	"hermex/internal/directory"
+	"hermex/internal/observability"
 )
 
 var messageTraceCommands = []command{
 	{
 		name:    "message-trace",
 		args:    "[options]...",
-		note:    "search end-to-end message traces (--sender=, --recipient=, --message-id=, --status=, --direction=, --source=, --since=, --until=, --q=, --limit=, --offset=, --json)",
+		note:    "search end-to-end message traces (--otel-trace-id=, --traceparent=, --sender=, --recipient=, --message-id=, --status=, --direction=, --source=, --since=, --until=, --q=, --limit=, --offset=, --json)",
 		minArgs: 1,
 		maxArgs: 0,
 		run:     runMessageTraceList,
@@ -91,6 +92,14 @@ func applyMessageTraceFlag(opts *messageTraceListOpts, arg string) error {
 		opts.asJSON = true
 		return nil
 	}
+	if val, ok := strings.CutPrefix(arg, "--traceparent="); ok {
+		parsed := observability.ParseTraceparentTraceID(strings.TrimSpace(val))
+		if parsed == "" {
+			return fmt.Errorf("invalid --traceparent %q", val)
+		}
+		opts.filter.OTelTraceID = parsed
+		return nil
+	}
 	if applyMessageTraceStringFlag(arg, &opts.filter) {
 		return nil
 	}
@@ -105,6 +114,7 @@ func applyMessageTraceStringFlag(arg string, f *directory.MessageTraceFilter) bo
 		prefix string
 		dst    *string
 	}{
+		{"--otel-trace-id=", &f.OTelTraceID},
 		{"--sender=", &f.Sender},
 		{"--recipient=", &f.Recipient},
 		{"--message-id=", &f.MessageID},
@@ -270,14 +280,14 @@ func runShowMessageTrace(c *cmdContext) {
 		return
 	}
 	t := det.Trace
-	outf("Trace ID:   %s\nMessage-ID: %s\nDirection:  %s (%s)\nSender:     %s\nRecipient:  %s\nSubject:    %s\nTLS:        %s %s\nSpam/AV:    %s (%d) / %s\nStatus:     %s %s\n",
-		t.TraceID, t.MessageID, t.Direction, t.Source, t.Sender, t.Recipient, t.Subject,
+	outf("Trace ID:   %s\nOTel Trace: %s\nTraceparent:%s\nMessage-ID: %s\nDirection:  %s (%s)\nSender:     %s\nRecipient:  %s\nSubject:    %s\nTLS:        %s %s\nSpam/AV:    %s (%d) / %s\nStatus:     %s %s\n",
+		t.TraceID, t.OTelTraceID, t.Traceparent, t.MessageID, t.Direction, t.Source, t.Sender, t.Recipient, t.Subject,
 		t.TLSVersion, t.TLSCipher, t.SpamVerdict, t.SpamScore, t.AVVerdict, t.Status, t.StatusDetail)
-	outf("\n%-4s %-20s %-16s %-12s %-4s %-8s %s\n", "SEQ", "OCCURRED_UTC", "STAGE", "STATUS", "NODE", "CODE", "SUMMARY")
+	outf("\n%-4s %-20s %-16s %-16s %-16s %-12s %-4s %-8s %s\n", "SEQ", "OCCURRED_UTC", "SPAN_ID", "PARENT_SPAN_ID", "STAGE", "STATUS", "NODE", "CODE", "SUMMARY")
 	for i := range det.Events {
 		ev := det.Events[i]
 		ts := time.Unix(ev.OccurredAt, 0).UTC().Format("2006-01-02 15:04:05")
-		outf("%-4d %-20s %-16s %-12s %-4d %-8d %s\n", ev.Seq, ts, ev.Stage, ev.Status, ev.NodeID, ev.SMTPCode, ev.Summary)
+		outf("%-4d %-20s %-16s %-16s %-16s %-12s %-4d %-8d %s\n", ev.Seq, ts, ev.SpanID, ev.ParentSpanID, ev.Stage, ev.Status, ev.NodeID, ev.SMTPCode, ev.Summary)
 	}
 }
 

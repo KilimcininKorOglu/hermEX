@@ -141,6 +141,9 @@ func (s *session) DataLMTP(r io.Reader, emit func(err error)) {
 		return
 	}
 	received := time.Now()
+	var endSpan func()
+	raw, endSpan = s.initSessionTraceContext(raw)
+	defer endSpan()
 	sc, avInfo, done := s.prepareLMTPMessage(raw, received, emit)
 	if done {
 		return
@@ -280,8 +283,9 @@ func (s *session) deliverOneLMTPTarget(t target, sc scoring, avInfo sieve.VirusI
 }
 
 func (s *session) deliverRemoteLMTPTarget(t target, tRaw []byte, tFolder int64, meta deliveryMeta, received time.Time) error {
-	err := deliverRemoteTargetLMTPFirst(s.authservID, t, s.from, tRaw, nil, tFolder, meta, received)
-	traceLocalDelivery(s.traceIDs, t.addr, tFolder, t.homeserver, err, received)
+	tid := s.traceIDs[strings.ToLower(t.addr)]
+	err := deliverRemoteTargetLMTPFirstWithContext(s.traceSpan.ctx, s.authservID, t, s.from, tRaw, nil, tFolder, meta, received, tid, s.traceSpan.rootSpanID)
+	traceClusterHandoff(s.traceIDs, t.addr, t.homeserver, "lmtp", err, received, "", s.traceSpan.rootSpanID)
 	if err != nil {
 		observability.RecordMTADelivery("deferred", addrDomain(t.addr))
 		s.logDeliveryFailure(t, err)
@@ -294,12 +298,12 @@ func (s *session) deliverRemoteLMTPTarget(t target, tRaw []byte, tFolder int64, 
 
 func (s *session) deliverLocalLMTPTarget(t target, tRaw, origRaw []byte, tFolder int64, meta deliveryMeta, received time.Time) error {
 	if err := deliverWithMeta(s.accounts, s.from, t.addr, t.path, tRaw, received, tFolder, meta); err != nil {
-		traceLocalDelivery(s.traceIDs, t.addr, tFolder, 0, err, received)
+		traceLocalDeliveryWithSpan(s.traceIDs, t.addr, tFolder, 0, err, received, s.traceSpan.rootSpanID, s.traceSpan.parentSpanID)
 		observability.RecordMTADelivery("deferred", addrDomain(t.addr))
 		s.logDeliveryFailure(t, err)
 		return &smtp.TempError{Message: "4.3.0 could not deliver the message, please retry later"}
 	}
-	traceLocalDelivery(s.traceIDs, t.addr, tFolder, 0, nil, received)
+	traceLocalDeliveryWithSpan(s.traceIDs, t.addr, tFolder, 0, nil, received, s.traceSpan.rootSpanID, s.traceSpan.parentSpanID)
 	processInboundAutocrypt(s.accounts, t.addr, t.path, origRaw, received, tFolder == int64(mapi.PrivateFIDJunk), s.logger)
 	observability.RecordMTADelivery("delivered", addrDomain(t.addr))
 	s.logger.Emit(logging.Event{Level: logging.LevelInfo, Subsystem: logging.MTA, Name: "delivery.ok", User: t.addr, RemoteAddr: s.remoteAddr, Fields: logging.Fields{"from": s.from, "lmtp": true}})

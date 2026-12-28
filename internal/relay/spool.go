@@ -27,6 +27,7 @@ import (
 	"hermex/internal/initlock"
 	"hermex/internal/logging"
 	"hermex/internal/migrate"
+	"hermex/internal/observability"
 
 	_ "modernc.org/sqlite"
 )
@@ -107,6 +108,10 @@ type Item struct {
 	LocalRelease bool
 	// DeliverByNotified records whether a mode-N 4.4.7 DSN was already emitted.
 	DeliverByNotified bool
+	// Traceparent carries the validated W3C Trace Context v00 header from enqueue time.
+	Traceparent string
+	// Tracestate carries the sanitized W3C Tracestate header from enqueue time.
+	Tracestate string
 }
 
 // EnqueueOptions carries transport security, priority, and RFC 4865/2852 flags
@@ -120,6 +125,8 @@ type EnqueueOptions struct {
 	DeliverByMode        string
 	DeliverByTrace       bool
 	LocalRelease         bool
+	Traceparent          string
+	Tracestate           string
 }
 
 // DSNRecipient is one external recipient together with its RFC 3461 per-recipient
@@ -162,6 +169,7 @@ type QueueEntry struct {
 	DeliverByAt          time.Time
 	DeliverByMode        string
 	LocalRelease         bool
+	Traceparent          string
 }
 
 // QueueSummary aggregates outbound relay spool counts, lane depths, and oldest message age.
@@ -323,13 +331,15 @@ func (s *Spool) insert(from, ret, envid string, recipients []DSNRecipient, body 
 	}
 	traceFlag := boolInt(opts.DeliverByTrace)
 	localFlag := boolInt(opts.LocalRelease)
+	tp, ts := sanitizeEnqueueTrace(opts)
 	// #nosec G202 -- s.table returns fixed literal table name
 	res, err := tx.Exec(`INSERT INTO `+s.table("messages")+`
 		(envelope_from, body, enqueued_at, ret, envid, require_tls, mt_priority, priority_lane,
-		 future_release_request, release_at, deliver_by_at, deliver_by_mode, deliver_by_trace, is_local_release)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		 future_release_request, release_at, deliver_by_at, deliver_by_mode, deliver_by_trace, is_local_release,
+		 traceparent, tracestate)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		from, body, now.Unix(), ret, envid, reqTLS, prio, lane,
-		opts.FutureReleaseRequest, relUnix, byUnix, opts.DeliverByMode, traceFlag, localFlag)
+		opts.FutureReleaseRequest, relUnix, byUnix, opts.DeliverByMode, traceFlag, localFlag, tp, ts)
 	if err != nil {
 		return err
 	}
@@ -361,6 +371,14 @@ func boolInt(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+func sanitizeEnqueueTrace(opts EnqueueOptions) (traceparent, tracestate string) {
+	if observability.ValidateTraceparent(opts.Traceparent) {
+		traceparent = opts.Traceparent
+	}
+	tracestate = observability.SanitizeTracestate(opts.Tracestate)
+	return traceparent, tracestate
 }
 
 // Claim returns up to limit due recipient deliveries using DefaultLanePolicy.
@@ -456,7 +474,8 @@ SELECT r.id, m.envelope_from, r.recipient, m.body, r.attempts, r.notify,
        r.orcpt, m.ret, m.envid, m.require_tls, m.enqueued_at, r.delay_notified,
        r.mt_priority, r.priority_lane,
        m.future_release_request, m.release_at, m.deliver_by_at, m.deliver_by_mode,
-       m.deliver_by_trace, m.is_local_release, r.deliver_by_notified
+       m.deliver_by_trace, m.is_local_release, r.deliver_by_notified,
+       m.traceparent, m.tracestate
   FROM recipients r JOIN messages m ON m.id = r.message_id
  WHERE r.priority_lane = ? AND r.next_attempt <= ? AND r.delivery_started = 0 AND r.delivered = 0 AND r.held = 0
  ORDER BY r.mt_priority DESC, r.next_attempt, r.id
@@ -548,7 +567,8 @@ SELECT r.id, m.envelope_from, r.recipient, m.body, r.attempts, r.notify,
        r.orcpt, m.ret, m.envid, m.require_tls, m.enqueued_at, r.delay_notified, r.delivered,
        r.mt_priority, r.priority_lane,
        m.future_release_request, m.release_at, m.deliver_by_at, m.deliver_by_mode,
-       m.deliver_by_trace, m.is_local_release, r.deliver_by_notified
+       m.deliver_by_trace, m.is_local_release, r.deliver_by_notified,
+       m.traceparent, m.tracestate
   FROM ` + s.table("recipients") + ` r JOIN ` + s.table("messages") + ` m ON m.id = r.message_id
  WHERE r.delivery_started > 0 OR r.delivered > 0
  ORDER BY r.id`)
@@ -565,7 +585,7 @@ SELECT r.id, m.envelope_from, r.recipient, m.body, r.attempts, r.notify,
 			&it.ORCPT, &it.RET, &it.ENVID, &reqTLS, &enqUnix, &delayNotif, &delivered,
 			&it.MTPriority, &it.PriorityLane,
 			&it.FutureReleaseRequest, &relUnix, &byUnix, &it.DeliverByMode,
-			&dbTrace, &isLocal, &dbNotif); err != nil {
+			&dbTrace, &isLocal, &dbNotif, &it.Traceparent, &it.Tracestate); err != nil {
 			return nil, err
 		}
 		applyScannedFlags(&it, reqTLS, delayNotif, delivered, enqUnix, relUnix, byUnix, dbTrace, isLocal, dbNotif)
@@ -641,7 +661,8 @@ func (s *Spool) ListFiltered(lane string) (got []QueueEntry, err error) {
 SELECT r.id, m.id, m.envelope_from, r.recipient, r.attempts,
        m.enqueued_at, r.next_attempt, r.last_error, LENGTH(m.body),
        r.delivery_started, r.delivered, r.held, r.mt_priority, r.priority_lane,
-       m.future_release_request, m.release_at, m.deliver_by_at, m.deliver_by_mode, m.is_local_release
+       m.future_release_request, m.release_at, m.deliver_by_at, m.deliver_by_mode, m.is_local_release,
+       m.traceparent
   FROM ` + s.table("recipients") + ` r JOIN ` + s.table("messages") + ` m ON m.id = r.message_id`
 	var args []any
 	if cleanLane != "" {
@@ -662,7 +683,7 @@ SELECT r.id, m.id, m.envelope_from, r.recipient, r.attempts,
 		if err := rows.Scan(&e.RecipientID, &e.MessageID, &e.From, &e.Recipient,
 			&e.Attempts, &enq, &next, &e.LastError, &e.Size, &started, &delivered, &e.Held,
 			&e.MTPriority, &e.PriorityLane,
-			&e.FutureReleaseRequest, &relUnix, &byUnix, &e.DeliverByMode, &isLocal); err != nil {
+			&e.FutureReleaseRequest, &relUnix, &byUnix, &e.DeliverByMode, &isLocal, &e.Traceparent); err != nil {
 			return nil, err
 		}
 		e.Interrupted = started > 0 || delivered > 0

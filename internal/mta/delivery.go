@@ -161,6 +161,7 @@ type session struct {
 	connectorQuota       ConnectorQuotaStore
 	directSendConnector  *directory.SMTPConnector
 	traceIDs             map[string]string
+	traceSpan            traceSpanInfo
 	becOverrides         map[string]becDeliveryOverride
 	inboundVirtual       []string
 	spamTraps            []directory.SpamTrap
@@ -881,6 +882,9 @@ func (s *session) Data(r io.Reader) error {
 		return err
 	}
 	received := time.Now()
+	var endSpan func()
+	raw, endSpan = s.initSessionTraceContext(raw)
+	defer endSpan()
 	if err := s.checkDirectSendQuota(received); err != nil {
 		return err
 	}
@@ -1148,11 +1152,13 @@ func (s *session) deliverTargets(sc scoring, avInfo sieve.VirusInfo, received ti
 			return err
 		}
 	}
-	if err := flushRemoteBatches(batches, s.from, received); err != nil {
+	if err := flushRemoteBatchesWithContext(s.traceSpan.ctx, batches, s.from, received); err != nil {
+		traceRemoteBatchOutcome(s.traceIDs, s.traceSpan.rootSpanID, batches, err, received)
 		observability.RecordMTADelivery("deferred", "")
 		s.logDeliveryFailure(target{addr: "remote-batch", path: ""}, err)
 		return &smtp.TempError{Message: "4.3.0 could not deliver the message, please retry later"}
 	}
+	traceRemoteBatchOutcome(s.traceIDs, s.traceSpan.rootSpanID, batches, nil, received)
 	for _, items := range batches {
 		for idx := range items {
 			observability.RecordMTADelivery("delivered", addrDomain(items[idx].Address))
@@ -1178,17 +1184,17 @@ func (s *session) deliverOneSessionTarget(batches map[int][]DeliverItem, t targe
 	}
 	meta := buildSessionDeliveryMeta(s, t, sc, avInfo, tFolder)
 	if t.remote {
-		traceLocalDelivery(s.traceIDs, t.addr, tFolder, t.homeserver, nil, received)
 		appendRemoteBatchWithMeta(batches, t, tRaw, nil, tFolder, meta)
+		attachRemoteItemTrace(batches[t.homeserver], s.traceIDs[strings.ToLower(t.addr)], s.traceSpan.traceparent, s.traceSpan.tracestate)
 		return nil
 	}
 	if err := deliverWithMeta(s.accounts, s.from, t.addr, t.path, tRaw, received, tFolder, meta); err != nil {
-		traceLocalDelivery(s.traceIDs, t.addr, tFolder, 0, err, received)
+		traceLocalDeliveryWithSpan(s.traceIDs, t.addr, tFolder, 0, err, received, "", s.traceSpan.rootSpanID)
 		observability.RecordMTADelivery("deferred", addrDomain(t.addr))
 		s.logDeliveryFailure(t, err)
 		return &smtp.TempError{Message: "4.3.0 could not deliver the message, please retry later"}
 	}
-	traceLocalDelivery(s.traceIDs, t.addr, tFolder, 0, nil, received)
+	traceLocalDeliveryWithSpan(s.traceIDs, t.addr, tFolder, 0, nil, received, "", s.traceSpan.rootSpanID)
 	processInboundAutocrypt(s.accounts, t.addr, t.path, sc.original, received, tFolder == int64(mapi.PrivateFIDJunk), s.logger)
 	observability.RecordMTADelivery("delivered", addrDomain(t.addr))
 	s.logger.Emit(logging.Event{Level: logging.LevelInfo, Subsystem: logging.MTA, Name: "delivery.ok", User: t.addr, RemoteAddr: s.remoteAddr, Fields: logging.Fields{"from": s.from}})
@@ -1400,13 +1406,15 @@ func (s *session) queueRelay(raw []byte, received time.Time) error {
 		raw = injectOutboundAutocrypt(s.accounts, s.from, raw)
 	}
 	prio := s.transactionalQueuePriority(raw)
+	enqSpan, endEnq := newChildSpanInfo(s.traceSpan.ctx, "relay.enqueue")
+	defer endEnq()
 	verpRcpts, plainRcpts := splitVERPTargets(s.relayTargets, s.verpSources)
 	if len(plainRcpts) > 0 {
 		err := enqueueRelayTargetsEncrypted(s.from, plainRcpts, raw, func(batch []relay.DSNRecipient, body []byte) error {
-			return enqueue(s.from, s.ret, s.envid, batch, body, received, s.enqueueOptions(prio, false))
+			return enqueue(s.from, s.ret, s.envid, batch, body, received, s.enqueueOptionsWithTrace(prio, false, enqSpan))
 		})
 		if err != nil {
-			return s.handleQueueRelayError(err, received)
+			return s.handleQueueRelayErrorWithSpan(err, received, enqSpan)
 		}
 	}
 	for _, rcpt := range verpRcpts {
@@ -1416,19 +1424,19 @@ func (s *session) queueRelay(raw []byte, received time.Time) error {
 			envFrom = minted
 		}
 		err := enqueueRelayTargetsEncrypted(s.from, []relay.DSNRecipient{rcpt}, raw, func(batch []relay.DSNRecipient, body []byte) error {
-			return enqueue(envFrom, s.ret, s.envid, batch, body, received, s.enqueueOptions(prio, false))
+			return enqueue(envFrom, s.ret, s.envid, batch, body, received, s.enqueueOptionsWithTrace(prio, false, enqSpan))
 		})
 		if err != nil {
-			return s.handleQueueRelayError(err, received)
+			return s.handleQueueRelayErrorWithSpan(err, received, enqSpan)
 		}
 	}
-	traceRelayQueued(s.traceIDs, relayAddrs(s.relayTargets), s.requireTLS, s.authUser == "", nil, received)
+	traceRelayQueuedWithSpan(s.traceIDs, relayAddrs(s.relayTargets), s.requireTLS, s.authUser == "", nil, received, enqSpan.rootSpanID, s.traceSpan.rootSpanID)
 	s.logger.Emit(logging.Event{Level: logging.LevelInfo, Subsystem: logging.MTA, Name: "relay.queued", User: s.authUser, RemoteAddr: s.remoteAddr, Fields: logging.Fields{"from": s.from, "recipients": len(s.relayTargets)}})
 	return nil
 }
 
-func (s *session) handleQueueRelayError(err error, received time.Time) error {
-	traceRelayQueued(s.traceIDs, relayAddrs(s.relayTargets), s.requireTLS, s.authUser == "", err, received)
+func (s *session) handleQueueRelayErrorWithSpan(err error, received time.Time, sp traceSpanInfo) error {
+	traceRelayQueuedWithSpan(s.traceIDs, relayAddrs(s.relayTargets), s.requireTLS, s.authUser == "", err, received, sp.rootSpanID, s.traceSpan.rootSpanID)
 	if strings.Contains(err.Error(), "required recipient encryption key") {
 		return &smtp.PermError{Message: "5.7.1 " + err.Error()}
 	}
@@ -1445,18 +1453,21 @@ func (s *session) queueForwards(body []byte, received time.Time) error {
 		from := s.forwarding.ReversePath(s.from, g.domain, received)
 		sealed := s.forwarding.Seal(body, g.domain, received)
 		prio := ResolveOutboundPriority(s.from, s.authUser != "", s.mtPriority, s.mtPrioritySet, g.priority, body)
-		if err := s.enqueueForwardGroup(g, from, sealed, prio, received); err != nil {
-			traceRelayQueued(s.traceIDs, relayAddrs(g.rcpts), s.requireTLS, true, err, received)
+		enqSpan, endEnq := newChildSpanInfo(s.traceSpan.ctx, "relay.enqueue.forward")
+		err := s.enqueueForwardGroupWithTrace(g, from, sealed, prio, received, enqSpan)
+		endEnq()
+		if err != nil {
+			traceRelayQueuedWithSpan(s.traceIDs, relayAddrs(g.rcpts), s.requireTLS, true, err, received, enqSpan.rootSpanID, s.traceSpan.rootSpanID)
 			s.logger.Emit(logging.Event{Level: logging.LevelError, Subsystem: logging.MTA, Name: "forward.fail", RemoteAddr: s.remoteAddr, Fields: logging.Fields{"from": s.from, "domain": g.domain, "recipients": len(g.rcpts)}, Err: err.Error()})
 			return &smtp.TempError{Message: "4.3.0 could not queue the message, please retry later"}
 		}
-		traceRelayQueued(s.traceIDs, relayAddrs(g.rcpts), s.requireTLS, true, nil, received)
+		traceRelayQueuedWithSpan(s.traceIDs, relayAddrs(g.rcpts), s.requireTLS, true, nil, received, enqSpan.rootSpanID, s.traceSpan.rootSpanID)
 		s.logger.Emit(logging.Event{Level: logging.LevelInfo, Subsystem: logging.MTA, Name: "forward.queued", RemoteAddr: s.remoteAddr, Fields: logging.Fields{"from": s.from, "domain": g.domain, "recipients": len(g.rcpts)}})
 	}
 	return nil
 }
 
-func (s *session) enqueueOptions(prio int, localRelease bool) relay.EnqueueOptions {
+func (s *session) enqueueOptionsWithTrace(prio int, localRelease bool, sp traceSpanInfo) relay.EnqueueOptions {
 	return relay.EnqueueOptions{
 		RequireTLS:           s.requireTLS,
 		MTPriority:           prio,
@@ -1466,6 +1477,8 @@ func (s *session) enqueueOptions(prio int, localRelease bool) relay.EnqueueOptio
 		DeliverByMode:        s.deliverByMode,
 		DeliverByTrace:       s.deliverByTrace,
 		LocalRelease:         localRelease,
+		Traceparent:          sp.traceparent,
+		Tracestate:           sp.tracestate,
 	}
 }
 
@@ -1481,15 +1494,17 @@ func (s *session) queueLocalFutureRelease(raw []byte, received time.Time) error 
 		rcpts = append(rcpts, relay.DSNRecipient{Addr: t.addr, Notify: t.notify, ORCPT: t.orcpt})
 	}
 	prio := s.transactionalQueuePriority(raw)
-	if err := s.spool.EnqueueDSNWithOptions(s.from, s.ret, s.envid, rcpts, raw, received, s.enqueueOptions(prio, true)); err != nil {
+	enqSpan, endEnq := newChildSpanInfo(s.traceSpan.ctx, "relay.enqueue.future_release")
+	defer endEnq()
+	if err := s.spool.EnqueueDSNWithOptions(s.from, s.ret, s.envid, rcpts, raw, received, s.enqueueOptionsWithTrace(prio, true, enqSpan)); err != nil {
 		s.logger.Emit(logging.Event{Level: logging.LevelError, Subsystem: logging.MTA, Name: "future_release.fail", User: s.authUser, RemoteAddr: s.remoteAddr, Fields: logging.Fields{"from": s.from, "recipients": len(rcpts)}, Err: err.Error()})
 		return &smtp.TempError{Message: "4.3.0 could not queue future release message, please retry later"}
 	}
 	return nil
 }
 
-func (s *session) enqueueForwardGroup(g forwardGroup, srsFrom string, sealed []byte, prio int, received time.Time) error {
-	opts := s.enqueueOptions(prio, false)
+func (s *session) enqueueForwardGroupWithTrace(g forwardGroup, srsFrom string, sealed []byte, prio int, received time.Time, sp traceSpanInfo) error {
+	opts := s.enqueueOptionsWithTrace(prio, false, sp)
 	verpRcpts, plainRcpts := splitVERPTargets(g.rcpts, s.verpSources)
 	if len(plainRcpts) > 0 {
 		if err := s.spool.EnqueueForwardWithOptions(srsFrom, s.ret, s.envid, plainRcpts, sealed, received, opts); err != nil {
@@ -1526,6 +1541,7 @@ func (s *session) Reset() {
 	s.deliverByMode = ""
 	s.deliverByTrace = false
 	s.traceIDs = nil
+	s.traceSpan = traceSpanInfo{}
 	s.becOverrides = nil
 	s.spamTraps = nil
 	s.spamTrapForced = false
@@ -1910,7 +1926,10 @@ func deliverAndRelayWithOptions(accounts directory.Accounts, spool *relay.Spool,
 		refundOrgDailySend(accounts, from, extConsumed, received)
 		return deliverResult{unresolved: recipients}, irmErr
 	}
-	traceIDs := traceSubmissionStart(accounts, from, recipients, raw, "", received)
+	subSpan, endSub := newChildSpanInfo(context.Background(), "mta.submit")
+	defer endSub()
+	raw = observability.StripMessageTraceHeaders(raw)
+	traceIDs := traceSubmissionStartWithSpan(accounts, from, recipients, raw, "", received, subSpan)
 	if avDec, virusInfo := scanMessageLabelledWithTrace(accounts, avSubmission, from, recipients, raw, received, "", traceIDs); avDec == avHandled && virusInfo.Tested {
 		refundOrgDailySend(accounts, from, extConsumed, received)
 		return deliverResult{}, ErrVirusBlocked
@@ -1949,10 +1968,10 @@ func deliverAndRelayWithOptions(accounts directory.Accounts, spool *relay.Spool,
 	if dlpHandled {
 		return deliverResult{unresolved: refused, localRaw: raw}, nil
 	}
-	return finishSubmissionDeliveryOpts(accounts, spool, from, envelope, leaves, refused, expandedFrom, forwardedFrom, nextRaw, received, traceIDs, opts)
+	return finishSubmissionDeliveryOpts(accounts, spool, from, envelope, leaves, refused, expandedFrom, forwardedFrom, nextRaw, received, traceIDs, subSpan, opts)
 }
 
-func finishSubmissionDeliveryOpts(accounts directory.Accounts, spool *relay.Spool, from, envelope string, leaves, refused []string, expandedFrom, forwardedFrom map[string]string, raw []byte, received time.Time, traceIDs map[string]string, opts submissionOpts) (deliverResult, error) {
+func finishSubmissionDeliveryOpts(accounts directory.Accounts, spool *relay.Spool, from, envelope string, leaves, refused []string, expandedFrom, forwardedFrom map[string]string, raw []byte, received time.Time, traceIDs map[string]string, subSpan traceSpanInfo, opts submissionOpts) (deliverResult, error) {
 	if handled, trRes, trErr := applySubmissionTransportRulesWithTrace(accounts, spool, from, envelope, leaves, refused, expandedFrom, forwardedFrom, raw, received, traceIDs); handled {
 		return trRes, trErr
 	}
@@ -1982,7 +2001,7 @@ func finishSubmissionDeliveryOpts(accounts directory.Accounts, spool *relay.Spoo
 		p := relay.ClampPriority(opts.priority)
 		prio = &p
 	}
-	unresolved, err := relayIfUnresolvedWithVERP(accounts, spool, envelope, leaves, localRaw, relayRaw, received, traceIDs, prio, expandedFrom, opts)
+	unresolved, err := relayIfUnresolvedWithVERP(accounts, spool, envelope, leaves, localRaw, relayRaw, received, traceIDs, subSpan, prio, expandedFrom, opts)
 	if err != nil {
 		return deliverResult{unresolved: append(unresolved, refused...)}, err
 	}
@@ -1990,19 +2009,19 @@ func finishSubmissionDeliveryOpts(accounts directory.Accounts, spool *relay.Spoo
 	return deliverResult{unresolved: append(unresolved, refused...), localRaw: localRaw}, nil
 }
 
-func relayIfUnresolvedWithVERP(accounts directory.Accounts, spool *relay.Spool, envelope string, leaves []string, localRaw, relayRaw []byte, received time.Time, traceIDs map[string]string, rulePrio *int, expandedFrom map[string]string, opts submissionOpts) ([]string, error) {
+func relayIfUnresolvedWithVERP(accounts directory.Accounts, spool *relay.Spool, envelope string, leaves []string, localRaw, relayRaw []byte, received time.Time, traceIDs map[string]string, subSpan traceSpanInfo, rulePrio *int, expandedFrom map[string]string, opts submissionOpts) ([]string, error) {
 	unresolved, err := Deliver(accounts, envelope, leaves, localRaw, received)
-	traceDeliveredLeaves(traceIDs, leaves, unresolved, err, received)
+	traceDeliveredLeavesWithParent(traceIDs, leaves, unresolved, err, received, subSpan.rootSpanID)
 	if err != nil {
 		return unresolved, err
 	}
 	if spool != nil && len(unresolved) > 0 {
-		return relayUnresolvedWithVERP(accounts, spool, envelope, unresolved, relayRaw, received, traceIDs, rulePrio, expandedFrom, opts)
+		return relayUnresolvedWithVERPSpan(accounts, spool, envelope, unresolved, relayRaw, received, traceIDs, subSpan, rulePrio, expandedFrom, opts)
 	}
 	return unresolved, nil
 }
 
-func traceDeliveredLeaves(traceIDs map[string]string, leaves, unresolved []string, err error, when time.Time) {
+func traceDeliveredLeavesWithParent(traceIDs map[string]string, leaves, unresolved []string, err error, when time.Time, parentSID string) {
 	if len(traceIDs) == 0 {
 		return
 	}
@@ -2012,7 +2031,7 @@ func traceDeliveredLeaves(traceIDs map[string]string, leaves, unresolved []strin
 	}
 	for i := range leaves {
 		if !unres[strings.ToLower(strings.TrimSpace(leaves[i]))] {
-			traceLocalDelivery(traceIDs, leaves[i], int64(mapi.PrivateFIDInbox), 0, err, when)
+			traceLocalDeliveryWithSpan(traceIDs, leaves[i], int64(mapi.PrivateFIDInbox), 0, err, when, "", parentSID)
 		}
 	}
 }
@@ -2062,11 +2081,11 @@ func outgoingCopies(accounts directory.Accounts, from string, raw []byte) (local
 
 func relayUnresolvedWithPriority(accounts directory.Accounts, spool *relay.Spool, from string,
 	unresolved []string, relayRaw []byte, received time.Time, traceIDs map[string]string, rulePrio *int) ([]string, error) {
-	return relayUnresolvedWithVERP(accounts, spool, from, unresolved, relayRaw, received, traceIDs, rulePrio, nil, submissionOpts{})
+	return relayUnresolvedWithVERPSpan(accounts, spool, from, unresolved, relayRaw, received, traceIDs, traceSpanInfo{}, rulePrio, nil, submissionOpts{})
 }
 
-func relayUnresolvedWithVERP(accounts directory.Accounts, spool *relay.Spool, from string,
-	unresolved []string, relayRaw []byte, received time.Time, traceIDs map[string]string, rulePrio *int, expandedFrom map[string]string, opts submissionOpts) ([]string, error) {
+func relayUnresolvedWithVERPSpan(accounts directory.Accounts, spool *relay.Spool, from string,
+	unresolved []string, relayRaw []byte, received time.Time, traceIDs map[string]string, subSpan traceSpanInfo, rulePrio *int, expandedFrom map[string]string, opts submissionOpts) ([]string, error) {
 	var external, stuck []string
 	for _, rcpt := range unresolved {
 		if ext, err := isRelayable(accounts, rcpt); err == nil && ext {
@@ -2079,15 +2098,17 @@ func relayUnresolvedWithVERP(accounts directory.Accounts, spool *relay.Spool, fr
 		return stuck, nil
 	}
 	prio := ResolveOutboundPriority(from, true, 0, false, rulePrio, relayRaw)
-	if err := enqueueUnresolvedExternal(spool, from, external, relayRaw, received, prio, expandedFrom, opts); err != nil {
-		traceRelayQueued(traceIDs, external, false, false, err, received)
+	enqSpan, endEnq := newChildSpanInfo(subSpan.ctx, "relay.enqueue.submission")
+	defer endEnq()
+	if err := enqueueUnresolvedExternalWithTrace(spool, from, external, relayRaw, received, prio, expandedFrom, opts, enqSpan); err != nil {
+		traceRelayQueuedWithSpan(traceIDs, external, false, false, err, received, enqSpan.rootSpanID, subSpan.rootSpanID)
 		return stuck, err
 	}
-	traceRelayQueued(traceIDs, external, false, false, nil, received)
+	traceRelayQueuedWithSpan(traceIDs, external, false, false, nil, received, enqSpan.rootSpanID, subSpan.rootSpanID)
 	return stuck, nil
 }
 
-func enqueueUnresolvedExternal(spool *relay.Spool, from string, external []string, relayRaw []byte, received time.Time, prio int, expandedFrom map[string]string, opts submissionOpts) error {
+func enqueueUnresolvedExternalWithTrace(spool *relay.Spool, from string, external []string, relayRaw []byte, received time.Time, prio int, expandedFrom map[string]string, opts submissionOpts, sp traceSpanInfo) error {
 	verpAddrs, plainAddrs := splitSubmissionVERPAddrs(external, expandedFrom, opts)
 	if len(plainAddrs) > 0 {
 		err := enqueueExternalEncrypted(from, plainAddrs, relayRaw, func(batch []string, body []byte) error {
@@ -2095,7 +2116,7 @@ func enqueueUnresolvedExternal(spool *relay.Spool, from string, external []strin
 			for i := range batch {
 				rcpts[i] = relay.DSNRecipient{Addr: batch[i]}
 			}
-			return spool.EnqueueDSNWithOptions(from, "", "", rcpts, body, received, relay.EnqueueOptions{MTPriority: prio})
+			return spool.EnqueueDSNWithOptions(from, "", "", rcpts, body, received, relay.EnqueueOptions{MTPriority: prio, Traceparent: sp.traceparent, Tracestate: sp.tracestate})
 		})
 		if err != nil {
 			return err
@@ -2108,7 +2129,7 @@ func enqueueUnresolvedExternal(spool *relay.Spool, from string, external []strin
 		}
 		err := enqueueExternalEncrypted(from, []string{item.rcpt}, relayRaw, func(batch []string, body []byte) error {
 			rcpts := []relay.DSNRecipient{{Addr: batch[0]}}
-			return spool.EnqueueDSNWithOptions(envFrom, "", "", rcpts, body, received, relay.EnqueueOptions{MTPriority: prio})
+			return spool.EnqueueDSNWithOptions(envFrom, "", "", rcpts, body, received, relay.EnqueueOptions{MTPriority: prio, Traceparent: sp.traceparent, Tracestate: sp.tracestate})
 		})
 		if err != nil {
 			return err

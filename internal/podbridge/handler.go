@@ -161,7 +161,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := observability.ExtractHTTPHeaders(r.Context(), r.Header)
-	ctx, span := observability.StartSpan(ctx, "podbridge "+r.URL.Path)
+	ctx, span := observability.StartTraceSpan(ctx, "podbridge "+r.URL.Path)
 	defer span.End()
 	h.mux.ServeHTTP(w, r.WithContext(ctx))
 }

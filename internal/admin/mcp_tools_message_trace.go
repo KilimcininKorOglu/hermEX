@@ -11,17 +11,19 @@ import (
 )
 
 type mcpSearchMessageTracesIn struct {
-	Sender    string `json:"sender,omitempty"`
-	Recipient string `json:"recipient,omitempty"`
-	MessageID string `json:"message_id,omitempty"`
-	Status    string `json:"status,omitempty"`
-	Direction string `json:"direction,omitempty"`
-	Source    string `json:"source,omitempty"`
-	Since     string `json:"since,omitempty" jsonschema:"YYYY-MM-DD, RFC3339, or Unix seconds"`
-	Until     string `json:"until,omitempty" jsonschema:"YYYY-MM-DD, RFC3339, or Unix seconds"`
-	Query     string `json:"q,omitempty"`
-	Limit     int    `json:"limit,omitempty"`
-	Offset    int    `json:"offset,omitempty"`
+	OTelTraceID string `json:"otel_trace_id,omitempty"`
+	Traceparent string `json:"traceparent,omitempty"`
+	Sender      string `json:"sender,omitempty"`
+	Recipient   string `json:"recipient,omitempty"`
+	MessageID   string `json:"message_id,omitempty"`
+	Status      string `json:"status,omitempty"`
+	Direction   string `json:"direction,omitempty"`
+	Source      string `json:"source,omitempty"`
+	Since       string `json:"since,omitempty" jsonschema:"YYYY-MM-DD, RFC3339, or Unix seconds"`
+	Until       string `json:"until,omitempty" jsonschema:"YYYY-MM-DD, RFC3339, or Unix seconds"`
+	Query       string `json:"q,omitempty"`
+	Limit       int    `json:"limit,omitempty"`
+	Offset      int    `json:"offset,omitempty"`
 }
 
 type mcpShowMessageTraceIn struct {
@@ -65,6 +67,8 @@ func (s *Server) registerMessageTraceMCPTools(srv *mcp.Server, sess mcpSession) 
 
 func buildMessageTraceMCPQuery(in mcpSearchMessageTracesIn) string {
 	vals := url.Values{}
+	addAuditQueryStr(vals, "otel_trace_id", in.OTelTraceID)
+	addAuditQueryStr(vals, "traceparent", in.Traceparent)
 	addAuditQueryStr(vals, "sender", in.Sender)
 	addAuditQueryStr(vals, "recipient", in.Recipient)
 	addAuditQueryStr(vals, "message_id", in.MessageID)

@@ -215,19 +215,22 @@ func (w *Worker) outboundCurvePreferences() []tls.CurveID {
 
 // AttemptTrace describes one outbound relay delivery attempt or lifecycle transition.
 type AttemptTrace struct {
-	Item       Item
-	Status     string
-	Stage      string
-	RemoteHost string
-	RemoteIP   string
-	EgressIP   string
-	TLSVersion string
-	TLSCipher  string
-	TLSCurve   string
-	TLSPolicy  string
-	SMTPCode   int
-	Summary    string
-	OccurredAt time.Time
+	Item         Item
+	TraceID      string
+	SpanID       string
+	ParentSpanID string
+	Status       string
+	Stage        string
+	RemoteHost   string
+	RemoteIP     string
+	EgressIP     string
+	TLSVersion   string
+	TLSCipher    string
+	TLSCurve     string
+	TLSPolicy    string
+	SMTPCode     int
+	Summary      string
+	OccurredAt   time.Time
 }
 
 // SetEgressConfig installs the polled outbound egress IP pool snapshot on Worker.
@@ -355,6 +358,9 @@ type deliverOutcome struct {
 	smtpCode        int
 	remoteDSN       bool
 	remoteDeliverBy bool
+	traceID         string
+	spanID          string
+	parentSpanID    string
 }
 
 const (
@@ -548,12 +554,16 @@ func (w *Worker) attempt(it Item, now time.Time) (bool, error) {
 	if stop, expErr := w.handleDeliverByExpiry(it, now); stop || expErr != nil {
 		return false, expErr
 	}
-	_, span := observability.StartSpan(context.Background(), "relay.deliver",
+	parentCtx := observability.ExtractTraceContext(context.Background(), it.Traceparent, it.Tracestate)
+	spanCtx, span := observability.StartTraceSpan(parentCtx, "relay.deliver",
 		attribute.String("recipient.domain", rcptDomain(it.Recipient)),
 	)
 	// A panic while delivering this recipient is its failed attempt, not the end of
 	// the daemon: the row is still queued, so a crash would repeat on every start.
 	out, e := w.containDelivery(it, now)
+	out.traceID = observability.TraceIDFromContext(spanCtx)
+	out.spanID = observability.SpanIDFromContext(spanCtx)
+	out.parentSpanID = observability.ParseTraceparentSpanID(it.Traceparent)
 	observability.EndSpan(span, e)
 	if e == nil {
 		w.emitAttempt(it, out, "relay_delivered", "delivered", 250, "accepted by remote server", now)
@@ -618,19 +628,22 @@ func (w *Worker) emitAttempt(it Item, out deliverOutcome, stage, status string, 
 		when = w.currentTime()
 	}
 	w.OnAttempt(AttemptTrace{
-		Item:       it,
-		Stage:      stage,
-		Status:     status,
-		RemoteHost: out.host,
-		RemoteIP:   out.remoteIP,
-		EgressIP:   out.egressIP,
-		TLSVersion: out.tlsVersion,
-		TLSCipher:  out.tlsCipher,
-		TLSCurve:   out.tlsCurve,
-		TLSPolicy:  out.tlsPolicy,
-		SMTPCode:   code,
-		Summary:    summary,
-		OccurredAt: when,
+		Item:         it,
+		TraceID:      out.traceID,
+		SpanID:       out.spanID,
+		ParentSpanID: out.parentSpanID,
+		Stage:        stage,
+		Status:       status,
+		RemoteHost:   out.host,
+		RemoteIP:     out.remoteIP,
+		EgressIP:     out.egressIP,
+		TLSVersion:   out.tlsVersion,
+		TLSCipher:    out.tlsCipher,
+		TLSCurve:     out.tlsCurve,
+		TLSPolicy:    out.tlsPolicy,
+		SMTPCode:     code,
+		Summary:      summary,
+		OccurredAt:   when,
 	})
 }
 
@@ -1523,10 +1536,11 @@ func (w *Worker) sendMessageWithWorker(c *smtp.Client, it Item, host string) (re
 	remoteDSN = hasExt(c, "DSN")
 	mailCmd := buildMailFromCmd(c, it, remoteDSN) + byParam
 	rcptCmd := buildRcptToCmdWithDeliverBy(it, remoteDSN, hasRemoteDB)
+	wireBody := observability.StripMessageTraceHeaders(it.Body)
 	if hasExt(c, "CHUNKING") {
-		err = sendChunked(c, mailCmd, rcptCmd, it.Body)
+		err = sendChunked(c, mailCmd, rcptCmd, wireBody)
 	} else {
-		err = sendData(c, mailCmd, rcptCmd, it.Body)
+		err = sendData(c, mailCmd, rcptCmd, wireBody)
 	}
 	if err != nil {
 		return remoteDSN, hasRemoteDB, err

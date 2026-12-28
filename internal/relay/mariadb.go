@@ -115,7 +115,8 @@ SELECT r.id, m.envelope_from, r.recipient, m.body, r.attempts, r.notify,
        r.orcpt, m.ret, m.envid, m.require_tls, m.enqueued_at, r.delay_notified,
        r.mt_priority, r.priority_lane,
        m.future_release_request, m.release_at, m.deliver_by_at, m.deliver_by_mode,
-       m.deliver_by_trace, m.is_local_release, r.deliver_by_notified
+       m.deliver_by_trace, m.is_local_release, r.deliver_by_notified,
+       m.traceparent, m.tracestate
   FROM relay_recipients r JOIN relay_messages m ON m.id = r.message_id
  WHERE r.priority_lane = ? AND r.next_attempt <= ? AND r.delivery_started = 0 AND r.delivered = 0 AND r.held = 0
  ORDER BY r.mt_priority DESC, r.next_attempt, r.id
@@ -146,7 +147,7 @@ func scanClaimRows(rows *sql.Rows) ([]Item, error) {
 			&it.ORCPT, &it.RET, &it.ENVID, &reqTLS, &enqUnix, &delayNotif,
 			&it.MTPriority, &it.PriorityLane,
 			&it.FutureReleaseRequest, &relUnix, &byUnix, &it.DeliverByMode,
-			&dbTrace, &isLocal, &dbNotif); err != nil {
+			&dbTrace, &isLocal, &dbNotif, &it.Traceparent, &it.Tracestate); err != nil {
 			return nil, err
 		}
 		applyScannedFlags(&it, reqTLS, delayNotif, 0, enqUnix, relUnix, byUnix, dbTrace, isLocal, dbNotif)

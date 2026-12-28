@@ -153,7 +153,10 @@ func (c *Client) proxyUserHTTP(w http.ResponseWriter, r *http.Request, nodeID in
 		writeJSONErr(w, http.StatusLoopDetected, "inter-pod proxy hop limit exceeded")
 		return
 	}
-	outReq := r.Clone(r.Context())
+	spanCtx, span := observability.StartTraceSpan(r.Context(), "podbridge.proxy_user")
+	defer span.End()
+	outReq := r.Clone(spanCtx)
+	observability.InjectHTTPHeaders(spanCtx, outReq.Header)
 	if err := cluster.StampOutboundHTTP(outReq, c.secret, inHop, trustedAddr, time.Now()); err != nil {
 		writeJSONErr(w, http.StatusLoopDetected, err.Error())
 		return
