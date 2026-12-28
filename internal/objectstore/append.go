@@ -58,6 +58,11 @@ type MessageInfo struct {
 // the exact RFC822 size IMAP reports for the message. It returns the message's
 // index metadata, including its allocated UID.
 func (s *Store) AppendMessage(folderID int64, raw []byte, internalDate time.Time, flags int64) (info MessageInfo, err error) {
+	if ro, roErr := s.IsRSSFolder(folderID); roErr != nil {
+		return MessageInfo{}, roErr
+	} else if ro {
+		return MessageInfo{}, ErrReadOnlyFolder
+	}
 	return s.appendWithOverlay(folderID, raw, internalDate, flags, nil)
 }
 

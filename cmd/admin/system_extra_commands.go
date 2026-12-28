@@ -240,6 +240,7 @@ func collectCLISystemSettings(dir *directory.SQLDirectory) (map[string]any, erro
 		{"migration_settings", optSysSetting(dir.GetMigrationSettings)},
 		{"calendar_sharing", optSysSetting(dir.GetCalendarSharingSettings)},
 		{"unsubscribe_settings", optSysSetting(dir.GetUnsubscribeSettings)},
+		{"rss_settings", optSysSetting(dir.GetRSSSettings)},
 		{"privacy_proxy_settings", optSysSetting(dir.GetPrivacyProxySettings)},
 		{"document_preview_settings", readRedactedDocPreviewCLI(dir)},
 		{"recurring_mail_settings", optSysSetting(dir.GetRecurringMailSettings)},

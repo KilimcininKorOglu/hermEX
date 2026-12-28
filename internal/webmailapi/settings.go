@@ -1153,10 +1153,22 @@ func (s *Server) handleGetMailboxes(w http.ResponseWriter, r *http.Request) {
 	// folders are rendered from the SPA's own fixed navigation.
 	names := []string{}
 	listed := []userFolderJSON{}
+	rssRootID, rssFeedIDs, rssErr := st.RSSFolderIDs()
+	if rssErr != nil {
+		logError("list-rss-folders", rssErr, nil)
+	}
 	if folders, err := userFolders(st); err == nil {
 		for _, f := range folders {
 			names = append(names, f.DisplayName)
-			listed = append(listed, userFolderEntry(st, f))
+			entry := userFolderEntry(st, f)
+			if f.ID == rssRootID {
+				entry.ReadOnly = true
+				entry.Kind = "rss-root"
+			} else if rssFeedIDs[f.ID] {
+				entry.ReadOnly = true
+				entry.Kind = "rss"
+			}
+			listed = append(listed, entry)
 		}
 	} else {
 		logError("list-folders", err, nil)
@@ -1180,6 +1192,8 @@ type userFolderJSON struct {
 	RetentionDays int32  `json:"retentionDays,omitempty"`
 	ArchiveTag    string `json:"archiveTag,omitempty"`
 	ArchiveDays   int32  `json:"archiveDays,omitempty"`
+	ReadOnly      bool   `json:"readOnly,omitempty"`
+	Kind          string `json:"kind,omitempty"`
 }
 
 // userFolderEntry renders one user folder for the listing.

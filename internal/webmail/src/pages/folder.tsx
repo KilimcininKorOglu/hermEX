@@ -6,6 +6,7 @@ import {
   MoreHorizontal,
   Star,
   AlarmClock,
+  Rss,
 } from "lucide-react"
 import { SnoozePopover } from "@/components/snooze-popover"
 import { cn } from "@/lib/utils"
@@ -53,6 +54,8 @@ export function FolderPage() {
 
   // The route carries the folder's slug; the title is the folder's label.
   const userFolders = useUserFolders()
+  const activeFolder = userFolders.find((f) => f.id === type)
+  const isRSSFolder = Boolean(activeFolder?.readOnly || activeFolder?.kind === "rss" || activeFolder?.kind === "rss-root")
   const pageTitle = type ? slugLabel(type, userFolders, t) : t("folder.title")
   const pageColor = "text-muted-foreground"
 
@@ -105,7 +108,7 @@ export function FolderPage() {
     }
   }
 
-  const canSnoozeFolder = type !== "drafts" && type !== "trash" && type !== "sent"
+  const canSnoozeFolder = !isRSSFolder && type !== "drafts" && type !== "trash" && type !== "sent"
 
   const snoozeIds = async (ids: string[], untilIso: string) => {
     if (ids.length === 0) return
@@ -119,20 +122,32 @@ export function FolderPage() {
     }
   }
 
-  const bulkActions: BulkAction[] = [
-    { key: "delete", label: t("common.remove"), icon: Trash2, onClick: handleDelete, destructive: true },
-  ]
+  const bulkActions: BulkAction[] = isRSSFolder
+    ? []
+    : [{ key: "delete", label: t("common.remove"), icon: Trash2, onClick: handleDelete, destructive: true }]
 
   return (
     <div className="space-y-4">
       <PageHeader
-        icon={FolderOpen}
+        icon={isRSSFolder ? Rss : FolderOpen}
         iconClassName={pageColor}
         title={pageTitle}
-        badge={<Badge variant="secondary">{emails.length}</Badge>}
+        badge={
+          <div className="flex items-center gap-2">
+            {isRSSFolder && <Badge variant="outline">{t("rss.readOnlyBadge")}</Badge>}
+            <Badge variant="secondary">{emails.length}</Badge>
+          </div>
+        }
         actions={
           <div className="flex items-center gap-2 flex-wrap">
-            <BulkActionBar ids={sel.ids} actions={bulkActions} onClear={sel.clear} />
+            {isRSSFolder ? (
+              <Button variant="outline" size="sm" onClick={() => navigate("/rss")}>
+                <Rss className="h-4 w-4 mr-1.5" />
+                {t("rss.manageFeeds")}
+              </Button>
+            ) : (
+              <BulkActionBar ids={sel.ids} actions={bulkActions} onClear={sel.clear} />
+            )}
             {canSnoozeFolder && sel.ids.length > 0 && (
               <SnoozePopover
                 onSnooze={(iso) => snoozeIds(sel.ids, iso)}
@@ -191,12 +206,14 @@ export function FolderPage() {
               )}
               onClick={() => navigate(`/email/${email.id}`)}
             >
-              <Checkbox
-                className="mt-1"
-                checked={sel.isSelected(email.id)}
-                onClick={(e) => e.stopPropagation()}
-                onCheckedChange={() => sel.toggle(email.id)}
-              />
+              {!isRSSFolder && (
+                <Checkbox
+                  className="mt-1"
+                  checked={sel.isSelected(email.id)}
+                  onClick={(e) => e.stopPropagation()}
+                  onCheckedChange={() => sel.toggle(email.id)}
+                />
+              )}
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2">
                   {email.starred && <Star className="h-4 w-4 fill-amber-400 text-amber-400" />}
@@ -225,36 +242,38 @@ export function FolderPage() {
                   />
                 </div>
               )}
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-8 w-8"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <MoreHorizontal className="h-4 w-4" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <DropdownMenuItem
-                    className="text-destructive"
-                    onClick={async (e) => {
-                      e.stopPropagation()
-                      try {
-                        await api.deleteMail(email.id)
-                        toast.success(t("folder.messageDeleted"))
-                        await loadFolder()
-                      } catch {
-                        toast.error(t("folder.deleteMessageFailed"))
-                      }
-                    }}
-                  >
-                    <Trash2 className="h-4 w-4 mr-2" />
-                    {t("common.delete")}
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
+              {!isRSSFolder && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-8 w-8"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <MoreHorizontal className="h-4 w-4" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem
+                      className="text-destructive"
+                      onClick={async (e) => {
+                        e.stopPropagation()
+                        try {
+                          await api.deleteMail(email.id)
+                          toast.success(t("folder.messageDeleted"))
+                          await loadFolder()
+                        } catch {
+                          toast.error(t("folder.deleteMessageFailed"))
+                        }
+                      }}
+                    >
+                      <Trash2 className="h-4 w-4 mr-2" />
+                      {t("common.delete")}
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
             </div>
           ))}
         </div>

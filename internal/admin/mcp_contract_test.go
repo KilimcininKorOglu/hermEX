@@ -579,6 +579,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runBackupToolContracts()
 	env.runCalendarToolContracts()
 	env.runUnsubscribeToolContracts()
+	env.runRSSToolContracts()
 	env.runPrivacyProxyToolContracts()
 	env.runDocumentPreviewToolContracts()
 	env.runRecurringMailToolContracts()
@@ -1481,7 +1482,7 @@ func (e *contractEnv) runSystemLimitsTLSAndReportContracts() {
 	e.callOK("set_mtasts", map[string]any{"enabled": true, "mode": "testing", "max_age": 86400})
 
 	sysRaw := e.callOK("show_system_settings", nil)
-	assertJSONHasKeys(e.t, "show_system_settings", sysRaw, "antispam", "relay", "mtasts", "tls_settings", "dkim_rotation_defaults", "create_defaults", "sieve_settings", "jmap_settings", "irm_settings", "item_version_settings", "user_mcp_settings", "jit_access_settings", "security_center_settings", "migration_settings", "calendar_sharing", "unsubscribe_settings", "privacy_proxy_settings", "document_preview_settings", "recurring_mail_settings", "structured_card_settings", "meeting_poll_settings", "masked_email_settings")
+	assertJSONHasKeys(e.t, "show_system_settings", sysRaw, "antispam", "relay", "mtasts", "tls_settings", "dkim_rotation_defaults", "create_defaults", "sieve_settings", "jmap_settings", "irm_settings", "item_version_settings", "user_mcp_settings", "jit_access_settings", "security_center_settings", "migration_settings", "calendar_sharing", "unsubscribe_settings", "rss_settings", "privacy_proxy_settings", "document_preview_settings", "recurring_mail_settings", "structured_card_settings", "meeting_poll_settings", "masked_email_settings")
 	e.runIRMToolContracts()
 	e.runItemVersioningToolContracts()
 	e.runUserMCPGovernanceToolContracts()
@@ -3088,6 +3089,21 @@ func (e *contractEnv) runUnsubscribeToolContracts() {
 		e.t.Fatalf("set_unsubscribe_settings response missing timeout: %s", raw)
 	}
 	callMustFail(e.t, e.sess, "set_unsubscribe_settings", map[string]any{"http_timeout_sec": 1})
+}
+
+func (e *contractEnv) runRSSToolContracts() {
+	e.t.Helper()
+	e.callOK("show_rss_settings", nil)
+	raw := e.callOK("set_rss_settings", map[string]any{
+		"enabled":            true,
+		"http_timeout_sec":   12,
+		"max_feeds_per_user": 15,
+		"max_items_per_feed": 40,
+	})
+	if !strings.Contains(raw, `"max_feeds_per_user":15`) && !strings.Contains(raw, `"max_feeds_per_user": 15`) {
+		e.t.Fatalf("set_rss_settings response missing max_feeds_per_user: %s", raw)
+	}
+	callMustFail(e.t, e.sess, "set_rss_settings", map[string]any{"http_timeout_sec": 1})
 }
 
 func (e *contractEnv) runPrivacyProxyToolContracts() {

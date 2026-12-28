@@ -15,6 +15,7 @@
 {{template "migration-settings-card" .}}
 {{template "calendar-sharing-card" .}}
 {{template "unsubscribe-card" .}}
+{{template "rss-card" .}}
 {{template "privacy-proxy-card" .}}
 {{template "masked-email-card" .}}
 {{template "mail-merge-card" .}}
@@ -366,6 +367,29 @@
 </tbody>
 </table>
 {{end}}
+{{end}}
+</div>{{end}}
+
+{{define "rss-card"}}<section class="card">
+{{template "card-head" (dict "Icon" "mail" "Title" "limits.rssTitle" "Desc" "limits.rssDesc")}}
+{{template "rss-panel" .}}
+</section>{{end}}
+
+{{define "rss-panel"}}<div id="rss-panel">
+{{template "notice" .Notice}}
+<p class="hint">{{t "limits.rssHint"}}</p>
+{{with index .ReadFailed "rssSettings"}}<p class="error">{{t .}}</p>{{else}}
+<form class="form-grid cols-3" hx-post="/admin/ui/limits/rss" hx-target="#rss-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label class="check"><input type="checkbox" name="enabled" value="1"{{if .RSSSettings.Enabled}} checked{{end}}> {{t "limits.rssEnabled"}}</label>
+<label class="check"><input type="checkbox" name="allow_internal_http" value="1"{{if .RSSSettings.AllowInternalHTTP}} checked{{end}}> {{t "limits.rssAllowInternal"}}</label>
+<label>{{t "limits.rssTimeoutSec"}} <input type="number" name="http_timeout_sec" value="{{.RSSSettings.HTTPTimeoutSec}}" min="2" max="30"></label>
+<label>{{t "limits.rssMinRefresh"}} <input type="number" name="min_refresh_sec" value="{{.RSSSettings.MinRefreshSec}}" min="60" max="86400"></label>
+<label>{{t "limits.rssDefaultRefresh"}} <input type="number" name="default_refresh_sec" value="{{.RSSSettings.DefaultRefreshSec}}" min="60" max="604800"></label>
+<label>{{t "limits.rssMaxBytes"}} <input type="number" name="max_feed_bytes" value="{{.RSSSettings.MaxFeedBytes}}" min="65536" max="20971520"></label>
+<label>{{t "limits.rssMaxFeeds"}} <input type="number" name="max_feeds_per_user" value="{{.RSSSettings.MaxFeedsPerUser}}" min="1" max="100"></label>
+<label>{{t "limits.rssMaxItems"}} <input type="number" name="max_items_per_feed" value="{{.RSSSettings.MaxItemsPerFeed}}" min="5" max="500"></label>
+<button type="submit">{{t "antispam.saveSettings"}}</button>
+</form>
 {{end}}
 </div>{{end}}
 

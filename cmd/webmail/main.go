@@ -238,7 +238,7 @@ func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory,
 		// failed shows as degraded before clients start failing handshakes.
 		checks = append(checks, tlscert.ExpiryCheck(provider))
 	}
-	comps := append([]lifecycle.Component{hs, lifecycle.Loop(router.RunMaintenance), lifecycle.Loop(api.RunCalendarSubscriptionSync), lifecycle.Loop(api.StartUndoSendWorker), lifecycle.Loop(api.StartMailMergeWorker), lifecycle.Loop(api.StartRecurringMailWorker), lifecycle.Loop(api.StartRoomKioskWorker)},
+	comps := append([]lifecycle.Component{hs, lifecycle.Loop(router.RunMaintenance), lifecycle.Loop(api.RunCalendarSubscriptionSync), lifecycle.Loop(api.RunRSSSync), lifecycle.Loop(api.StartUndoSendWorker), lifecycle.Loop(api.StartMailMergeWorker), lifecycle.Loop(api.StartRecurringMailWorker), lifecycle.Loop(api.StartRoomKioskWorker)},
 		health.Components(cfg.HealthAddrFor("webmail"), "webmail", checks...)...)
 	cleanups = append([]func() error{api.FlushPendingUndo}, cleanups...)
 	cleanups = append(cleanups, db.Close, func() error { obsClose(); return nil })

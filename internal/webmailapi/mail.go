@@ -752,6 +752,10 @@ func (s *Server) handleMailMove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := mb.st.MoveMessage(fid, uid, dst); err != nil {
+		if errors.Is(err, objectstore.ErrReadOnlyFolder) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "folder is read-only"})
+			return
+		}
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "move failed"})
 		return
 	}
@@ -800,6 +804,10 @@ func (s *Server) handleMailCopy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := copyMessage(st, fid, uid, dst); err != nil {
+		if errors.Is(err, objectstore.ErrReadOnlyFolder) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "folder is read-only"})
+			return
+		}
 		if errors.Is(err, objectstore.ErrNotFound) {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 			return

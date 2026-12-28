@@ -2179,6 +2179,8 @@ export interface UserFolder {
   retentionDays?: number
   archiveTag?: string
   archiveDays?: number
+  readOnly?: boolean
+  kind?: string
 }
 
 export interface ArchiveStatus {
@@ -2210,6 +2212,8 @@ export interface FolderRetention {
   retentionDays?: number
   archiveTag?: string
   archiveDays?: number
+  readOnly?: boolean
+  kind?: string
 }
 
 export interface RetentionPolicyResponse {
@@ -3913,6 +3917,35 @@ class API {
 
   async runSenderMacro(req: SenderMacroRequest): Promise<SenderMacroResponse> {
     return this.post<SenderMacroResponse>('/mail/sender-macro', req)
+  }
+
+  // RSS / Atom Feed Folders
+  async getRSSSettings(): Promise<RSSSettings> {
+    return this.get<RSSSettings>('/rss/settings')
+  }
+
+  async listRSSFeeds(): Promise<RSSFeedListResponse> {
+    return this.get<RSSFeedListResponse>('/rss/feeds')
+  }
+
+  async createRSSFeed(req: { url: string; name?: string; refreshIntervalSec?: number }): Promise<RSSFeed> {
+    return this.post<RSSFeed>('/rss/feeds', req)
+  }
+
+  async updateRSSFeed(id: number, req: { name: string; refreshIntervalSec: number }): Promise<RSSFeed> {
+    return this.put<RSSFeed>(`/rss/feeds/${id}`, req)
+  }
+
+  async deleteRSSFeed(id: number): Promise<{ ok: boolean }> {
+    return this.delete<{ ok: boolean }>(`/rss/feeds/${id}`)
+  }
+
+  async refreshRSSFeed(id: number): Promise<RSSRefreshResponse> {
+    return this.post<RSSRefreshResponse>(`/rss/feeds/${id}/refresh`, {})
+  }
+
+  async refreshAllRSSFeeds(): Promise<RSSRefreshAllResponse> {
+    return this.post<RSSRefreshAllResponse>('/rss/refresh-all', {})
   }
 
   // Disposable Masked Emails
@@ -5646,6 +5679,45 @@ export interface SenderMacroResponse {
   unsubscribeMethod?: string
   unsubscribeWebUrl?: string
   affectedFolders: string[]
+}
+
+export interface RSSSettings {
+  enabled: boolean
+  minRefreshSec: number
+  defaultRefreshSec: number
+  maxFeedsPerUser: number
+  maxItemsPerFeed: number
+  maxFeedBytes: number
+}
+
+export interface RSSFeed {
+  id: number
+  folderId: string
+  name: string
+  url: string
+  refreshIntervalSec: number
+  lastSyncAt: number
+  nextSyncAt: number
+  lastStatus: string
+  lastError?: string
+  itemCount: number
+  unreadCount: number
+  added?: number
+}
+
+export interface RSSFeedListResponse {
+  feeds: RSSFeed[]
+  settings: RSSSettings
+}
+
+export interface RSSRefreshResponse {
+  feed: RSSFeed
+  added: number
+}
+
+export interface RSSRefreshAllResponse {
+  feeds: RSSFeed[]
+  added: number
 }
 
 function withOwnerQuery(path: string, owner?: string): string {

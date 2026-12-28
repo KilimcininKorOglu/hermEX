@@ -226,6 +226,14 @@ func (s *Server) registerPolicyAPITools(srv *mcp.Server, sess mcpSession) {
 		func(in mcpUnsubscribeSettingsIn) (string, string, any, error) {
 			return http.MethodPut, "/admin/unsubscribe-settings", in, nil
 		})
+	apiCallTool(s, srv, sess, tierSystemRead, false, "show_rss_settings", "Show global Webmail RSS and Atom feed policy settings",
+		func(mcpEmptyIn) (string, string, any, error) {
+			return http.MethodGet, "/admin/rss-settings", nil, nil
+		})
+	apiCallTool(s, srv, sess, tierSystemWrite, true, "set_rss_settings", "Configure global Webmail RSS and Atom feed policy settings",
+		func(in mcpRSSSettingsIn) (string, string, any, error) {
+			return http.MethodPut, "/admin/rss-settings", in, nil
+		})
 	apiCallTool(s, srv, sess, tierSystemRead, false, "show_privacy_proxy_settings", "Show global Webmail privacy image proxy and tracker blocker settings",
 		func(mcpEmptyIn) (string, string, any, error) {
 			return http.MethodGet, "/admin/privacy-proxy-settings", nil, nil
@@ -370,6 +378,17 @@ type mcpUnsubscribeSettingsIn struct {
 	AllowInternalHTTP *bool `json:"allow_internal_http,omitempty" jsonschema:"Allow internal/private addresses for unsubscribe POST"`
 }
 
+type mcpRSSSettingsIn struct {
+	Enabled           *bool `json:"enabled,omitempty" jsonschema:"Enable Webmail RSS and Atom feed folders"`
+	AllowInternalHTTP *bool `json:"allow_internal_http,omitempty" jsonschema:"Allow internal/private addresses for feed fetching"`
+	HTTPTimeoutSec    *int  `json:"http_timeout_sec,omitempty" jsonschema:"Feed HTTP timeout in seconds (2..30)"`
+	MinRefreshSec     *int  `json:"min_refresh_sec,omitempty" jsonschema:"Minimum refresh interval in seconds (60..86400)"`
+	DefaultRefreshSec *int  `json:"default_refresh_sec,omitempty" jsonschema:"Default refresh interval in seconds (60..604800)"`
+	MaxFeedBytes      *int  `json:"max_feed_bytes,omitempty" jsonschema:"Maximum feed response size in bytes (65536..20971520)"`
+	MaxFeedsPerUser   *int  `json:"max_feeds_per_user,omitempty" jsonschema:"Maximum RSS/Atom feeds per user (1..100)"`
+	MaxItemsPerFeed   *int  `json:"max_items_per_feed,omitempty" jsonschema:"Maximum retained items per feed folder (5..500)"`
+}
+
 type settingEntry struct {
 	key string
 	fn  func() (any, error)
@@ -412,6 +431,7 @@ func (s *Server) collectSystemSettings() (map[string]any, error) {
 		{"migration_settings", optSetting(s.dir.GetMigrationSettings)},
 		{"calendar_sharing", optSetting(s.dir.GetCalendarSharingSettings)},
 		{"unsubscribe_settings", optSetting(s.dir.GetUnsubscribeSettings)},
+		{"rss_settings", optSetting(s.dir.GetRSSSettings)},
 		{"privacy_proxy_settings", optSetting(s.dir.GetPrivacyProxySettings)},
 		{"document_preview_settings", s.readRedactedDocumentPreviewSettings},
 		{"recurring_mail_settings", optSetting(s.dir.GetRecurringMailSettings)},

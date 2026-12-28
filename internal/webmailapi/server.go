@@ -306,6 +306,15 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/subscriptions/unsubscribe", s.handleSubscriptionUnsubscribe)
 	mux.HandleFunc("POST /api/v1/subscriptions/bulk-action", s.handleSubscriptionBulkAction)
 
+	// SSRF-guarded RSS/Atom feed folders.
+	mux.HandleFunc("GET /api/v1/rss/settings", s.handleGetRSSSettingsWebmail)
+	mux.HandleFunc("GET /api/v1/rss/feeds", s.handleListRSSFeeds)
+	mux.HandleFunc("POST /api/v1/rss/feeds", s.handleCreateRSSFeed)
+	mux.HandleFunc("PUT /api/v1/rss/feeds/{id}", s.handleUpdateRSSFeed)
+	mux.HandleFunc("DELETE /api/v1/rss/feeds/{id}", s.handleDeleteRSSFeed)
+	mux.HandleFunc("POST /api/v1/rss/feeds/{id}/refresh", s.handleRefreshRSSFeed)
+	mux.HandleFunc("POST /api/v1/rss/refresh-all", s.handleRefreshAllRSSFeeds)
+
 	// Privacy remote image proxy.
 	mux.HandleFunc("GET /api/v1/privacy/image-proxy", s.handlePrivacyImageProxy)
 

@@ -373,6 +373,11 @@ func (s *Store) DeleteFolder(folderID int64) error {
 	if s.isBuiltinFolder(folderID) {
 		return ErrBuiltinFolder
 	}
+	if isRoot, rErr := s.IsRSSRootFolder(folderID); rErr != nil {
+		return rErr
+	} else if isRoot {
+		return ErrReadOnlyFolder
+	}
 	subtree, err := s.folderSubtreeIDs(folderID)
 	if err != nil {
 		return err
@@ -389,15 +394,25 @@ func (s *Store) DeleteFolder(folderID int64) error {
 	if err := s.deleteFolderRow(folderID); err != nil {
 		return err
 	}
+	if err := s.cleanupDeletedSubtree(subtree); err != nil {
+		return err
+	}
+	s.publishChange("folder", 0, "")
+	return nil
+}
+
+func (s *Store) cleanupDeletedSubtree(subtree []int64) error {
 	for _, fid := range subtree {
 		if _, err := s.objdb.Exec(`DELETE FROM imap_metadata WHERE folder_id=?`, fid); err != nil {
+			return err
+		}
+		if _, err := s.objdb.Exec(`DELETE FROM rss_feeds WHERE folder_id=?`, fid); err != nil {
 			return err
 		}
 		if err := s.dropIndexFolder(fid); err != nil {
 			return err
 		}
 	}
-	s.publishChange("folder", 0, "")
 	return nil
 }
 

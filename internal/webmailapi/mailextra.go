@@ -957,6 +957,10 @@ func (s *Server) finishHandleImport(w http.ResponseWriter, r *http.Request, mb *
 	}
 	info, err := mb.st.AppendMessage(fid, raw, importDate(raw, time.Now()), 0)
 	if err != nil {
+		if errors.Is(err, objectstore.ErrReadOnlyFolder) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "folder is read-only"})
+			return
+		}
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not import message"})
 		return
 	}

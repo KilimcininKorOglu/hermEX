@@ -224,14 +224,9 @@ func (s *Server) handleDeleteFolder(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "folder not found"})
 		return
 	}
-	if st.IsBuiltinFolder(id) {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "this folder cannot be deleted"})
+	if !s.allowDeleteFolder(w, st, id, name) {
 		return
 	}
-	// Two stages, as Exchange does it: a folder is deleted by moving it under
-	// Deleted Items, and deleting it AGAIN from there removes it. Which stage
-	// applies is decided from the folder's stored parent chain, never from where
-	// the caller believes it is.
 	trash := int64(mapi.PrivateFIDDeletedItems)
 	inTrash, err := st.FolderIsUnder(id, trash)
 	if err != nil {
@@ -240,25 +235,49 @@ func (s *Server) handleDeleteFolder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !inTrash {
-		// The request names the folder by its slug; under Deleted Items it keeps
-		// its own display name.
-		props, err := st.GetFolderProperties(id, mapi.PrDisplayName)
-		if err == nil {
-			err = moveToTrash(st, id, propStr(props, mapi.PrDisplayName))
-		}
-		if err != nil {
-			logError("delete-folder.move", err, logging.Fields{"folder": name})
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not delete folder"})
-			return
-		}
-		s.unpinFolder(st, st.Dir(), id)
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "movedToTrash": true})
+		s.trashFolder(w, st, id, name)
 		return
 	}
+	s.purgeFolderFromTrash(w, st, id, name)
+}
+
+func (s *Server) allowDeleteFolder(w http.ResponseWriter, st *objectstore.Store, id int64, name string) bool {
+	if st.IsBuiltinFolder(id) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "this folder cannot be deleted"})
+		return false
+	}
+	isRSSRoot, err := st.IsRSSRootFolder(id)
+	if err != nil {
+		logError("delete-folder.rss-check", err, logging.Fields{"folder": name})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not delete folder"})
+		return false
+	}
+	if isRSSRoot {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "this folder cannot be deleted"})
+		return false
+	}
+	return true
+}
+
+func (s *Server) trashFolder(w http.ResponseWriter, st *objectstore.Store, id int64, name string) {
+	// The request names the folder by its slug; under Deleted Items it keeps
+	// its own display name.
+	props, err := st.GetFolderProperties(id, mapi.PrDisplayName)
+	if err == nil {
+		err = moveToTrash(st, id, propStr(props, mapi.PrDisplayName))
+	}
+	if err != nil {
+		logError("delete-folder.move", err, logging.Fields{"folder": name})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not delete folder"})
+		return
+	}
+	s.unpinFolder(st, st.Dir(), id)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "movedToTrash": true})
+}
+
+func (s *Server) purgeFolderFromTrash(w http.ResponseWriter, st *objectstore.Store, id int64, name string) {
 	if err := st.DeleteFolder(id); err != nil {
-		// A built-in folder is not the caller's to remove, and it can only be
-		// reached here by name, so answer it as a refusal rather than a fault.
-		if errors.Is(err, objectstore.ErrBuiltinFolder) {
+		if errors.Is(err, objectstore.ErrBuiltinFolder) || errors.Is(err, objectstore.ErrReadOnlyFolder) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "this folder cannot be deleted"})
 			return
 		}

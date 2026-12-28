@@ -261,6 +261,8 @@ type Directory interface {
 	SetCalendarSharingSettings(directory.CalendarSharingSettings) error
 	GetUnsubscribeSettings() (directory.UnsubscribeSettings, bool, error)
 	SetUnsubscribeSettings(directory.UnsubscribeSettings) error
+	GetRSSSettings() (directory.RSSSettings, bool, error)
+	SetRSSSettings(directory.RSSSettings) error
 	GetPrivacyProxySettings() (directory.PrivacyProxySettings, bool, error)
 	SetPrivacyProxySettings(directory.PrivacyProxySettings) error
 	GetDocumentPreviewSettings() (directory.DocumentPreviewSettings, bool, error)
@@ -1542,6 +1544,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/ui/limits/unsubscribe", s.handleUISaveUnsubscribeSettings)
 	mux.Handle("GET /admin/unsubscribe-settings", s.protect(s.requireSystem(s.handleGetUnsubscribeSettings)))
 	mux.Handle("PUT /admin/unsubscribe-settings", s.protect(s.requireSystem(s.handleSetUnsubscribeSettings)))
+	mux.HandleFunc("POST /admin/ui/limits/rss", s.handleUISaveRSSSettings)
+	mux.Handle("GET /admin/rss-settings", s.protect(s.requireSystem(s.handleGetRSSSettings)))
+	mux.Handle("PUT /admin/rss-settings", s.protect(s.requireSystem(s.handleSetRSSSettings)))
 	mux.HandleFunc("POST /admin/ui/limits/privacy-proxy", s.handleUISavePrivacyProxySettings)
 	mux.Handle("GET /admin/privacy-proxy-settings", s.protect(s.requireSystem(s.handleGetPrivacyProxySettings)))
 	mux.Handle("PUT /admin/privacy-proxy-settings", s.protect(s.requireSystem(s.handleSetPrivacyProxySettings)))

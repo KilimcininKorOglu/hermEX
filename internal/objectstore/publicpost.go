@@ -309,6 +309,11 @@ func (s *Store) CopyMessage(src int64, uid uint32, dst int64) (MessageInfo, erro
 }
 
 func (s *Store) copyMessageWithEvent(src int64, uid uint32, dst int64, emitEvent bool) (MessageInfo, error) {
+	if ro, roErr := s.IsRSSFolder(dst); roErr != nil {
+		return MessageInfo{}, roErr
+	} else if ro {
+		return MessageInfo{}, ErrReadOnlyFolder
+	}
 	m, err := s.MessageByUID(src, uid)
 	if err != nil {
 		return MessageInfo{}, err

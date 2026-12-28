@@ -39,6 +39,7 @@ import {
   ShieldAlert,
   AtSign,
   EyeOff,
+  Rss,
 } from "lucide-react"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
@@ -111,6 +112,7 @@ const mainNavItems: NavItem[] = [
   { icon: StickyNote, label: "nav.notes", path: "/notes" },
   { icon: Filter, label: "nav.filters", path: "/filters" },
   { icon: MailMinus, label: "nav.subscriptions", path: "/subscriptions" },
+  { icon: Rss, label: "nav.rssFeeds", path: "/rss" },
   { icon: EyeOff, label: "nav.maskedEmails", path: "/masked-emails" },
   { icon: AtSign, label: "nav.aliasRequests", path: "/alias-requests" },
   { icon: Send, label: "nav.mailMerge", path: "/mail-merge" },
@@ -658,6 +660,8 @@ interface SidebarFolder {
   id: string
   name: string
   label: string
+  readOnly?: boolean
+  kind?: string
 }
 
 interface CustomFolderActions {
@@ -667,6 +671,7 @@ interface CustomFolderActions {
   onRetention: (folder: SidebarFolder) => void
   onEmpty: (folder: SidebarFolder) => void
   onDelete: (folder: SidebarFolder) => void
+  onManageRSS: () => void
 }
 
 // CustomFolderItem renders one user folder with its favourite, rename, share,
@@ -685,42 +690,52 @@ const CustomFolderItem = ({
   const location = useLocation()
   const { t } = useI18n()
   const path = `/folder/${encodeURIComponent(folder.id)}`
+  const FolderIcon = folder.readOnly ? Rss : FolderOpen
   if (!isExpanded) {
-    return <NavItemComponent item={{ icon: FolderOpen, label: folder.label, path }} isExpanded={isExpanded} />
+    return <NavItemComponent item={{ icon: FolderIcon, label: folder.label, path }} isExpanded={isExpanded} />
   }
   const isActive = location.pathname === path
   const FavoriteIcon = isFavorite ? StarOff : Star
   return (
     <ActionRow isActive={isActive}>
-      <RowLink to={path} isActive={isActive} icon={FolderOpen} label={folder.label} />
+      <RowLink to={path} isActive={isActive} icon={FolderIcon} label={folder.label} />
       <RowActions label={t("sidebar.folderActions", { name: folder.label })}>
         <DropdownMenuItem onClick={() => actions.onToggleFavorite(folder)}>
           <FavoriteIcon className="mr-2 h-4 w-4" />
           {t(isFavorite ? "sidebar.removeFavorite" : "sidebar.addFavorite")}
         </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => actions.onRename(folder)}>
-          <Pencil className="mr-2 h-4 w-4" />
-          {t("sidebar.rename")}
-        </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => actions.onShare(folder)}>
-          <Share2 className="mr-2 h-4 w-4" />
-          {t("share.dialogTitle")}
-        </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => actions.onRetention(folder)}>
-          <Shield className="mr-2 h-4 w-4" />
-          {t("sidebar.retentionPolicy")}
-        </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => actions.onEmpty(folder)}>
-          <Eraser className="mr-2 h-4 w-4" />
-          {t("sidebar.empty")}
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          className="text-destructive"
-          onClick={() => actions.onDelete(folder)}
-        >
-          <Trash2 className="mr-2 h-4 w-4" />
-          {t("common.delete")}
-        </DropdownMenuItem>
+        {folder.readOnly ? (
+          <DropdownMenuItem onClick={actions.onManageRSS}>
+            <Rss className="mr-2 h-4 w-4" />
+            {t("rss.manageFeeds")}
+          </DropdownMenuItem>
+        ) : (
+          <>
+            <DropdownMenuItem onClick={() => actions.onRename(folder)}>
+              <Pencil className="mr-2 h-4 w-4" />
+              {t("sidebar.rename")}
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => actions.onShare(folder)}>
+              <Share2 className="mr-2 h-4 w-4" />
+              {t("share.dialogTitle")}
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => actions.onRetention(folder)}>
+              <Shield className="mr-2 h-4 w-4" />
+              {t("sidebar.retentionPolicy")}
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => actions.onEmpty(folder)}>
+              <Eraser className="mr-2 h-4 w-4" />
+              {t("sidebar.empty")}
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              className="text-destructive"
+              onClick={() => actions.onDelete(folder)}
+            >
+              <Trash2 className="mr-2 h-4 w-4" />
+              {t("common.delete")}
+            </DropdownMenuItem>
+          </>
+        )}
       </RowActions>
     </ActionRow>
   )
@@ -1186,7 +1201,13 @@ export function Sidebar({ collapsed, onToggle, mobileOpen = false, onMobileClose
   const loadCustomFolders = useCallback(async () => {
     try {
       const all = (await api.getMailboxes()).folders ?? []
-      setCustomFolders(all.map((f) => ({ id: f.id, name: f.name, label: folderLabel(f, all) })))
+      setCustomFolders(all.map((f) => ({
+        id: f.id,
+        name: f.name,
+        label: folderLabel(f, all),
+        readOnly: f.readOnly,
+        kind: f.kind,
+      })))
     } catch {
       setCustomFolders([])
     }
@@ -1412,6 +1433,7 @@ export function Sidebar({ collapsed, onToggle, mobileOpen = false, onMobileClose
     },
     onEmpty: (folder) => void handleEmptyFolder(folder),
     onDelete: setFolderDeleteTarget,
+    onManageRSS: () => navigate("/rss"),
   }
 
   const submitFolderRetention = async () => {

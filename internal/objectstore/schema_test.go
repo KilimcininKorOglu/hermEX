@@ -59,7 +59,7 @@ func TestOpenCreatesSchema(t *testing.T) {
 		"jmap_share_notifications", "jmap_state_log", "jmap_submissions",
 		"message_changes", "message_properties", "message_versions", "messages", "msgtime_index",
 		"named_properties", "permissions", "public_read_state", "receive_table",
-		"recipients", "recipients_properties", "replguidmap", "rules",
+		"recipients", "recipients_properties", "replguidmap", "rss_feed_items", "rss_feeds", "rss_meta", "rules",
 		"search_result", "search_scopes", "sieve_changes", "sieve_duplicates", "sieve_scripts", "store_properties",
 		"subscription_actions",
 	}
@@ -173,7 +173,7 @@ func TestReopenIsIdempotent(t *testing.T) {
 		t.Fatalf("reopen: %v", err)
 	}
 	defer mustClose(t, s2)
-	if got := tableNames(t, s2.objdb); len(got) != 39 {
-		t.Errorf("object store has %d tables after reopen, want 39", len(got))
+	if got := tableNames(t, s2.objdb); len(got) != 42 {
+		t.Errorf("object store has %d tables after reopen, want 42", len(got))
 	}
 }

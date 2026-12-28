@@ -67,6 +67,8 @@ type fakeDir struct {
 	calendarSharingFound     bool
 	unsubscribeSettings      directory.UnsubscribeSettings
 	unsubscribeSettingsFound bool
+	rssSettings              directory.RSSSettings
+	rssSettingsFound         bool
 	privacyProxySettings     directory.PrivacyProxySettings
 	privacyProxyFound        bool
 	docPreviewSettings       directory.DocumentPreviewSettings
@@ -5594,6 +5596,19 @@ func (f *fakeDir) GetUnsubscribeSettings() (directory.UnsubscribeSettings, bool,
 func (f *fakeDir) SetUnsubscribeSettings(s directory.UnsubscribeSettings) error {
 	f.unsubscribeSettings = s
 	f.unsubscribeSettingsFound = true
+	return nil
+}
+
+func (f *fakeDir) GetRSSSettings() (directory.RSSSettings, bool, error) {
+	if err := f.readErrs["GetRSSSettings"]; err != nil {
+		return directory.RSSSettings{}, false, err
+	}
+	return f.rssSettings, f.rssSettingsFound, nil
+}
+
+func (f *fakeDir) SetRSSSettings(s directory.RSSSettings) error {
+	f.rssSettings = s
+	f.rssSettingsFound = true
 	return nil
 }
 

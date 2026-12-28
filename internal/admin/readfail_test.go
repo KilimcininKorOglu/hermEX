@@ -88,6 +88,8 @@ func TestAFailedReadHidesTheFormItFeeds(t *testing.T) {
 		{"GetCalendarSharingSettings", "/admin/ui/settings", `/limits/calendar-sharing"`, "the calendar sharing settings"},
 		{"GetUnsubscribeSettings", "/admin/ui/limits", `/limits/unsubscribe"`, "the unsubscribe settings"},
 		{"GetUnsubscribeSettings", "/admin/ui/settings", `/limits/unsubscribe"`, "the unsubscribe settings"},
+		{"GetRSSSettings", "/admin/ui/limits", `/limits/rss"`, "the RSS feed settings"},
+		{"GetRSSSettings", "/admin/ui/settings", `/limits/rss"`, "the RSS feed settings"},
 		{"GetPrivacyProxySettings", "/admin/ui/limits", `/limits/privacy-proxy"`, "the privacy proxy settings"},
 		{"GetPrivacyProxySettings", "/admin/ui/settings", `/limits/privacy-proxy"`, "the privacy proxy settings"},
 		{"GetMaskedEmailSettings", "/admin/ui/limits", `/limits/masked-email"`, "the masked email settings"},

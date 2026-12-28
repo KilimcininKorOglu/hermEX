@@ -29,6 +29,7 @@ import { SavedSearchPage } from "@/pages/saved-search"
 import { SpamPage } from "@/pages/spam"
 import { QuarantinePage } from "@/pages/quarantine"
 import { SubscriptionsPage } from "@/pages/subscriptions"
+import { RSSFeedsPage } from "@/pages/rss"
 import { MaskedEmailsPage } from "@/pages/masked-emails"
 import { AliasRequestsPage } from "@/pages/alias-requests"
 import { MailMergePage } from "@/pages/mail-merge"
@@ -227,6 +228,7 @@ function AppContent() {
           <Route path="spam" element={<SpamPage />} />
           <Route path="quarantine" element={<QuarantinePage />} />
           <Route path="subscriptions" element={<SubscriptionsPage />} />
+          <Route path="rss" element={<RSSFeedsPage />} />
           <Route path="masked-emails" element={<MaskedEmailsPage />} />
           <Route path="alias-requests" element={<AliasRequestsPage />} />
           <Route path="mail-merge" element={<MailMergePage />} />
