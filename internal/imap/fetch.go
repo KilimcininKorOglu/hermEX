@@ -53,6 +53,7 @@ func (c *conn) cmdFetch(tag string, args []token, byUID bool) {
 		return
 	}
 	items = c.completeFetchItems(items, byUID, mods.changedSince)
+	c.refreshSelectedFlags(items, mods)
 	modseqs, err := c.loadFetchModSeqs(items, mods.changedSince)
 	if err != nil {
 		c.no(tag, "cannot read message modseqs")
@@ -122,6 +123,46 @@ func (c *conn) savedSeqSet(byUID bool) (seqSet, bool) {
 		}
 	}
 	return ss, true
+}
+
+func fetchNeedsFreshFlags(items []fetchItem, mods fetchModifiers) bool {
+	if mods.changedSince > 0 {
+		return true
+	}
+	for i := range items {
+		it := items[i]
+		if it.kind == "FLAGS" || it.kind == "MODSEQ" || (it.kind == "SECTION" && !it.peek) {
+			return true
+		}
+	}
+	return false
+}
+
+// refreshSelectedFlags updates in-memory flags from the store for messages
+// already in the selected view without emitting EXPUNGE/EXISTS, so FETCH
+// reflects external flag changes (RFC 9051 §5.2) and non-peek \Seen writes do
+// not clobber them while keeping sequence numbers stable (RFC 9051 §7.5.1).
+func (c *conn) refreshSelectedFlags(items []fetchItem, mods fetchModifiers) {
+	if c.sel == nil || len(c.sel.msgs) == 0 || !fetchNeedsFreshFlags(items, mods) {
+		return
+	}
+	fresh, err := c.reloadSelected()
+	if err != nil {
+		c.event(logging.LevelError, "fetch.flags.refresh.fail", logging.Fields{
+			"folder": c.sel.path,
+			"error":  err.Error(),
+		})
+		return
+	}
+	byUID := make(map[uint32]int64, len(fresh.msgs))
+	for i := range fresh.msgs {
+		byUID[fresh.msgs[i].UID] = fresh.msgs[i].Flags
+	}
+	for i := range c.sel.msgs {
+		if flags, ok := byUID[c.sel.msgs[i].UID]; ok {
+			c.sel.msgs[i].Flags = flags
+		}
+	}
 }
 
 func (c *conn) loadFetchThreadIDs(items []fetchItem) map[int64]string {
@@ -271,9 +312,7 @@ func (c *conn) writeFetch(seq uint32, idx int, items []fetchItem, modseqs map[ui
 	if setSeen && !c.readOnly && msg.Flags&objectstore.FlagSeen == 0 {
 		if c.markSeenSelected(&c.sel.msgs[idx]) {
 			msg.Flags = c.sel.msgs[idx].Flags
-			if !hasFlagsField(fields) {
-				fields = append(fields, fmt.Sprintf(`FLAGS (%s)`, formatFlags(msg.Flags, false)))
-			}
+			fields = setFlagsField(fields, msg.Flags)
 		}
 	}
 
@@ -472,13 +511,15 @@ func (c *conn) markSeen(msg *objectstore.MessageInfo, st *objectstore.Store) boo
 	return true
 }
 
-func hasFlagsField(fields []string) bool {
-	for _, f := range fields {
-		if strings.HasPrefix(f, "FLAGS ") {
-			return true
+func setFlagsField(fields []string, flags int64) []string {
+	field := fmt.Sprintf(`FLAGS (%s)`, formatFlags(flags, false))
+	for i := range fields {
+		if strings.HasPrefix(fields[i], "FLAGS ") {
+			fields[i] = field
+			return fields
 		}
 	}
-	return false
+	return append(fields, field)
 }
 
 // extractBinary returns a body part decoded from its Content-Transfer-Encoding

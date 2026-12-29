@@ -41,3 +41,10 @@ hermEX supports four modern IMAP extensions in `internal/imap` across both START
   - **Admin UI:** Limits page, `Enable IMAP LITERAL+` checkbox.
   - **CLI:** `hermex-admin set-size-limits --imap-literal-plus=on|off`
   - **MCP:** `set_size_limits` with `{"settings": {"imap_literal_plus": true}}`
+
+## Live Flag Refresh on FETCH (RFC 9051 §5.2)
+
+- `FETCH` and `UID FETCH` refresh in-memory flags from the mailbox store whenever the request reads `FLAGS`, `MODSEQ`, uses `CHANGEDSINCE`, or performs a non-peek body fetch (`BODY[...]`).
+- External flag mutations (for example from Webmail follow-up flags, EWS, MAPI, or ActiveSync) appear immediately without requiring a prior `NOOP`.
+- Non-peek `BODY[...]` fetches preserve external flags instead of overwriting them when setting `\Seen`.
+- Sequence numbers stay stable during `FETCH`: untagged `EXPUNGE` and `EXISTS` updates remain deferred to `NOOP`, `CHECK`, or `IDLE` (RFC 9051 §7.5.1).

@@ -41,3 +41,10 @@ hermEX, `internal/imap` katmanında hem STARTTLS (`143`) hem implicit TLS (`993`
   - **Admin UI:** Sınırlar sayfası, `IMAP LITERAL+ aç` onay kutusu.
   - **CLI:** `hermex-admin set-size-limits --imap-literal-plus=on|off`
   - **MCP:** `set_size_limits` ile `{"settings": {"imap_literal_plus": true}}`
+
+## FETCH Sırasında Güncel Flag Yenileme (RFC 9051 §5.2)
+
+- `FETCH` ve `UID FETCH`; istek `FLAGS`, `MODSEQ`, `CHANGEDSINCE` içerdiğinde veya `BODY[...]` gibi non-peek bir gövde okuduğunda bellek içi flag durumunu posta kutusundan yeniler.
+- Dışarıdan yapılan flag değişiklikleri (örneğin Webmail takip bayrağı, EWS, MAPI veya ActiveSync) öncesinde `NOOP` gerekmeden hemen görünür.
+- Non-peek `BODY[...]` istekleri `\Seen` eklerken dışarıdan konan flag'leri ezmez.
+- `FETCH` sırasında sıra numaraları sabit kalır; etiketsiz `EXPUNGE` ve `EXISTS` güncellemeleri RFC 9051 §7.5.1 gereği `NOOP`, `CHECK` veya `IDLE` komutuna bırakılır.
