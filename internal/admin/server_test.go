@@ -1299,15 +1299,17 @@ func (f *fakeDir) ListQuarantine(ids []int64, all bool, _ int) ([]directory.Quar
 // filter's domain scope the way the directory's queries do, and record the last
 // filter they were given.
 type fakeReports struct {
-	dmarc         []directory.DMARCReport
-	tls           []directory.TLSReport
-	failures      []directory.DMARCFailure
-	dmarcSummary  []directory.DMARCSourceSummary
-	tlsSummary    []directory.TLSPolicySummary
-	lastFilter    directory.ReportFilter
-	settings      directory.MailReportSettings
-	settingsFound bool
-	dmarcSending  directory.DMARCReportSettings
+	dmarc              []directory.DMARCReport
+	tls                []directory.TLSReport
+	failures           []directory.DMARCFailure
+	dmarcSummary       []directory.DMARCSourceSummary
+	tlsSummary         []directory.TLSPolicySummary
+	lastFilter         directory.ReportFilter
+	settings           directory.MailReportSettings
+	settingsFound      bool
+	dmarcSending       directory.DMARCReportSettings
+	tlsrptSending      directory.TLSRPTReportSettings
+	tlsrptSendingFound bool
 }
 
 func inReportScope(f directory.ReportFilter, domainID int64) bool {
@@ -1392,6 +1394,16 @@ func (f *fakeDir) GetDMARCReportSettings() (directory.DMARCReportSettings, bool,
 }
 func (f *fakeDir) SetDMARCReportSettings(s directory.DMARCReportSettings) error {
 	f.reports.dmarcSending = s
+	return nil
+}
+func (f *fakeDir) GetTLSRPTReportSettings() (directory.TLSRPTReportSettings, bool, error) {
+	if !f.reports.tlsrptSendingFound {
+		return directory.TLSRPTReportSettings{Enabled: true}, false, f.readErrs["GetTLSRPTReportSettings"]
+	}
+	return f.reports.tlsrptSending, true, f.readErrs["GetTLSRPTReportSettings"]
+}
+func (f *fakeDir) SetTLSRPTReportSettings(s directory.TLSRPTReportSettings) error {
+	f.reports.tlsrptSending, f.reports.tlsrptSendingFound = s, true
 	return nil
 }
 func (f *fakeDir) GetSizeLimits() (directory.SizeLimits, bool, error) {

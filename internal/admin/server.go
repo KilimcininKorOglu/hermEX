@@ -85,6 +85,8 @@ type Directory interface {
 	SetMailReportSettings(directory.MailReportSettings) error
 	GetDMARCReportSettings() (directory.DMARCReportSettings, bool, error)
 	SetDMARCReportSettings(directory.DMARCReportSettings) error
+	GetTLSRPTReportSettings() (directory.TLSRPTReportSettings, bool, error)
+	SetTLSRPTReportSettings(directory.TLSRPTReportSettings) error
 	CreateUser(username, password, maildir string) (int64, error)
 	SetPassword(username, password string) (bool, error)
 	RequirePasswordChange(username string, required bool) (bool, error)
@@ -1515,6 +1517,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /admin/ui/reports/failure/{id}", s.handleUIDMARCFailure)
 	mux.HandleFunc("POST /admin/ui/reports/retention", s.handleUISaveMailReportRetention)
 	mux.HandleFunc("POST /admin/ui/reports/dmarc-sending", s.handleUISaveDMARCSending)
+	mux.HandleFunc("POST /admin/ui/reports/tlsrpt-sending", s.handleUISaveTLSRPTSending)
 	mux.HandleFunc("GET /admin/ui/status", s.handleUIStatus)
 	mux.HandleFunc("GET /admin/ui/status/panel", s.handleUIStatusPanel)
 	mux.HandleFunc("POST /admin/ui/status/targets", s.handleUIAddHealthTarget)

@@ -10,7 +10,7 @@ func TestSystemExtraCommandsRegistered(t *testing.T) {
 	expected := []string{
 		"show-system-settings",
 		"set-default-syncpolicy", "set-defaults", "set-fetch-policy", "set-log-spill",
-		"set-spam-retention", "set-mail-report-retention", "set-dmarc-sending",
+		"set-spam-retention", "set-mail-report-retention", "set-dmarc-sending", "set-tlsrpt-sending",
 		"show-mail-report", "list-health-targets", "delete-health-target",
 		"list-all-devices", "device-inventory", "taskq-status", "list-mailbox-failures",
 		"set-autoreply-settings", "set-relay-settings", "set-digest-settings", "set-size-limits",

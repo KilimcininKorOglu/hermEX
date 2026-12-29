@@ -381,6 +381,7 @@ func (s *Server) addReportSettings(data map[string]any) {
 	data["CanEdit"], data["ReadFailed"] = true, failed
 	s.fillMailReportRetention(data, failed)
 	s.fillDMARCSending(data, failed)
+	s.fillTLSRPTSending(data, failed)
 }
 
 // fillMailReportRetention sets the stored retention windows, or the defaults
@@ -460,4 +461,35 @@ func (s *Server) handleUISaveDMARCSending(w http.ResponseWriter, r *http.Request
 	s.fillDMARCSending(data, failed)
 	data["DMARCNotice"] = okNotice("reports.sendingSaved")
 	s.render(w, r, "dmarc-sending-panel", data)
+}
+
+// fillTLSRPTSending sets the outbound SMTP TLS-RPT reporting switch on a
+// page-data map. A missing row reads as on (matching the default). A failed read
+// is recorded in failed.
+func (s *Server) fillTLSRPTSending(data map[string]any, failed readFailures) {
+	stored, found, err := s.dir.GetTLSRPTReportSettings()
+	if s.noteRead(failed, "tlsrpt-sending", "what.tlsrptSending", err) {
+		data["TLSRPTSending"] = !found || stored.Enabled
+	}
+}
+
+// handleUISaveTLSRPTSending switches outbound SMTP TLS-RPT reporting on or off.
+// An unchecked box sends no value, meaning off. The MTA applies changes within
+// about a minute without a restart.
+func (s *Server) handleUISaveTLSRPTSending(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.uiAuthorized(w, r); !ok {
+		return
+	}
+	on := r.FormValue("enabled") != ""
+	failed := readFailures{}
+	data := map[string]any{"CSRF": csrfCookieValue(r), "ReadFailed": failed}
+	if err := s.dir.SetTLSRPTReportSettings(directory.TLSRPTReportSettings{Enabled: on}); err != nil {
+		s.fillTLSRPTSending(data, failed)
+		data["TLSRPTNotice"] = s.failNotice("reports.tlsSendingFailed", err)
+		s.render(w, r, "tlsrpt-sending-panel", data)
+		return
+	}
+	s.fillTLSRPTSending(data, failed)
+	data["TLSRPTNotice"] = okNotice("reports.tlsSendingSaved")
+	s.render(w, r, "tlsrpt-sending-panel", data)
 }

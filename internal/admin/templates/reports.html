@@ -144,7 +144,7 @@
 {{end}}
 
 {{if .CanEdit}}
-<div class="card-grid two">
+<div class="card-grid">
 <section class="card">
 {{template "card-head" (dict "Icon" "history" "Title" "reports.retentionTitle" "Desc" "reports.retentionDesc")}}
 {{template "report-retention-panel" .}}
@@ -152,6 +152,10 @@
 <section class="card">
 {{template "card-head" (dict "Icon" "send" "Title" "reports.sendingTitle" "Desc" "reports.sendingDesc")}}
 {{template "dmarc-sending-panel" .}}
+</section>
+<section class="card">
+{{template "card-head" (dict "Icon" "send" "Title" "reports.tlsSendingTitle" "Desc" "reports.tlsSendingDesc")}}
+{{template "tlsrpt-sending-panel" .}}
 </section>
 </div>
 {{end}}
@@ -178,6 +182,17 @@
 {{with index .ReadFailed "dmarc-sending"}}<p class="error">{{t .}}</p>{{else}}
 <form hx-post="/admin/ui/reports/dmarc-sending" hx-target="#dmarc-sending-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <label class="check"><input type="checkbox" name="enabled" value="1"{{if .DMARCSending}} checked{{end}}> {{t "reports.sendAggregate"}}</label>
+<button type="submit">{{t "reports.save"}}</button>
+</form>
+{{end}}
+</div>{{end}}
+
+{{define "tlsrpt-sending-panel"}}<div id="tlsrpt-sending-panel">
+{{template "notice" .TLSRPTNotice}}
+<p class="hint">{{t "reports.tlsSendingHint"}}</p>
+{{with index .ReadFailed "tlsrpt-sending"}}<p class="error">{{t .}}</p>{{else}}
+<form hx-post="/admin/ui/reports/tlsrpt-sending" hx-target="#tlsrpt-sending-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label class="check"><input type="checkbox" name="enabled" value="1"{{if .TLSRPTSending}} checked{{end}}> {{t "reports.sendTLSReport"}}</label>
 <button type="submit">{{t "reports.save"}}</button>
 </form>
 {{end}}

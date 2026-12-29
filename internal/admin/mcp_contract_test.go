@@ -1471,6 +1471,8 @@ func (e *contractEnv) runSystemLimitsTLSAndReportContracts() {
 	e.callOK("set_spam_retention", map[string]any{"settings": map[string]any{"retain": 500}})
 	e.callOK("set_mail_report_retention", map[string]any{"settings": map[string]any{"aggregate_days": 30, "failure_days": 14}})
 	e.callOK("set_dmarc_sending", map[string]any{"settings": map[string]any{"enabled": true}})
+	e.callOK("set_tlsrpt_sending", map[string]any{"settings": map[string]any{"enabled": false}})
+	e.callOK("set_tlsrpt_sending", map[string]any{"settings": map[string]any{"enabled": true}})
 	e.callOK("set_default_syncpolicy", map[string]any{
 		"settings": map[string]any{
 			"DevicePasswordEnabled":                1,
@@ -1489,7 +1491,7 @@ func (e *contractEnv) runSystemLimitsTLSAndReportContracts() {
 	e.callOK("set_mtasts", map[string]any{"enabled": true, "mode": "testing", "max_age": 86400})
 
 	sysRaw := e.callOK("show_system_settings", nil)
-	assertJSONHasKeys(e.t, "show_system_settings", sysRaw, "antispam", "relay", "mtasts", "tls_settings", "dkim_rotation_defaults", "create_defaults", "sieve_settings", "jmap_settings", "irm_settings", "item_version_settings", "user_mcp_settings", "jit_access_settings", "security_center_settings", "migration_settings", "calendar_sharing", "unsubscribe_settings", "rss_settings", "team_ooo_settings", "kanban_settings", "privacy_proxy_settings", "document_preview_settings", "recurring_mail_settings", "structured_card_settings", "meeting_poll_settings", "masked_email_settings")
+	assertJSONHasKeys(e.t, "show_system_settings", sysRaw, "antispam", "relay", "mtasts", "tls_settings", "dkim_rotation_defaults", "create_defaults", "sieve_settings", "jmap_settings", "irm_settings", "item_version_settings", "user_mcp_settings", "jit_access_settings", "security_center_settings", "migration_settings", "calendar_sharing", "unsubscribe_settings", "rss_settings", "team_ooo_settings", "kanban_settings", "privacy_proxy_settings", "document_preview_settings", "recurring_mail_settings", "structured_card_settings", "meeting_poll_settings", "masked_email_settings", "tlsrpt_sending")
 	e.runIRMToolContracts()
 	e.runItemVersioningToolContracts()
 	e.runUserMCPGovernanceToolContracts()

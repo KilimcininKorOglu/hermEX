@@ -539,6 +539,7 @@ func (s *Server) collectSystemSettings() (map[string]any, error) {
 		{"spam_retention", optSetting(s.dir.GetSpamHistorySettings)},
 		{"mail_report_retention", optSetting(s.dir.GetMailReportSettings)},
 		{"dmarc_sending", optSetting(s.dir.GetDMARCReportSettings)},
+		{"tlsrpt_sending", optSetting(s.dir.GetTLSRPTReportSettings)},
 		{"default_syncpolicy", valSetting(s.dir.GetDefaultSyncPolicy)},
 		{"create_defaults", optSetting(func() (directory.CreateDefaults, bool, error) { return s.dir.GetCreateDefaults(0) })},
 		{"tls_settings", optSetting(s.dir.GetTLSSettings)},

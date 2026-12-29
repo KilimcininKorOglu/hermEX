@@ -320,3 +320,34 @@ func TestUIDMARCSendingRequiresSystemAndReadsTheWholeForm(t *testing.T) {
 		t.Errorf("unchecked box: enabled %v; want off", system.reports.dmarcSending.Enabled)
 	}
 }
+
+// TestUITLSRPTSendingRequiresSystemAndReadsTheWholeForm mirrors the DMARC
+// sending check with TLS-RPT defaulting to on.
+func TestUITLSRPTSendingRequiresSystemAndReadsTheWholeForm(t *testing.T) {
+	scoped := reportsDir(directory.AdminRole{Role: directory.AdminDomain, ScopeID: 1})
+	ts := adminServer(t, scoped)
+	session, csrf := loginCookies(t, ts)
+	resp := htmxPOST(t, ts, "/admin/ui/reports/tlsrpt-sending", session, csrf, url.Values{})
+	wantStatus(t, resp, http.StatusForbidden, "domain admin tlsrpt sending")
+	if scoped.reports.tlsrptSendingFound {
+		t.Errorf("domain admin modified tlsrpt sending")
+	}
+
+	system := reportsDir(directory.AdminRole{Role: directory.AdminSystem})
+	ts = adminServer(t, system)
+	session, csrf = loginCookies(t, ts)
+	resp = htmxPOST(t, ts, "/admin/ui/reports/tlsrpt-sending", session, csrf, url.Values{})
+	wantStatus(t, resp, http.StatusOK, "unchecked box turns tlsrpt off")
+	if !system.reports.tlsrptSendingFound || system.reports.tlsrptSending.Enabled {
+		t.Fatalf("unchecked box: found=%v enabled=%v; want saved off", system.reports.tlsrptSendingFound, system.reports.tlsrptSending.Enabled)
+	}
+
+	resp = htmxPOST(t, ts, "/admin/ui/reports/tlsrpt-sending", session, csrf, url.Values{"enabled": {"1"}})
+	body := wantBody(t, resp, http.StatusOK, "system admin tlsrpt sending on")
+	if !system.reports.tlsrptSending.Enabled {
+		t.Fatalf("system admin: enabled=%v; want on", system.reports.tlsrptSending.Enabled)
+	}
+	if !strings.Contains(body, `value="1" checked`) {
+		t.Errorf("the panel does not show TLS-RPT sending on:\n%s", body)
+	}
+}

@@ -374,11 +374,11 @@ func TestWorkerTestingModeRecordsSuccess(t *testing.T) {
 	}
 }
 
-// TestWorkerOpportunisticPlaintextNotRecorded proves a cleartext delivery with no
-// policy and no STARTTLS records nothing: TLS-RPT reports TLS sessions, and a
-// legacy plaintext hop to a domain that published no policy has no report to
-// pollute.
-func TestWorkerOpportunisticPlaintextNotRecorded(t *testing.T) {
+// TestWorkerOpportunisticPlaintextRecordsStartTLSNotSupported proves RFC 8460 §4.3.1:
+// a cleartext delivery with no MTA-STS/DANE policy and no STARTTLS still delivers
+// in the clear and records starttls-not-supported under no-policy-found so a domain
+// publishing _smtp._tls before enabling MTA-STS/DANE sees missing STARTTLS.
+func TestWorkerOpportunisticPlaintextRecordsStartTLSNotSupported(t *testing.T) {
 	be, addr := startSink(t) // plain sink: no STARTTLS
 	sp := openSpool(t)
 	now := time.Now()
@@ -399,8 +399,21 @@ func TestWorkerOpportunisticPlaintextNotRecorded(t *testing.T) {
 	if err != nil {
 		t.Fatalf("TLSReport: %v", err)
 	}
-	if rep != nil {
-		t.Errorf("plaintext delivery recorded a TLS session: %+v", rep)
+	assertSingleTLSPolicyFailure(t, rep, tlsrpt.PolicyTypeNoPolicy, tlsrpt.ResultStartTLSNotSupported)
+}
+
+func assertSingleTLSPolicyFailure(t *testing.T, rep *tlsrpt.Report, wantPolicy, wantResult string) {
+	t.Helper()
+	if rep == nil || len(rep.Policies) != 1 {
+		t.Fatalf("report = %+v, want one %s policy", rep, wantPolicy)
+	}
+	p := rep.Policies[0]
+	if p.Policy.PolicyType != wantPolicy {
+		t.Errorf("policy-type = %q, want %s", p.Policy.PolicyType, wantPolicy)
+	}
+	if p.Summary.TotalFailure != 1 || len(p.FailureDetails) != 1 ||
+		p.FailureDetails[0].ResultType != wantResult {
+		t.Errorf("expected one %s failure, got %+v", wantResult, p)
 	}
 }
 

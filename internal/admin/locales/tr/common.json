@@ -214,6 +214,7 @@
     "logSpill": "Günlük spill sınırı",
     "reportRetention": "Rapor saklama süresi",
     "dmarcSending": "DMARC gönderme ayarı",
+    "tlsrptSending": "TLS-RPT gönderme ayarı",
     "mlists": "Posta listeleri",
     "members": "Üyeler",
     "mlistFilter": "dinamik filtre",

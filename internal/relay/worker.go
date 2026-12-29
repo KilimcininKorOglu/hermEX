@@ -129,6 +129,9 @@ type Worker struct {
 	// identifying fields and the submitting domain in the mailto report email.
 	TLSResolver   *tlsrpt.Resolver
 	TLSHTTPClient *http.Client
+	// TLSRPTEnabled reports the operator switch; nil means on. While off, no
+	// daily TLS-RPT report is sent, while expired counters are still pruned.
+	TLSRPTEnabled func() bool
 	ReportOrg     string
 	ReportContact string
 	ReportDomain  string
@@ -488,11 +491,13 @@ func (w *Worker) maybeDailyReport(ctx context.Context, now time.Time) {
 	}
 }
 
-// dailyTLSReports sends the given day's TLS-RPT reports and prunes counters older
-// than cutoff.
+// dailyTLSReports sends the given day's TLS-RPT reports while enabled and
+// prunes counters older than cutoff regardless of the switch.
 func (w *Worker) dailyTLSReports(ctx context.Context, day, cutoff time.Time) {
-	if err := w.sendTLSReports(ctx, day); err != nil {
-		w.logPass("tlsrpt.report.fail", err)
+	if w.TLSRPTEnabled == nil || w.TLSRPTEnabled() {
+		if err := w.sendTLSReports(ctx, day); err != nil {
+			w.logPass("tlsrpt.report.fail", err)
+		}
 	}
 	if err := w.Spool.PruneTLSReports(cutoff); err != nil {
 		w.logPass("tlsrpt.prune.fail", err)
@@ -1384,6 +1389,7 @@ func (w *Worker) handleNoSTARTTLS(host string, it Item, policyType string, stsEn
 		w.recordTLS(it, host, tlsrpt.PolicyTypeTLSA, tlsrpt.ResultStartTLSNotSupported)
 		return fmt.Errorf("dane: %s publishes TLSA records but %s does not offer STARTTLS", domainPart(it.Recipient), host)
 	}
+	w.recordTLS(it, host, policyType, tlsrpt.ResultStartTLSNotSupported)
 	return nil
 }
 

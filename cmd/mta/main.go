@@ -129,6 +129,7 @@ type mtaDaemon struct {
 	logClose func() error
 	spool    *relay.Spool
 	dmarc    *dmarcSwitch
+	tlsrpt   *tlsrptSwitch
 	forward  *mta.Forwarding
 	router   *cluster.Router
 }
@@ -238,6 +239,12 @@ func (d *mtaDaemon) wireDelivery() {
 	d.dmarc = &dmarcSwitch{}
 	applyDMARCReportSetting(d.logger, d.dir.GetDMARCReportSettings, d.dmarc.on.Store)
 	go runDMARCReportMaintenance(d.logger, d.dir.GetDMARCReportSettings, d.dmarc.on.Store)
+
+	// Outbound SMTP TLS-RPT aggregate reports (RFC 8460): on by default, read at
+	// startup and re-read every minute so changes apply without a restart.
+	d.tlsrpt = newTLSRPTSwitch()
+	applyTLSRPTReportSetting(d.logger, d.dir.GetTLSRPTReportSettings, d.tlsrpt.on.Store)
+	go runTLSRPTReportMaintenance(d.logger, d.dir.GetTLSRPTReportSettings, d.tlsrpt.on.Store)
 
 	// Automatic meeting-request processing and REPLY tracking run at delivery.
 	meeting.InstallDeliveryHooks(d.logger)
@@ -810,9 +817,10 @@ func (d *mtaDaemon) relayLoop(srv *smtp.Server) lifecycle.Component {
 		// the SSRF-guarded client delivers to https targets, and mailto targets go out
 		// the ordinary relay path. Reports are sent only to domains that publish a
 		// policy, so this is opt-in per recipient, like MTA-STS and DANE.
-		TLSReporter:   spool,
+		TLSReporter:   gatedTLSReporter{sw: d.tlsrpt, rec: spool},
 		TLSResolver:   &tlsrpt.Resolver{},
 		TLSHTTPClient: ssrfguard.Client(false),
+		TLSRPTEnabled: d.tlsrpt.Enabled,
 		ReportOrg:     cfg.Hostname,
 		ReportContact: "mailto:postmaster@" + cfg.Hostname,
 		ReportDomain:  cfg.Hostname,

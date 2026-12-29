@@ -138,6 +138,7 @@ func TestAFailedReadHidesTheFormItFeeds(t *testing.T) {
 		{"GetSpamHistorySettings", "/admin/ui/spam-history", "scored verdicts are kept", "the spam history retention"},
 		{"GetMailReportSettings", "/admin/ui/reports", `/reports/retention"`, "the report retention"},
 		{"GetDMARCReportSettings", "/admin/ui/reports", `/reports/dmarc-sending"`, "the DMARC sending setting"},
+		{"GetTLSRPTReportSettings", "/admin/ui/reports", `/reports/tlsrpt-sending"`, "the TLS-RPT sending setting"},
 	} {
 		d := &fakeDir{
 			authOK: true, uid: 7, roles: []directory.AdminRole{{Role: directory.AdminSystem}},

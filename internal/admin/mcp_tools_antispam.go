@@ -324,4 +324,5 @@ func (s *Server) registerRetentionTools(srv *mcp.Server, sess mcpSession) {
 	mergeSettingsTool(srv, sess, "set_spam_retention", "Configure spam history retention count", s.dir.GetSpamHistorySettings, s.dir.SetSpamHistorySettings)
 	mergeSettingsTool(srv, sess, "set_mail_report_retention", "Configure DMARC/TLS-RPT report retention days", s.dir.GetMailReportSettings, s.dir.SetMailReportSettings)
 	mergeSettingsTool(srv, sess, "set_dmarc_sending", "Enable or disable outbound DMARC aggregate reporting", s.dir.GetDMARCReportSettings, s.dir.SetDMARCReportSettings)
+	mergeSettingsTool(srv, sess, "set_tlsrpt_sending", "Enable or disable outbound SMTP TLS-RPT (RFC 8460) reporting", s.dir.GetTLSRPTReportSettings, s.dir.SetTLSRPTReportSettings)
 }

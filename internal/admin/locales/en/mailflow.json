@@ -255,7 +255,13 @@
     "retentionInvalid": "Each retention must be a whole number of days, 0 or more; setting not saved.",
     "retentionSaved": "Report retention saved; the sweep deletes expired reports within a minute, no restart.",
     "sendingFailed": "Could not save the DMARC sending setting.",
-    "sendingSaved": "DMARC report sending saved; the mail server applies it within a minute, no restart."
+    "sendingSaved": "DMARC report sending saved; the mail server applies it within a minute, no restart.",
+    "tlsSendingTitle": "Sending TLS-RPT reports",
+    "tlsSendingDesc": "Send daily SMTP TLS-RPT (RFC 8460) reports to recipient domains that publish _smtp._tls policies.",
+    "tlsSendingHint": "When enabled, outbound SMTP, MTA-STS, and DANE session results are aggregated per UTC day and sent once daily as application/tlsrpt+gzip via HTTPS or mailto: from tlsrpt-noreply at the server hostname.",
+    "sendTLSReport": "Send outbound TLS-RPT reports",
+    "tlsSendingFailed": "Could not save the TLS-RPT sending setting.",
+    "tlsSendingSaved": "TLS-RPT report sending saved; the mail server applies it within a minute, no restart."
   },
   "reportDetail": {
     "about": "{0} about {1}, {2}.",

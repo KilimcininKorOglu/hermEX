@@ -214,6 +214,7 @@
     "logSpill": "the log spill limit",
     "reportRetention": "the report retention",
     "dmarcSending": "the DMARC sending setting",
+    "tlsrptSending": "the TLS-RPT sending setting",
     "mlists": "the mailing lists",
     "members": "the members",
     "mlistFilter": "the dynamic filter",

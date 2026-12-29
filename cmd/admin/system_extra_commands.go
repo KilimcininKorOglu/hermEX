@@ -74,6 +74,13 @@ var systemExtraCommands = []command{
 		run: runSetDMARCSending,
 	},
 	{
+		name:    "set-tlsrpt-sending",
+		args:    "[on|off]",
+		note:    "enable, disable, or inspect outbound SMTP TLS-RPT (RFC 8460) report sending",
+		minArgs: 1, maxArgs: 2,
+		run: runSetTLSRPTSending,
+	},
+	{
 		name:    "show-mail-report",
 		args:    "<dmarc|tlsrpt|failure> <id>",
 		note:    "show full details of a DMARC, TLS-RPT, or failure report",
@@ -263,6 +270,7 @@ func collectCLISystemSettings(dir *directory.SQLDirectory) (map[string]any, erro
 		{"spam_retention", optSysSetting(dir.GetSpamHistorySettings)},
 		{"mail_report_retention", optSysSetting(dir.GetMailReportSettings)},
 		{"dmarc_sending", optSysSetting(dir.GetDMARCReportSettings)},
+		{"tlsrpt_sending", optSysSetting(dir.GetTLSRPTReportSettings)},
 		{"default_syncpolicy", valSysSetting(dir.GetDefaultSyncPolicy)},
 		{"create_defaults", optSysSetting(func() (directory.CreateDefaults, bool, error) { return dir.GetCreateDefaults(0) })},
 		{"tls_settings", optSysSetting(dir.GetTLSSettings)},
@@ -820,6 +828,25 @@ func runSetDMARCSending(c *cmdContext) {
 		log.Fatalf("hermex-admin: set-dmarc-sending: %v", err)
 	}
 	outf("DMARC aggregate sending set to %t\n", *b)
+}
+
+func runSetTLSRPTSending(c *cmdContext) {
+	if len(c.args) == 1 {
+		st, found, err := c.dir.GetTLSRPTReportSettings()
+		if err != nil {
+			log.Fatalf("hermex-admin: set-tlsrpt-sending: %v", err)
+		}
+		outf("SMTP TLS-RPT sending: %t\n", !found || st.Enabled)
+		return
+	}
+	b, err := parseOnOffFlag(c.args[1])
+	if err != nil {
+		log.Fatalf("hermex-admin: set-tlsrpt-sending: %v", err)
+	}
+	if err := c.dir.SetTLSRPTReportSettings(directory.TLSRPTReportSettings{Enabled: *b}); err != nil {
+		log.Fatalf("hermex-admin: set-tlsrpt-sending: %v", err)
+	}
+	outf("SMTP TLS-RPT sending set to %t\n", *b)
 }
 
 func runShowMailReport(c *cmdContext) {

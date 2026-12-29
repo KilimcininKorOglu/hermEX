@@ -629,7 +629,7 @@ func verifySystemSettingsCLI(t *testing.T, env *cliTestEnv) {
 	if err := json.Unmarshal([]byte(sysRaw), &sysMap); err != nil {
 		t.Fatalf("unmarshal show-system-settings: %v\n%s", err, sysRaw)
 	}
-	if len(sysMap) != 46 || strings.Contains(sysRaw, "topsecret") {
+	if len(sysMap) != 47 || strings.Contains(sysRaw, "topsecret") {
 		t.Fatalf("show-system-settings keys=%d leaked=%t", len(sysMap), strings.Contains(sysRaw, "topsecret"))
 	}
 	assertMapHasKey(t, sysMap, "lmtp_settings")

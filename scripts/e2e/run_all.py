@@ -81,6 +81,7 @@ ALL_SUITES = (
     "kanban_board",
     "doctor",
     "recall_parity",
+    "tlsrpt_report_settings",
 )
 
 ADMIN_REQUIRED_SUITES = frozenset({
@@ -136,6 +137,7 @@ ADMIN_REQUIRED_SUITES = frozenset({
     "team_ooo",
     "kanban_board",
     "doctor",
+    "tlsrpt_report_settings",
 })
 
 HOST_SUITES = {"smtp": "smtp_test.py", "imap": "imap_test.py", "pop3": "pop3_test.py", "sieve": "sieve_test.py"}
@@ -231,6 +233,7 @@ def build_admin_suite_cmd(suite: str, args: argparse.Namespace, e2e_dir: Path) -
         "team_ooo": (["team_ooo_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url, "--user", args.user, "--password", args.password], []),
         "kanban_board": (["kanban_board_test.py", "--host", args.host, "--admin-url", args.admin_url, "--base-url", args.base_url, "--user", args.user, "--password", args.password], []),
         "doctor": (["doctor_test.py", "--admin-url", args.admin_url, "--user", args.user, "--password", args.password], []),
+        "tlsrpt_report_settings": (["tlsrpt_report_settings_test.py", "--admin-url", args.admin_url], []),
     }
     head, tail = specs[suite]
     return base + [str(e2e_dir / head[0])] + head[1:] + tail + adm + ins

@@ -255,7 +255,13 @@
     "retentionInvalid": "Her saklama süresi 0 veya daha büyük, tam sayı bir gün değeri olmalıdır. Ayar kaydedilmedi.",
     "retentionSaved": "Rapor saklama ayarı kaydedildi. Temizleme işlemi süresi dolan raporları yeniden başlatma olmadan bir dakika içinde siler.",
     "sendingFailed": "DMARC gönderme ayarı kaydedilemedi.",
-    "sendingSaved": "DMARC raporu gönderme ayarı kaydedildi. Posta sunucusu bunu yeniden başlatma olmadan bir dakika içinde uygular."
+    "sendingSaved": "DMARC raporu gönderme ayarı kaydedildi. Posta sunucusu bunu yeniden başlatma olmadan bir dakika içinde uygular.",
+    "tlsSendingTitle": "TLS-RPT raporu gönderme",
+    "tlsSendingDesc": "_smtp._tls politikası yayınlayan alıcı alan adlarına günlük SMTP TLS-RPT (RFC 8460) raporları gönderin.",
+    "tlsSendingHint": "Bu ayar açıkken giden SMTP, MTA-STS ve DANE oturum sonuçları UTC gün bazında toplanır ve günde bir kez application/tlsrpt+gzip olarak HTTPS veya mailto: üzerinden sunucu ana bilgisayar adındaki tlsrpt-noreply adresinden gönderilir.",
+    "sendTLSReport": "Giden TLS-RPT raporlarını gönder",
+    "tlsSendingFailed": "TLS-RPT gönderme ayarı kaydedilemedi.",
+    "tlsSendingSaved": "TLS-RPT raporu gönderme ayarı kaydedildi. Posta sunucusu bunu yeniden başlatma olmadan bir dakika içinde uygular."
   },
   "reportDetail": {
     "about": "{0} raporu, {1} hakkında, {2}.",
