@@ -30,6 +30,7 @@ import (
 	"hermex/internal/cluster"
 	"hermex/internal/contactdedup"
 	"hermex/internal/directory"
+	"hermex/internal/doctor"
 	"hermex/internal/easpolicy"
 	"hermex/internal/ediscovery"
 	"hermex/internal/ldapauth"
@@ -384,6 +385,10 @@ func buildContractHooks(hits map[string]int) OperatorHooks {
 		RunMRM: func(actor string, dryRun *bool) (directory.MRMRun, error) {
 			hits["run_mrm"]++
 			return directory.MRMRun{ID: 1, TriggerType: "manual", TriggeredBy: actor, DryRun: dryRun != nil && *dryRun, Status: "succeeded"}, nil
+		},
+		Doctor: func(_ context.Context, opts doctor.Options, _ doctor.DNSCheckFunc) (doctor.Report, error) {
+			hits["run_doctor"]++
+			return doctor.Report{OK: true, Checks: []doctor.Check{{Name: "config.permissions", Category: "config", Status: doctor.StatusPass, Detail: "mode 0600"}}, Summary: doctor.Summary{Pass: 1}}, nil
 		},
 	}
 }
@@ -2004,6 +2009,8 @@ func (e *contractEnv) runOpsToolContracts() {
 	e.callOK("move_mail", map[string]any{"email": "alice@contract.test", "src_folder": "Inbox", "dst_folder": "Trash", "uids": []uint32{1}, "copy": true})
 	e.callOK("backup_mail", map[string]any{"target": "alice@contract.test", "dest_dir": e.t.TempDir()})
 	e.callOK("backup_db", map[string]any{"include_logs": false})
+	e.callOK("run_doctor", map[string]any{"skip_dns": true, "skip_ntp": true})
+	callMustFail(e.t, e.sess, "run_doctor", map[string]any{"timeout": 999})
 	e.assertAllOperatorHooksHit()
 }
 

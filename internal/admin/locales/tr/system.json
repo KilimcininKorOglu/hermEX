@@ -807,7 +807,16 @@
     "searchIndexRun": "Arama indeksini güncelle",
     "searchIndexDone": "Arama indeksi güncellendi: {0}",
     "searchIndexFailed": "Arama indeksi güncellenemedi.",
-    "searchIndexUnavailable": "Arama indeksi bakım kancası bu kipte kullanılabilir değil."
+    "searchIndexUnavailable": "Arama indeksi bakım kancası bu kipte kullanılabilir değil.",
+    "doctorTitle": "Sistem tanılama (Doctor)",
+    "doctorDesc": "config.json izinleri, disk/inode, MariaDB şema ve kilit durumu, DNS, TLS bitiş tarihi, ClamAV, NTP sapması ve pod gecikmesini salt-okunur denetleyin.",
+    "doctorDomain": "Domain filtresi (isteğe bağlı)",
+    "doctorSkipDNS": "DNS denetimlerini atla",
+    "doctorSkipNTP": "NTP saat kontrolünü atla",
+    "doctorRun": "Tanılamayı çalıştır",
+    "doctorSummary": "Özet: {0} başarılı, {1} uyarı, {2} hata, {3} atlandı.",
+    "doctorCategory": "Kategori",
+    "doctorFailed": "Sistem tanılaması çalıştırılamadı."
   },
   "account": {
     "zoneTitle": "Saat dilimi",

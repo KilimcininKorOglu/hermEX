@@ -1265,6 +1265,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PUT /admin/domains/{domainID}/egress-pool", s.protect(s.requireSystem(s.handleSetDomainEgressPool)))
 	mux.Handle("PUT /admin/orgs/{orgID}/egress-pool", s.protect(s.requireSystem(s.handleSetOrgEgressPool)))
 	mux.Handle("GET /admin/status", s.protect(s.requireSystem(s.handleGetStatus)))
+	mux.Handle("GET /admin/doctor", s.protect(s.requireSystem(s.handleGetDoctor)))
+	mux.HandleFunc("POST /admin/ui/status/doctor", s.handleUIRunDoctor)
 	mux.Handle("POST /admin/search-index/backfill", s.protect(s.requireSystem(s.handleBackfillSearch)))
 	mux.Handle("GET /admin/tasq/status", s.protect(s.requireMethodCap(s.canReadQueue, s.canOperateQueue, s.handleGetTaskqStatus)))
 	mux.Handle("GET /admin/mobile-devices", s.protect(s.requireSystem(s.handleGetMobileDevices)))

@@ -22,6 +22,10 @@
 {{template "card-head" (dict "Icon" "refresh-cw" "Title" "status.searchIndexTitle" "Desc" "status.searchIndexDesc")}}
 {{template "status-search-index" .}}
 </section>
+<section class="card">
+{{template "card-head" (dict "Icon" "shield-check" "Title" "status.doctorTitle" "Desc" "status.doctorDesc")}}
+{{template "status-doctor" .}}
+</section>
 </div>
 </main>
 </div>
@@ -73,4 +77,30 @@
 <label class="check"><input type="checkbox" name="rebuild" value="1"{{if .SearchRebuild}} checked{{end}}> {{t "status.searchIndexRebuild"}}</label>
 <button type="submit"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "refresh-cw"}}"/></svg>{{t "status.searchIndexRun"}}</button>
 </form>
+</div>{{end}}
+
+{{define "status-doctor"}}<div id="status-doctor">
+{{if .DoctorErr}}<p class="error">{{.DoctorErr}}</p>{{end}}
+<form class="form-grid" hx-post="/admin/ui/status/doctor" hx-target="#status-doctor" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "status.doctorDomain"}} <input type="text" name="domain" maxlength="254" value="{{.DoctorDom}}" placeholder="example.com"></label>
+<label class="check"><input type="checkbox" name="skip_dns" value="1"{{if .SkipDNS}} checked{{end}}> {{t "status.doctorSkipDNS"}}</label>
+<label class="check"><input type="checkbox" name="skip_ntp" value="1"{{if .SkipNTP}} checked{{end}}> {{t "status.doctorSkipNTP"}}</label>
+<button type="submit"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "shield-check"}}"/></svg>{{t "status.doctorRun"}}</button>
+</form>
+{{if .DoctorReport}}
+<p class="hint">{{t "status.doctorSummary" .DoctorReport.Summary.Pass .DoctorReport.Summary.Warn .DoctorReport.Summary.Fail .DoctorReport.Summary.Skip}}</p>
+<table class="grid">
+<thead><tr><th>{{t "status.colStatus"}}</th><th>{{t "status.doctorCategory"}}</th><th>{{t "status.colService"}}</th><th>{{t "status.colLatency"}}</th><th>{{t "status.colDetail"}}</th></tr></thead>
+<tbody>
+{{range .DoctorReport.Checks}}<tr>
+<td>{{if eq .Status "pass"}}<span class="status status-ok">{{.Status}}</span>{{else if eq .Status "warn"}}<span class="status status-warn">{{.Status}}</span>{{else if eq .Status "fail"}}<span class="status status-off">{{.Status}}</span>{{else}}<span class="muted">{{.Status}}</span>{{end}}</td>
+<td>{{.Category}}</td>
+<td><code>{{.Name}}</code></td>
+<td class="nowrap">{{if gt .LatencyMS 0}}{{t "status.latency" .LatencyMS}}{{else}}<span class="muted">{{t "status.na"}}</span>{{end}}</td>
+<td><small>{{.Detail}}</small></td>
+</tr>{{end}}
+</tbody>
+</table>
+{{end}}
 </div>{{end}}

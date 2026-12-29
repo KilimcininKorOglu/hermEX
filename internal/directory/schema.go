@@ -17,6 +17,14 @@ var directoryMigrationFS embed.FS
 // exactly once.
 var directoryMigrations = migrate.MustLoadFS(directoryMigrationFS, "migrations")
 
+// ExpectedSchemaVersion returns the highest migration version embedded in this binary.
+func ExpectedSchemaVersion() int {
+	if len(directoryMigrations) == 0 {
+		return 0
+	}
+	return directoryMigrations[len(directoryMigrations)-1].Version
+}
+
 // address_status packing: low nibble = user status, bits 4-5 = domain status.
 // Only AF_USER_NORMAL may log in.
 const (

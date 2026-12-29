@@ -3,6 +3,10 @@ package admin
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -84,6 +88,42 @@ func (s *Server) registerOperatorMCPTools(srv *mcp.Server, sess mcpSession) {
 func (s *Server) registerOperatorStoreTools(srv *mcp.Server, sess mcpSession) {
 	s.registerMailboxRepairTools(srv, sess)
 	s.registerMailboxDataTools(srv, sess)
+	s.registerDoctorMCPTool(srv, sess)
+}
+
+type mcpRunDoctorIn struct {
+	Domain    string `json:"domain,omitempty" jsonschema:"Optional single domain to run DNS checks against"`
+	SkipDNS   bool   `json:"skip_dns,omitempty" jsonschema:"Skip DNS lookups"`
+	SkipNTP   bool   `json:"skip_ntp,omitempty" jsonschema:"Skip SNTP clock skew check"`
+	NTPServer string `json:"ntp_server,omitempty" jsonschema:"Optional SNTP host:port override"`
+	Timeout   int    `json:"timeout,omitempty" jsonschema:"Per-check timeout in seconds (1..60)"`
+}
+
+func (s *Server) registerDoctorMCPTool(srv *mcp.Server, sess mcpSession) {
+	apiCallTool(s, srv, sess, tierSystemRead, false, "run_doctor", "Run read-only system diagnostics (config, disk, MariaDB, DNS, TLS, ClamAV, NTP, daemons, pods)",
+		func(in mcpRunDoctorIn) (string, string, any, error) {
+			q := url.Values{}
+			if d := strings.TrimSpace(in.Domain); d != "" {
+				q.Set("domain", d)
+			}
+			if in.SkipDNS {
+				q.Set("skip_dns", "1")
+			}
+			if in.SkipNTP {
+				q.Set("skip_ntp", "1")
+			}
+			if ns := strings.TrimSpace(in.NTPServer); ns != "" {
+				q.Set("ntp_server", ns)
+			}
+			if in.Timeout != 0 {
+				q.Set("timeout", strconv.Itoa(in.Timeout))
+			}
+			path := "/admin/doctor"
+			if enc := q.Encode(); enc != "" {
+				path += "?" + enc
+			}
+			return http.MethodGet, path, nil, nil
+		})
 }
 
 func (s *Server) registerMailboxRepairTools(srv *mcp.Server, sess mcpSession) {

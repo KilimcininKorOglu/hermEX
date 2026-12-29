@@ -55,13 +55,14 @@ var _ admin.Directory = (*directory.SQLDirectory)(nil)
 // cmdContext is what a subcommand is handed: the opened directory and database,
 // the loaded config, optional cluster routing handles, and the command line from the command name onward.
 type cmdContext struct {
-	dir    *directory.SQLDirectory
-	cfg    *config.Config
-	db     *sql.DB
-	router *cluster.Router
-	bridge *podbridge.Client
-	repl   *replication.Engine
-	args   []string
+	dir     *directory.SQLDirectory
+	cfg     *config.Config
+	cfgPath string
+	db      *sql.DB
+	router  *cluster.Router
+	bridge  *podbridge.Client
+	repl    *replication.Engine
+	args    []string
 }
 
 // command is one hermex-admin subcommand. The table below is the SINGLE source
@@ -249,7 +250,7 @@ func main() {
 	if !ok || !cmd.accepts(len(args)) {
 		usage()
 	}
-	cc := &cmdContext{dir: dir, cfg: cfg, db: db, args: args}
+	cc := &cmdContext{dir: dir, cfg: cfg, cfgPath: *cfgPath, db: db, args: args}
 	if cmd.name != "serve" {
 		initClusterContext(cc, nil)
 	}
@@ -620,7 +621,9 @@ func runServe(c *cmdContext) {
 	health.SetDrainStateProvider(router.LocalDrainState)
 	srv.SetClusterRouter(router)
 	srv.SetReplicationEngine(c.repl)
-	srv.SetOperatorHooks(newOperatorHooks(dir, db, cfg, router, bridge))
+	hooks := newOperatorHooks(dir, db, cfg, router, bridge)
+	hooks.Doctor = newDoctorHook(dir, db, cfg, c.cfgPath, bridge)
+	srv.SetOperatorHooks(hooks)
 	mta.EnableTransportRules(dir, cfg.ModerationPath, cfg.Hostname, logger)
 	mta.EnableScanning(cfg.ClamdAddr, dir, cfg.QuarantinePath, cfg.Hostname, logger)
 	mta.EnableCentralSignatures(dir, logger)

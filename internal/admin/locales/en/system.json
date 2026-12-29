@@ -807,7 +807,16 @@
     "searchIndexRun": "Run search backfill",
     "searchIndexDone": "Search index backfill completed: {0}",
     "searchIndexFailed": "Could not run search index backfill.",
-    "searchIndexUnavailable": "Search index maintenance hook is unavailable in this mode."
+    "searchIndexUnavailable": "Search index maintenance hook is unavailable in this mode.",
+    "doctorTitle": "System diagnostics (Doctor)",
+    "doctorDesc": "Run read-only checks for config permissions, disk and inodes, MariaDB schema and locks, DNS, TLS expiry, ClamAV, NTP offset, and pod latency.",
+    "doctorDomain": "Domain filter (optional)",
+    "doctorSkipDNS": "Skip DNS checks",
+    "doctorSkipNTP": "Skip NTP clock check",
+    "doctorRun": "Run diagnostics",
+    "doctorSummary": "Summary: {0} pass, {1} warn, {2} fail, {3} skip.",
+    "doctorCategory": "Category",
+    "doctorFailed": "Could not run system diagnostics."
   },
   "account": {
     "zoneTitle": "Time zone",

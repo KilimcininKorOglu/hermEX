@@ -13,6 +13,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"hermex/internal/directory"
+	"hermex/internal/doctor"
 	"hermex/internal/serve"
 )
 
@@ -31,6 +32,7 @@ type OperatorHooks struct {
 	BackupMail         func(target, destDir string) (string, error)
 	BackupDB           func(includeLogs bool, output string) (string, error)
 	RunMRM             func(actor string, dryRun *bool) (directory.MRMRun, error)
+	Doctor             func(ctx context.Context, opts doctor.Options, dnsCheck doctor.DNSCheckFunc) (doctor.Report, error)
 }
 
 type mcpInternalKey struct{}
