@@ -6,7 +6,7 @@
 # of one commit have to produce the same binaries and the same runtime CVE surface.
 # The toolchain tag tracks the go directive in go.mod; update both together.
 # Refresh a digest with: docker buildx imagetools inspect <image>:<tag>
-FROM golang:1.26.11@sha256:4165ee6bf3b7811fd7b40373290405c83d0167dcb87ee5f29c427cdcef45ff8f AS build
+FROM golang:1.26.12@sha256:32e4116251cf38ec753a68834050bf4c973d3fd6678ffc02a0d932d1bcd4b0f3 AS build
 WORKDIR /src
 ENV CGO_ENABLED=0 GOFLAGS=-buildvcs=false
 

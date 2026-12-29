@@ -1,6 +1,6 @@
 module hermex
 
-go 1.26.11
+go 1.26.12
 
 require (
 	// A single-maintainer module, published from a personal domain rather than a
@@ -25,7 +25,7 @@ require (
 	// cleanup. It parses attacker-supplied ASN.1 in internal/smime, so a bump is
 	// a security-relevant change: read the diff rather than taking the tag.
 	github.com/smallstep/pkcs7 v0.2.3
-	golang.org/x/net v0.63.0
+	golang.org/x/net v0.64.0
 	golang.org/x/sync v0.25.0
 	golang.org/x/text v0.45.0
 	modernc.org/sqlite v1.52.0
@@ -51,7 +51,7 @@ require (
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.48.0
 	go.opentelemetry.io/otel/sdk v1.48.0
 	go.opentelemetry.io/otel/trace v1.48.0
-	golang.org/x/crypto v0.59.0
+	golang.org/x/crypto v0.60.0
 	gopkg.in/yaml.v3 v3.0.1
 )
 
