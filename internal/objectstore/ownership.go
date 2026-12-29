@@ -1,6 +1,7 @@
 package objectstore
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -50,11 +51,23 @@ func resolveParentOwner(dir string) (int, int, bool) {
 }
 
 func applyDirOwnership(dir string, uid, gid int) {
-	walkErr := filepath.Walk(dir, func(p string, info os.FileInfo, itemErr error) error {
-		if itemErr != nil || info == nil {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return
+	}
+	defer func() {
+		if cErr := root.Close(); cErr != nil {
+			return
+		}
+	}()
+	walkErr := fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, itemErr error) error {
+		if itemErr != nil || d == nil {
 			return nil
 		}
-		return os.Chown(p, uid, gid)
+		if d.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		return root.Lchown(p, uid, gid)
 	})
 	if walkErr != nil {
 		return
