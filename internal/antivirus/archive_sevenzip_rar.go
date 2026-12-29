@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 
 	"github.com/bodgit/sevenzip"
 	"github.com/nwaples/rardecode/v2"
@@ -35,8 +36,12 @@ func (st *archiveState) inspect7z(containerName string, data []byte, depth int) 
 }
 
 func (st *archiveState) inspect7zEntry(entryPath string, f *sevenzip.File, containerCompressed int64, depth int) bool {
-	if f.UncompressedSize > uint64(st.policy.MaxUncompressedBytes) {
+	if st.policy.MaxUncompressedBytes > 0 && f.UncompressedSize > uint64(st.policy.MaxUncompressedBytes) {
 		st.addBomb("Archive.ZipBomb.Size", entryPath, fmt.Sprintf("declared 7z size %d exceeds limit %d", f.UncompressedSize, st.policy.MaxUncompressedBytes))
+		return false
+	}
+	if f.UncompressedSize > uint64(math.MaxInt64) {
+		st.addBomb("Archive.ZipBomb.Size", entryPath, fmt.Sprintf("declared 7z size %d exceeds int64 max", f.UncompressedSize))
 		return false
 	}
 	if st.checkRatio(entryPath, containerCompressed, int64(f.UncompressedSize)) {

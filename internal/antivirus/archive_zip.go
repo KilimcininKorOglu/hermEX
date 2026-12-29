@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"fmt"
+	"math"
 )
 
 const (
@@ -47,7 +48,8 @@ func (st *archiveState) inspectZipEntry(containerName string, f *zip.File, depth
 		return true
 	}
 	// Preserve both read and close visibility without silently discarding close errors.
-	payload, ok := st.readBoundedStream(entryPath, rc, int64(f.CompressedSize64))
+	compSize := int64(min(f.CompressedSize64, uint64(math.MaxInt64))) // #nosec G115 -- clamped to math.MaxInt64
+	payload, ok := st.readBoundedStream(entryPath, rc, compSize)
 	if cErr := rc.Close(); cErr != nil && !ok {
 		return false
 	}
@@ -63,9 +65,14 @@ func isZipEntryEncrypted(f *zip.File) bool {
 }
 
 func (st *archiveState) zipHeaderLooksLikeBomb(entryPath string, f *zip.File) bool {
-	if f.UncompressedSize64 > uint64(st.policy.MaxUncompressedBytes) {
+	if st.policy.MaxUncompressedBytes > 0 && f.UncompressedSize64 > uint64(st.policy.MaxUncompressedBytes) {
 		st.addBomb("Archive.ZipBomb.Size", entryPath, fmt.Sprintf("declared size %d exceeds limit %d", f.UncompressedSize64, st.policy.MaxUncompressedBytes))
 		return true
 	}
-	return st.checkRatio(entryPath, int64(f.CompressedSize64), int64(f.UncompressedSize64))
+	if f.UncompressedSize64 > uint64(math.MaxInt64) {
+		st.addBomb("Archive.ZipBomb.Size", entryPath, fmt.Sprintf("declared size %d exceeds int64 max", f.UncompressedSize64))
+		return true
+	}
+	compSize := int64(min(f.CompressedSize64, uint64(math.MaxInt64))) // #nosec G115 -- clamped to math.MaxInt64
+	return st.checkRatio(entryPath, compSize, int64(f.UncompressedSize64))
 }
