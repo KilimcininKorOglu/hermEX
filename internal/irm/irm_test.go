@@ -1,6 +1,9 @@
 package irm
 
 import (
+	"bytes"
+	"compress/zlib"
+	"encoding/binary"
 	"errors"
 	"strings"
 	"testing"
@@ -127,5 +130,34 @@ func TestUseLicenseRoundTripAndPlaceholder(t *testing.T) {
 	ph := BuildProtectedPlaceholderMIME(raw, lic)
 	if strings.Contains(string(ph), "Top secret body") || !strings.Contains(string(ph), "Subject: Secret") {
 		t.Fatalf("placeholder leaked body or dropped header:\n%s", string(ph))
+	}
+}
+
+func TestDecodeUseLicenseXMLRejectsBombAndOversizedHeader(t *testing.T) {
+	var bomb bytes.Buffer
+	zw := zlib.NewWriter(&bomb)
+	payload := make([]byte, 2<<20)
+	if _, err := zw.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DecodeUseLicenseXML(bomb.Bytes()); err == nil || !strings.Contains(err.Error(), "exceeds limit") {
+		t.Fatalf("expected limit error for zlib bomb, got %v", err)
+	}
+
+	var hdr [4]byte
+	binary.LittleEndian.PutUint32(hdr[:], 0xFFFFFFFF)
+	var crafted bytes.Buffer
+	zw2 := zlib.NewWriter(&crafted)
+	if _, err := zw2.Write(hdr[:]); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw2.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DecodeUseLicenseXML(crafted.Bytes()); err == nil {
+		t.Fatal("expected error for oversized WCHAR count header")
 	}
 }

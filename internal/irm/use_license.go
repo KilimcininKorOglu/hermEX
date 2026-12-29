@@ -76,6 +76,8 @@ func EncodeUseLicenseProperty(lic License) ([][]byte, error) {
 	return [][]byte{compressed.Bytes()}, nil
 }
 
+const maxUseLicenseBytes = 1 << 20
+
 // DecodeUseLicenseXML decompresses the first element of a
 // PidNameRightsManagementLicense property value back to UTF-8 XML.
 func DecodeUseLicenseXML(entry []byte) (string, error) {
@@ -83,21 +85,30 @@ func DecodeUseLicenseXML(entry []byte) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	raw, readErr := io.ReadAll(zr)
+	raw, readErr := io.ReadAll(io.LimitReader(zr, maxUseLicenseBytes+1))
 	closeErr := zr.Close()
 	if readErr != nil || closeErr != nil {
 		return "", errors.Join(readErr, closeErr)
 	}
+	if len(raw) > maxUseLicenseBytes {
+		return "", errors.New("irm: use license payload exceeds limit")
+	}
+	return decodeUseLicenseUTF16(raw)
+}
+
+func decodeUseLicenseUTF16(raw []byte) (string, error) {
 	if len(raw) < 4 {
 		return "", errors.New("irm: truncated use license payload")
 	}
-	charCount := int(binary.LittleEndian.Uint32(raw[0:4]))
+	charCount := uint64(binary.LittleEndian.Uint32(raw[0:4]))
 	wantBytes := 4 + charCount*2
-	if wantBytes != len(raw) {
+	if wantBytes != uint64(len(raw)) {
 		return "", fmt.Errorf("irm: use license length mismatch: header=%d actual=%d", wantBytes, len(raw))
 	}
-	units := make([]uint16, charCount)
-	for i := range charCount {
+	// #nosec G115 -- wantBytes == uint64(len(raw)) and len(raw) <= maxUseLicenseBytes (1 MiB)
+	n := int(charCount)
+	units := make([]uint16, n)
+	for i := range n {
 		units[i] = binary.LittleEndian.Uint16(raw[4+i*2 : 6+i*2])
 	}
 	return string(utf16.Decode(units)), nil
