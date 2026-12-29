@@ -89,3 +89,25 @@ func TestUnpackRejectsPathTraversalAndSymlink(t *testing.T) {
 		t.Fatal("UnpackArchive accepted path traversal tar entry")
 	}
 }
+
+func TestVerifyCompressedTarStreamRejectsEntryAboveLimit(t *testing.T) {
+	var raw bytes.Buffer
+	gw := gzip.NewWriter(&raw)
+	tw := tar.NewWriter(gw)
+	payload := make([]byte, 2<<20)
+	if err := tw.WriteHeader(&tar.Header{Name: "big.bin", Mode: 0o600, Size: int64(len(payload)), Typeflag: tar.TypeReg}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyCompressedTarStreamWithLimit(bytes.NewReader(raw.Bytes()), CompressGzip, 1<<20); err == nil {
+		t.Fatal("expected verify limit error for oversized tar entry")
+	}
+}

@@ -286,7 +286,13 @@ func verifyFileSHA256(path, wantHex string) error {
 	return nil
 }
 
+const maxBackupVerifyEntryBytes int64 = 128 << 30
+
 func verifyCompressedTarStream(src io.Reader, compression string) error {
+	return verifyCompressedTarStreamWithLimit(src, compression, maxBackupVerifyEntryBytes)
+}
+
+func verifyCompressedTarStreamWithLimit(src io.Reader, compression string, maxEntryBytes int64) error {
 	r, closeComp, err := openArchiveDecompressor(src, compression)
 	if err != nil {
 		return err
@@ -304,8 +310,12 @@ func verifyCompressedTarStream(src io.Reader, compression string) error {
 		if _, err := safeArchiveRelPath(hdr.Name); err != nil {
 			return err
 		}
-		if _, err := io.Copy(io.Discard, tr); err != nil {
+		n, err := io.Copy(io.Discard, io.LimitReader(tr, maxEntryBytes+1))
+		if err != nil {
 			return err
+		}
+		if n > maxEntryBytes {
+			return fmt.Errorf("backup: tar entry %q exceeds verify limit", hdr.Name)
 		}
 	}
 }
