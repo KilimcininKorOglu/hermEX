@@ -463,6 +463,7 @@ func (s *Store) loadDetailedAttachmentRows(folderFID int64) (out []*detailAttRow
 			row = &detailAttRow{msgID: msgID, fid: fid}
 			byID[aid] = row
 		}
+		// #nosec G115 -- SQLite stores 32-bit unsigned MAPI proptag in int64 column
 		applyDetailAttProp(row, mapi.PropTag(uint32(tagNum)), raw)
 	}
 	out = make([]*detailAttRow, 0, len(byID))
@@ -866,6 +867,7 @@ func (s *Store) loadCleanupMsgMeta(messageID int64) (meta cleanupMsgMeta, err er
 		if sErr := rows.Scan(&tagNum, &raw); sErr != nil {
 			return cleanupMsgMeta{}, sErr
 		}
+		// #nosec G115 -- SQLite stores 32-bit unsigned MAPI proptag in int64 column
 		applyCleanupMsgProp(&meta, mapi.PropTag(uint32(tagNum)), raw)
 	}
 	return meta, rows.Err()

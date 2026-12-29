@@ -174,6 +174,7 @@ func ParseServiceAccountJSON(raw string) (ServiceAccountCreds, *rsa.PrivateKey, 
 		return ServiceAccountCreds{}, nil, errors.New("mobilepush: FCM service account requires client_email and private_key")
 	}
 	if strings.TrimSpace(creds.TokenURI) == "" {
+		// #nosec G101 -- public Google OAuth2 token endpoint URL, not a secret
 		creds.TokenURI = "https://oauth2.googleapis.com/token"
 	}
 	key, err := parseRSAPrivateKeyPEM(creds.PrivateKey)
@@ -391,6 +392,7 @@ func sealAES128GCMRecord(cek, nonce, salt, keyID, payload []byte) ([]byte, error
 	var rsBuf [4]byte
 	binary.BigEndian.PutUint32(rsBuf[:], webPushRecordSize)
 	out = append(out, rsBuf[:]...)
+	// #nosec G115 -- RFC 8291 keyID length is validated <= 255
 	out = append(out, byte(len(keyID)))
 	out = append(out, keyID...)
 	out = append(out, ct...)

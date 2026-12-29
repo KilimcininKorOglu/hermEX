@@ -94,8 +94,10 @@ func isInlineScalar(pt mapi.PropType) bool {
 func decodeInlineScalar(pt mapi.PropType, v uint32) any {
 	switch pt {
 	case mapi.PtShort:
+		// #nosec G115 -- [MS-PST] signed 16-bit MAPI PT_SHORT bit pattern
 		return int16(v)
 	case mapi.PtLong:
+		// #nosec G115 -- [MS-PST] signed 32-bit MAPI PT_LONG bit pattern
 		return int32(v)
 	case mapi.PtError:
 		return v
@@ -279,6 +281,7 @@ func (nw *ndbWriter) writeHNBlocks(blocks [][]byte) uint64 {
 	var total uint32
 	for _, b := range blocks {
 		bids = append(bids, nw.putBlock(b, false))
+		// #nosec G115 -- [MS-PST] multi-value heap payload fits in uint32
 		total += uint32(len(b))
 	}
 	return nw.writeXBlockTree(bids, total)
@@ -299,6 +302,7 @@ func sortedProps(props mapi.PropertyValues) mapi.PropertyValues {
 	sort.Ints(ids)
 	out := make(mapi.PropertyValues, 0, len(ids))
 	for _, id := range ids {
+		// #nosec G115 -- [MS-PST] property ID fits in uint16
 		out = append(out, byID[uint16(id)])
 	}
 	return out
@@ -323,10 +327,12 @@ func (nw *ndbWriter) storePropValue(pv mapi.TaggedPropVal, hb *heapBuilder, subs
 var inlineEncoders = map[mapi.PropType]func(any) (uint32, bool){
 	mapi.PtShort: func(val any) (uint32, bool) {
 		v, ok := val.(int16)
+		// #nosec G115 -- [MS-PST] unsigned 16-bit PT_SHORT wire encoding
 		return uint32(uint16(v)), ok
 	},
 	mapi.PtLong: func(val any) (uint32, bool) {
 		v, ok := val.(int32)
+		// #nosec G115 -- [MS-PST] unsigned 32-bit PT_LONG wire encoding
 		return uint32(v), ok
 	},
 	mapi.PtError: func(val any) (uint32, bool) {
@@ -453,9 +459,11 @@ func encodeMVPropBytes(pt mapi.PropType, val any) []byte {
 func encodeMVChunks(chunks [][]byte) []byte {
 	hdrLen := 4 + len(chunks)*4
 	out := make([]byte, hdrLen)
+	// #nosec G115 -- [MS-PST] chunk count fits in uint32
 	binary.LittleEndian.PutUint32(out[:4], uint32(len(chunks)))
 	cur := hdrLen
 	for i, c := range chunks {
+		// #nosec G115 -- [MS-PST] chunk offset fits in uint32
 		binary.LittleEndian.PutUint32(out[4+i*4:8+i*4], uint32(cur))
 		out = append(out, c...)
 		cur += len(c)

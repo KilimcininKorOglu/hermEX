@@ -580,6 +580,7 @@ func bayesMailboxLimit(count int) int {
 }
 
 func (h *Handler) removeTempAll(path string) {
+	// #nosec G703 -- callers pass internal staging directories rooted via validStorePath and validated tokens
 	if err := os.RemoveAll(path); err != nil {
 		h.logWarn("podbridge.tmp_clean.fail", err)
 	}

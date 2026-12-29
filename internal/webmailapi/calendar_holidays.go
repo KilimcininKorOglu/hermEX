@@ -144,6 +144,7 @@ func (s *Server) handleDownloadHolidayPackICS(w http.ResponseWriter, r *http.Req
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.ics"`, holidays.CollectionName(pack.Code)))
 	w.Header().Set("Cache-Control", "private, max-age=300")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	// #nosec G705 -- iCalendar attachment download with nosniff
 	if _, wErr := w.Write(body); wErr != nil {
 		logError("holiday-ics-write", wErr, nil)
 	}

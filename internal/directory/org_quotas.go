@@ -442,6 +442,7 @@ func (d *SQLDirectory) setUserAllocatedQuotaBy(whereClause, value string, storag
 	}
 	defer rollbackTx(tx, &err)
 	var userID, orgID, oldKB int64
+	// #nosec G202 -- static SQL clause assembly; values are parameterized
 	err = tx.QueryRow(
 		`SELECT u.id, d.org_id, u.allocated_storage_kb
 		   FROM users u JOIN domains d ON d.id = u.domain_id

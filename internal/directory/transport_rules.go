@@ -727,7 +727,7 @@ func (d *SQLDirectory) ensureRuleScopeExists(scopeType string, scopeID int64) er
 		return fmt.Errorf("directory: unknown scope_type %q", scopeType)
 	}
 	var one int
-	// #nosec G201 -- table is selected from an explicit two-entry switch above
+	// #nosec G201 G202 -- table is selected from an explicit two-entry switch above
 	err := d.db.QueryRow("SELECT 1 FROM "+table+" WHERE id = ?", scopeID).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("directory: %s %d not found", label, scopeID)
@@ -752,6 +752,7 @@ func marshalRulePayloads(r TransportRule) (condJSON, excJSON, actJSON string, er
 }
 
 func (d *SQLDirectory) queryTransportRules(whereClause string, args []any) (out []TransportRule, err error) {
+	// #nosec G202 -- whereClause is built internally from static literals; values are parameterized
 	q := `SELECT id, name, scope_type, scope_id, priority, enabled, direction, stop_processing,
 	             conditions_json, exceptions_json, actions_json, created_at, updated_at
 	        FROM transport_rules ` + whereClause +

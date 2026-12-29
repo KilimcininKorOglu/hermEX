@@ -166,6 +166,7 @@ func (s *Server) handleSSOLogin(w http.ResponseWriter, r *http.Request) {
 		redirectSSOError(w, r, "sso_start_failed")
 		return
 	}
+	// #nosec G710 -- targetURL is built from configured SSO provider endpoints; nextPath is validated by safeSSORedirectNext
 	http.Redirect(w, r, targetURL, http.StatusFound)
 }
 
@@ -322,6 +323,8 @@ func (s *Server) handleSSOMetadata(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/samlmetadata+xml; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	// #nosec G705 -- SAML SP XML metadata served with xml content type and nosniff
 	if _, err := w.Write(xmlBytes); err != nil {
 		logError("sso-write-metadata", err, logging.Fields{})
 	}

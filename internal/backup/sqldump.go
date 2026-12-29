@@ -104,6 +104,7 @@ func dumpSingleTable(ctx context.Context, conn *sql.Conn, bw *bufio.Writer, tbl 
 }
 
 func dumpTableRows(ctx context.Context, conn *sql.Conn, bw *bufio.Writer, tbl, quoted string) error {
+	// #nosec G202 -- quoted is sanitized via quoteIdent from database metadata
 	rows, err := conn.QueryContext(ctx, `SELECT * FROM `+quoted)
 	if err != nil {
 		return fmt.Errorf("backup: select %s: %w", tbl, err)

@@ -85,6 +85,7 @@ func sumMailFolderModSeq(st *objectstore.Store) int64 {
 			continue
 		}
 		if hm, herr := st.FolderHighestModSeq(paths[i].ID); herr == nil {
+			// #nosec G115 -- modular state checksum accumulator
 			sum += int64(hm)
 		}
 	}
@@ -106,6 +107,7 @@ func sumCollectionChangeNum(st *objectstore.Store, match func(*objectstore.Store
 			continue
 		}
 		for j := range objs {
+			// #nosec G115 -- modular state checksum accumulator
 			sum += int64(objs[j].ChangeNumber)
 		}
 	}

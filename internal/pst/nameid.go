@@ -178,6 +178,7 @@ func (b *nameIDBuilder) internGUID(g mapi.GUID) uint16 {
 	if idx, ok := b.guidIdx[g]; ok {
 		return idx
 	}
+	// #nosec G115 -- [MS-PST] GUID table entry index fits in uint16
 	idx := uint16(3 + len(b.guids)/16)
 	b.guidIdx[g] = idx
 	b.guids = append(b.guids, encodeGUIDBytes(g)...)
@@ -185,8 +186,10 @@ func (b *nameIDBuilder) internGUID(g mapi.GUID) uint16 {
 }
 
 func (b *nameIDBuilder) appendString(name string) uint32 {
+	// #nosec G115 -- [MS-PST] string stream offset fits in uint32
 	off := uint32(len(b.strs))
 	u := utf16.Encode([]rune(name))
+	// #nosec G115 -- [MS-PST] UTF-16LE name byte length fits in uint32
 	b.strs = binary.LittleEndian.AppendUint32(b.strs, uint32(len(u)*2))
 	for _, w := range u {
 		b.strs = binary.LittleEndian.AppendUint16(b.strs, w)

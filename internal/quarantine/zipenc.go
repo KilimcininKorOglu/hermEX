@@ -102,6 +102,7 @@ func BuildEncryptedZip(entryName string, raw []byte, password string) ([]byte, e
 	for i := range comp {
 		encStream = append(encStream, zc.encryptByte(comp[i]))
 	}
+	// #nosec G115 -- quarantine zip payload is bounded well below uint32 max
 	return assembleZipArchive(name, crc, uint32(len(raw)), encStream, time.Now()), nil
 }
 
@@ -132,7 +133,9 @@ func buildZipCryptoHeader(uncompressedCRC uint32) ([12]byte, error) {
 func dosDateTime(t time.Time) (dosTime, dosDate uint16) {
 	u := t.UTC()
 	y := max(u.Year(), 1980)
+	// #nosec G115 -- MS-DOS packed time/date bitfields fit in uint16
 	dosTime = uint16((u.Hour() << 11) | (u.Minute() << 5) | (u.Second() / 2))
+	// #nosec G115 -- MS-DOS packed time/date bitfields fit in uint16
 	dosDate = uint16(((y - 1980) << 9) | (int(u.Month()) << 5) | u.Day())
 	return dosTime, dosDate
 }
@@ -140,6 +143,7 @@ func dosDateTime(t time.Time) (dosTime, dosDate uint16) {
 func assembleZipArchive(name string, crc, rawLen uint32, payload []byte, now time.Time) []byte {
 	dosT, dosD := dosDateTime(now)
 	flags := uint16(zipFlagEncrypted | zipFlagUTF8)
+	// #nosec G115 -- quarantine zip payload is bounded well below uint32 max
 	compLen := uint32(len(payload))
 	nameBytes := []byte(name)
 
@@ -147,8 +151,10 @@ func assembleZipArchive(name string, crc, rawLen uint32, payload []byte, now tim
 	out = appendLocalFileHeader(out, flags, dosT, dosD, crc, compLen, rawLen, nameBytes)
 	out = append(out, payload...)
 
+	// #nosec G115 -- quarantine zip archive fits in uint32 offset/size fields
 	cdOffset := uint32(len(out))
 	out = appendCentralDirHeader(out, flags, dosT, dosD, crc, compLen, rawLen, nameBytes)
+	// #nosec G115 -- quarantine zip central directory fits in uint32
 	cdSize := uint32(len(out)) - cdOffset
 
 	return appendEndOfCentralDir(out, cdSize, cdOffset)
@@ -165,6 +171,7 @@ func appendLocalFileHeader(b []byte, flags, dosT, dosD uint16, crc, compLen, raw
 	binary.LittleEndian.PutUint32(buf[14:18], crc)
 	binary.LittleEndian.PutUint32(buf[18:22], compLen)
 	binary.LittleEndian.PutUint32(buf[22:26], rawLen)
+	// #nosec G115 -- quarantine zip filename length fits in uint16
 	binary.LittleEndian.PutUint16(buf[26:28], uint16(len(name)))
 	binary.LittleEndian.PutUint16(buf[28:30], 0)
 	b = append(b, buf[:]...)
@@ -183,6 +190,7 @@ func appendCentralDirHeader(b []byte, flags, dosT, dosD uint16, crc, compLen, ra
 	binary.LittleEndian.PutUint32(buf[16:20], crc)
 	binary.LittleEndian.PutUint32(buf[20:24], compLen)
 	binary.LittleEndian.PutUint32(buf[24:28], rawLen)
+	// #nosec G115 -- quarantine zip filename length fits in uint16
 	binary.LittleEndian.PutUint16(buf[28:30], uint16(len(name)))
 	// bytes 30..46 (extra len, comment len, disk start, attrs, offset) stay 0 because local header starts at offset 0.
 	b = append(b, buf[:]...)

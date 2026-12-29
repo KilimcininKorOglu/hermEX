@@ -394,6 +394,7 @@ func insertAuditBatchTx(tx *sql.Tx, events []AuditEvent) (ids []int64, err error
 			ev.DetailsJSON, ev.PrevHash, ev.EventHash, ev.ChainID,
 		)
 	}
+	// #nosec G202 -- static SQL clause assembly; values are parameterized
 	query := `INSERT INTO audit_events (
 		occurred_at, source, category, action, outcome,
 		actor, actor_user_id, actor_type, auth_method, auth_token_id, auth_token_name,
@@ -532,10 +533,12 @@ func (d *SQLDirectory) ListAuditEvents(f AuditFilter) (items []AuditEvent, total
 	}
 	offset := max(f.Offset, 0)
 	where, args := buildAuditWhere(f)
+	// #nosec G202 -- static SQL clause assembly; values are parameterized
 	if err = d.db.QueryRow(`SELECT COUNT(*) FROM audit_events`+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	queryArgs := append(append([]any{}, args...), limit, offset)
+	// #nosec G202 -- static SQL clause assembly; values are parameterized
 	rows, err := d.db.Query(`SELECT `+auditSelectCols+` FROM audit_events`+where+` ORDER BY id DESC LIMIT ? OFFSET ?`, queryArgs...)
 	if err != nil {
 		return nil, 0, err

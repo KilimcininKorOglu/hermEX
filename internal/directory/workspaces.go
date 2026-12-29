@@ -416,6 +416,7 @@ func (d *SQLDirectory) ListTeamWorkspaces(f TeamWorkspaceFilter) (out []TeamWork
 	}
 	args = append(args, limit)
 	rows, err := d.db.Query(
+		// #nosec G202 -- selectWorkspaceCols and where are static literals; values are parameterized
 		`SELECT `+selectWorkspaceCols+` FROM team_workspaces`+where+` ORDER BY name ASC, address ASC LIMIT ?`, args...,
 	)
 	if err != nil {

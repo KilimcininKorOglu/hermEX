@@ -76,6 +76,7 @@ func (s *Store) ListMessagesPage(folderID int64, opt ListOptions) (MessagePage, 
 	clause, args := opt.where(folderID)
 
 	var page MessagePage
+	// #nosec G202 -- clause is built from static literals; values are parameterized
 	if err := s.idxdb.QueryRow(`SELECT COUNT(*) FROM messages WHERE `+clause, args...).Scan(&page.Total); err != nil {
 		return MessagePage{}, err
 	}

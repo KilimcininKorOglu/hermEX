@@ -257,6 +257,7 @@ func (s *Store) SetRecipientProperties(recipientID int64, props mapi.PropertyVal
 // parent left to refresh.
 func (s *Store) parentMessage(table, idCol string, id int64) (int64, bool) {
 	var messageID int64
+	// #nosec G201 -- table and idCol are internal constants, never caller input
 	err := s.objdb.QueryRow(
 		fmt.Sprintf(`SELECT message_id FROM %s WHERE %s = ?`, table, idCol), id).Scan(&messageID)
 	if err != nil {
@@ -402,6 +403,7 @@ func (s *Store) setObjectProps(table, idCol string, id int64, props mapi.Propert
 // offloaded to content files (see storedPropval). table and idCol are internal
 // constants, never caller input, so interpolating them into the SQL is safe.
 func (s *Store) insertProps(tx *sql.Tx, table, idCol string, id int64, props mapi.PropertyValues) (err error) {
+	// #nosec G201 -- table and idCol are internal constants, never caller input
 	stmt, err := tx.Prepare(fmt.Sprintf(
 		`INSERT INTO %s (%s, proptag, propval) VALUES (?, ?, ?)
 		 ON CONFLICT(%s, proptag) DO UPDATE SET propval = excluded.propval`,
@@ -428,6 +430,7 @@ func (s *Store) insertProps(tx *sql.Tx, table, idCol string, id int64, props map
 // property's content file is left in place (an orphan reclaimed by a future GC),
 // matching v1's no-content-GC posture.
 func (s *Store) deleteProps(tx *sql.Tx, table, idCol string, id int64, tags []mapi.PropTag) (err error) {
+	// #nosec G201 -- table and idCol are internal constants, never caller input
 	stmt, err := tx.Prepare(fmt.Sprintf(`DELETE FROM %s WHERE %s = ? AND proptag = ?`, table, idCol))
 	if err != nil {
 		return err

@@ -109,6 +109,7 @@ func (d *SQLDirectory) ListModeration(status string, all bool, orgIDs, domainIDs
 	if where == "NONE" {
 		return nil, nil
 	}
+	// #nosec G202 -- static SQL clause assembly; values are parameterized
 	q := `SELECT id, rule_id, rule_name, scope_type, scope_id, domain_id, org_id,
 	             direction, auth_user, mail_from, rcpt_to, subject, moderators,
 	             headers_json, disclaimers_json, status, decision_by, decision_reason,

@@ -164,6 +164,7 @@ func hexTag(tag mapi.PropTag) string {
 
 func hexIdx(idx int) string {
 	const hexChars = "0123456789ABCDEF"
+	// #nosec G115 -- attachment/recipient index fits in uint32 per [MS-OXMSG]
 	v := uint32(idx)
 	var b [8]byte
 	for i := 7; i >= 0; i-- {

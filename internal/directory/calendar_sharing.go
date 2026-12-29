@@ -323,6 +323,7 @@ func (d *SQLDirectory) AdminListCalendarSubscriptions(limit int) ([]CalendarSubs
 
 // GetCalendarSubscription fetches one subscription owned by userEmail (or any user when empty).
 func (d *SQLDirectory) GetCalendarSubscription(id int64, userEmail string) (CalendarSubscription, bool, error) {
+	// #nosec G202 -- subscriptionSelectCols returns static column list; id is parameterized
 	query := subscriptionSelectCols(true) + ` WHERE s.id = ?`
 	args := []any{id}
 	if strings.TrimSpace(userEmail) != "" {
@@ -490,6 +491,7 @@ func resolvePublicDetailLevel(raw string) (string, error) {
 
 // GetCalendarPublicLinkByID retrieves one public link by id and optional owner email.
 func (d *SQLDirectory) GetCalendarPublicLinkByID(id int64, userEmail string) (CalendarPublicLink, bool, error) {
+	// #nosec G202 -- publicLinkSelectCols returns static column list; id is parameterized
 	query := publicLinkSelectCols(true) + ` WHERE p.id = ?`
 	args := []any{id}
 	if strings.TrimSpace(userEmail) != "" {

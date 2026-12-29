@@ -313,6 +313,7 @@ func (d *SQLDirectory) ListLDAPServiceBinds(orgID, domainID *int64) (out []LDAPS
 		args = append(args, *domainID)
 	}
 	if len(clauses) > 0 {
+		// #nosec G202 -- clauses contains only static literal predicates
 		query += " WHERE " + strings.Join(clauses, " AND ")
 	}
 	query += " ORDER BY b.domain_id ASC, b.org_id ASC, b.name ASC"
@@ -618,6 +619,7 @@ func (d *SQLDirectory) fillLDAPUserProps(users []ldapUserRow) (err error) {
 		tagMarks[i] = "?"
 	}
 	args := append(ids, propTags...)
+	// #nosec G202 -- static SQL clause assembly with "?" placeholders
 	q := `SELECT user_id, proptag, propval_str FROM user_properties
 		WHERE order_id = 1 AND user_id IN (` + strings.Join(marks, ",") + `)
 		AND proptag IN (` + strings.Join(tagMarks, ",") + `)`

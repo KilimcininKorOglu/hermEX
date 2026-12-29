@@ -80,9 +80,11 @@ func (h *Handler) handleAdminMoveStage(w http.ResponseWriter, r *http.Request) {
 }
 
 func prepareCleanStageDir(stageDir string) error {
+	// #nosec G703 -- stageDir is derived from validStorePath (rooted) and validated hex move token
 	if err := os.RemoveAll(stageDir); err != nil {
 		return err
 	}
+	// #nosec G703 -- stageDir is derived from validStorePath (rooted) and validated hex move token
 	return os.MkdirAll(stageDir, 0o700)
 }
 

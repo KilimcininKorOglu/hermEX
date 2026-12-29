@@ -818,6 +818,7 @@ func (d *SQLDirectory) ListIPDefenseEvents(f IPDefenseEventFilter) (out []IPDefe
 	offset := max(f.Offset, 0)
 	where, args := buildIPDefenseEventWhere(f)
 	args = append(args, limit, offset)
+	// #nosec G202 -- static SQL clause assembly; values are parameterized
 	rows, err := d.db.Query(`
 		SELECT id, client_key, remote_ip, protocol, kind, action, target_user,
 		       reason, escalation_level, expires_at, occurred_at

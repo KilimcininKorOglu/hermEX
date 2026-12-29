@@ -80,6 +80,7 @@ func ChildIndex(parentIndex []byte, when time.Time) []byte {
 	timeDelta := encodeDeltaBlock(delta)
 	var rnd [1]byte
 	if _, err := rand.Read(rnd[:]); err != nil {
+		// #nosec G115 -- intentionally takes low 8 bits of timestamp for conversation random byte
 		rnd[0] = byte(when.UnixNano())
 	}
 	seq := ((len(base) - 22) / 5) & 0x0f
@@ -88,8 +89,11 @@ func ChildIndex(parentIndex []byte, when time.Time) []byte {
 	out := make([]byte, len(base)+5)
 	copy(out, base)
 	out[len(base)] = byte(timeDelta >> 24)
+	// #nosec G115 -- serializes 24-bit big-endian timeDelta bytes per [MS-OXOMSG]
 	out[len(base)+1] = byte(timeDelta >> 16)
+	// #nosec G115 -- serializes 24-bit big-endian timeDelta bytes per [MS-OXOMSG]
 	out[len(base)+2] = byte(timeDelta >> 8)
+	// #nosec G115 -- serializes 24-bit big-endian timeDelta bytes per [MS-OXOMSG]
 	out[len(base)+3] = byte(timeDelta)
 	out[len(base)+4] = tail
 	return out

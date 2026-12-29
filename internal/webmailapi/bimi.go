@@ -59,6 +59,7 @@ func (s *Server) handleBIMILogo(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "public, max-age=3600")
 	w.WriteHeader(http.StatusOK)
+	// #nosec G705 -- validated SVG Tiny PS served under CSP sandbox and nosniff
 	if _, err := w.Write(data); err != nil {
 		return
 	}

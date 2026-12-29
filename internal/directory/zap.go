@@ -443,6 +443,7 @@ func (d *SQLDirectory) ListZAPJobs(f ZAPJobFilter) (out []ZAPJob, err error) {
 		limit = maxZAPJobLimit
 	}
 	offset := max(f.Offset, 0)
+	// #nosec G202 -- static SQL clause assembly; values are parameterized
 	query := `SELECT id, trigger_type, source_report_id, action, dry_run, scope_type,
 		scope_domain_id, scope_org_id, scope_mailbox, criteria_json, reason, status, requested_by,
 		mailboxes_scanned, messages_scanned, messages_matched, messages_purged, messages_failed,

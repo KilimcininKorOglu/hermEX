@@ -224,8 +224,10 @@ func loadAttachmentPC(r *ndbReader, subs map[uint32]slEntry, row mapi.PropertyVa
 	if !ok {
 		return nil, fmt.Errorf("pst: attachment row missing PrLtpRowID")
 	}
+	// #nosec G115 -- [MS-PST] rowID encodes 32-bit subnode NID
 	attSub, has := subs[uint32(rowID)]
 	if !has {
+		// #nosec G115 -- [MS-PST] rowID encodes 32-bit subnode NID
 		return nil, fmt.Errorf("pst: missing attachment subnode %#x", uint32(rowID))
 	}
 	return r.readPC(attSub.bidData, attSub.bidSub)

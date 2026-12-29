@@ -204,6 +204,7 @@ func runTestDLPRules(c *cmdContext) {
 	raw := []byte(fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n%s",
 		sender, strings.Join(rcpts, ", "), subject, bodyArg))
 	if path, isFile := strings.CutPrefix(bodyArg, "@"); isFile {
+		// #nosec G304 -- operator CLI @file argument
 		b, err := os.ReadFile(path)
 		if err != nil {
 			log.Fatalf("hermex-admin: test-dlp: read file %s: %v", path, err)

@@ -33,5 +33,6 @@ func ComputeCRC(data []byte) uint32 {
 // ComputeSig calculates the MS-PST Section 5.5 block or page signature.
 func ComputeSig(ib, bid uint64) uint16 {
 	v := ib ^ bid
+	// #nosec G115 -- [MS-PST] ComputeCRC folds 32-bit value to 16-bit XOR checksum
 	return uint16(v>>16) ^ uint16(v)
 }

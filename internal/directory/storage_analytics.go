@@ -310,6 +310,7 @@ func (d *SQLDirectory) ListStorageUsageSnapshots(sinceDate, untilDate string, or
 		args = append(args, domainID)
 	}
 	rows, err := d.db.Query(
+		// #nosec G202 -- static SQL clause assembly; values are parameterized
 		`SELECT snapshot_date, user_id, user_email, domain_id, org_id, account_kind, used_bytes, quota_bytes, message_count, attachment_bytes, attachment_count, last_message_at, last_login_at, created_at
 		   FROM storage_usage_snapshots
 		  WHERE `+strings.Join(clauses, " AND ")+`
@@ -343,6 +344,7 @@ func (d *SQLDirectory) ListStorageAttachmentStats(snapshotDate string, orgID, do
 		args = append(args, domainID)
 	}
 	rows, err := d.db.Query(
+		// #nosec G202 -- static SQL clause assembly; values are parameterized
 		`SELECT snapshot_date, user_id, domain_id, org_id, file_type, mime_type, total_bytes, item_count
 		   FROM storage_attachment_stats
 		  WHERE `+strings.Join(clauses, " AND ")+`
@@ -468,6 +470,7 @@ func (d *SQLDirectory) scanVolumeDirection(startUnix, endUnix int64, domCol stri
 		return fmt.Errorf("directory: invalid volume column %q", domCol)
 	}
 	rows, err := d.db.Query(
+		// #nosec G202 -- domCol is restricted to two static literals above
 		`SELECT `+domCol+`, COUNT(*), COALESCE(SUM(size_bytes), 0)
 		   FROM message_traces
 		  WHERE started_at >= ? AND started_at <= ? AND `+domCol+` > 0

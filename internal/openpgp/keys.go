@@ -5,7 +5,7 @@ package openpgp
 import (
 	"bytes"
 	"crypto"
-	"crypto/sha1" //nolint:gosec // RFC draft-koch-openpgp-webkey-service specifies SHA-1 for WKD hu/ hashes.
+	"crypto/sha1" // #nosec G505 -- RFC draft-koch-openpgp-webkey-service specifies SHA-1 for WKD hu/ hashes
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -401,6 +401,7 @@ func collectIdentities(e *openpgp.Entity) (uids, emails []string) {
 // local-part per draft-koch-openpgp-webkey-service section 3.1.
 func WKDHash(localPart string) string {
 	norm := strings.ToLower(strings.TrimSpace(localPart))
+	// #nosec G401 -- Specified by WKD section 3.1.
 	digest := sha1.Sum([]byte(norm)) //nolint:gosec // Specified by WKD section 3.1.
 	return encodeZBase32(digest[:])
 }

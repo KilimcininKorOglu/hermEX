@@ -186,6 +186,7 @@ func (c *exportContext) buildAttachSubnodes(atts []oxcmail.Attachment) []slEntry
 		aProps := c.remapPropsToPST(a.Props)
 		bidD, bidS := c.nw.writePC(aProps, nil)
 		subs = append(subs, slEntry{nid: attNID, bidData: bidD, bidSub: bidS})
+		// #nosec G115 -- [MS-PST] PidTagLtpRowId holds 32-bit attachment NID
 		row := mapi.PropertyValues{{Tag: pidTagLtpRowID, Value: int32(attNID)}}
 		for _, tag := range []mapi.PropTag{mapi.PrAttachLongFilename, mapi.PrAttachMethod, pidTagAttachSize} {
 			if v, ok := aProps.Get(tag); ok {

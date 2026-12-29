@@ -318,6 +318,7 @@ func buildRFC2136RRs(zone string, norm []normalizedRR) ([]dns.RR, []libdns.Recor
 }
 
 func normalizedToMiekgRR(n normalizedRR) (dns.RR, error) {
+	// #nosec G115 -- DNS TTL is positive and bounded well within uint32
 	hdr := dns.RR_Header{Name: dns.Fqdn(n.FQDN), Class: dns.ClassINET, Ttl: uint32(n.TTL)}
 	switch n.Type {
 	case "TXT":

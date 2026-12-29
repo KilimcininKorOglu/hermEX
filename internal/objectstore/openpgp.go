@@ -50,6 +50,7 @@ type AutocryptPeerState struct {
 // SetOpenPGPIdentity stores the user's OpenPGP identity on the store root,
 // replacing any previous identity.
 func (s *Store) SetOpenPGPIdentity(id OpenPGPIdentity) error {
+	// #nosec G117 -- persists the user's OpenPGP identity into the mailbox store root, not an HTTP response
 	blob, err := json.Marshal(id)
 	if err != nil {
 		return err

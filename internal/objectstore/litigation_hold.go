@@ -167,6 +167,7 @@ func (s *Store) scanRawHeldRows(states []int, limit int) (raw []rawHeldRow, err 
 	}
 	args = append(args, limit)
 	rows, err := s.objdb.Query(
+		// #nosec G202 -- static SQL clause assembly; values are parameterized
 		`SELECT message_id, parent_fid, is_deleted, message_size
 		   FROM messages
 		  WHERE is_deleted IN (`+placeholders(len(states))+`)

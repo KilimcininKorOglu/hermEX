@@ -472,6 +472,8 @@ func (s *Server) handleUIMigrationExport(w http.ResponseWriter, r *http.Request)
 	}
 	w.Header().Set("Content-Type", ct)
 	w.Header().Set("Content-Disposition", `attachment; filename="`+sanitizeDownloadName(u.Username, format)+`"`)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	// #nosec G705 -- mailbox archive download with attachment disposition and nosniff
 	if _, wErr := w.Write(data); wErr != nil {
 		s.logger.Warn(logging.Admin, "ui.export_write", logging.Fields{"email": u.Username, "err": wErr.Error()})
 	}

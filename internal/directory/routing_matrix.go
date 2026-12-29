@@ -516,7 +516,7 @@ func (d *SQLDirectory) GetRecipientRoutingStats(all bool, domainIDs []int64, sin
 
 func (d *SQLDirectory) fillRoutingRuleStats(st *RecipientRoutingStats, all bool, domainIDs []int64) error {
 	where, args := routingDomainScopeWhere(all, domainIDs)
-	// #nosec G201 -- placeholders match len(domainIDs)
+	// #nosec G201 G202 -- placeholders match len(domainIDs)
 	q := `SELECT COUNT(*),
 		COALESCE(SUM(CASE WHEN enabled = 1 THEN 1 ELSE 0 END), 0),
 		COALESCE(SUM(CASE WHEN enabled = 1 AND domain_match_mode IN ('wildcard_single','wildcard_multi','regex') THEN 1 ELSE 0 END), 0)
@@ -536,7 +536,7 @@ func (d *SQLDirectory) fillRoutingHitStats(st *RecipientRoutingStats, all bool, 
 	}
 	parts = append(parts, `occurred_at >= ?`)
 	args = append(args, sinceUnix)
-	// #nosec G201 -- placeholders match len(args)
+	// #nosec G201 G202 -- placeholders match len(args)
 	q := `SELECT COUNT(*),
 		COALESCE(SUM(CASE WHEN action = 'reject' THEN 1 ELSE 0 END), 0),
 		COALESCE(SUM(CASE WHEN target_type = 'inbound_webhook' THEN 1 ELSE 0 END), 0),

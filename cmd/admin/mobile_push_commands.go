@@ -71,6 +71,7 @@ func runSetMobilePushConfig(c *cmdContext) {
 	var data []byte
 	var err error
 	if after, ok := strings.CutPrefix(raw, "@"); ok {
+		// #nosec G304 -- operator CLI @file argument
 		data, err = os.ReadFile(after)
 		if err != nil {
 			log.Fatalf("hermex-admin: set-mobile-push-config: %v", err)

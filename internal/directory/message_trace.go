@@ -346,6 +346,7 @@ func updateTraceSummaryTx(tx *sql.Tx, traceID string, updatedAt int64, patch Mes
 		args = append(args, *patch.SpamScore)
 	}
 	args = append(args, traceID)
+	// #nosec G202 -- sets contains only fixed column literals mapped to "?" placeholders
 	q := "UPDATE message_traces SET " + strings.Join(sets, ", ") + " WHERE trace_id = ?"
 	_, err := tx.Exec(q, args...)
 	return err
@@ -501,9 +502,11 @@ func (d *SQLDirectory) ListMessageTraces(f MessageTraceFilter) (out []MessageTra
 	}
 	limit, offset := boundTracePaging(f.Limit, f.Offset)
 	where, args := buildTraceWhere(f)
+	// #nosec G202 -- where is built from static predicates; values are parameterized
 	if err = d.db.QueryRow("SELECT COUNT(*) FROM message_traces"+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
+	// #nosec G202 -- where is built from static predicates; values are parameterized
 	query := `SELECT id, trace_id, otel_trace_id, traceparent, tracestate, message_id, direction, source, sender, sender_domain_id,
 		recipient, recipient_domain_id, subject, size_bytes, remote_ip, tls_version, tls_cipher, tls_curve,
 		spam_score, spam_verdict, av_verdict, status, status_detail, bounce_category, started_at, updated_at

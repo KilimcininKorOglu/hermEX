@@ -352,6 +352,7 @@ func (d *SQLDirectory) AdminListMailMergeJobs(userFilter, status string, limit i
 	}
 	args = append(args, limit)
 	rows, err := d.db.Query(
+		// #nosec G202 -- selectMailMergeJobCols and clauses are static literals; values are parameterized
 		`SELECT `+selectMailMergeJobCols+` FROM mail_merge_jobs WHERE `+strings.Join(clauses, " AND ")+` ORDER BY created_at DESC LIMIT ?`,
 		args...,
 	)

@@ -180,6 +180,7 @@ func (nw *ndbWriter) writeTC(colTags []mapi.PropTag, rows []mapi.PropertyValues)
 		rowID := uint32(idx + 1)
 		if v, ok := row.Get(pidTagLtpRowID); ok {
 			if id32, okID := v.(int32); okID {
+				// #nosec G115 -- [MS-PST] table rowID is a 32-bit NID bit pattern
 				rowID = uint32(id32)
 			}
 		}
@@ -225,10 +226,12 @@ func buildTCColumns(extra []mapi.PropTag) (cols []tcColDesc, rowSize int, rgib [
 	cur := 8
 	for i, t := range tags {
 		sz := tcCellSize(mapi.PropTag(t).Type())
+		// #nosec G115 -- [MS-PST] column descriptor offset/size/bit indices fit in uint16/uint8
 		cols = append(cols, tcColDesc{tag: t, ibData: uint16(cur), cbData: uint8(sz), iBit: uint8(i + 2)})
 		cur += sz
 	}
 	sort.Slice(cols, func(i, j int) bool { return cols[i].tag < cols[j].tag })
+	// #nosec G115 -- [MS-PST] table row offset table values fit in uint16
 	rgib = [4]uint16{uint16(cur), uint16(cur), uint16(cur), uint16(cur + (len(cols)+7)/8)}
 	return cols, int(rgib[3]), rgib
 }
@@ -265,6 +268,7 @@ func resolveTCCellValue(rowID uint32, tag mapi.PropTag, row mapi.PropertyValues)
 		if v, ok := row.Get(pidTagLtpRowID); ok {
 			return v, true
 		}
+		// #nosec G115 -- [MS-PST] PidTagLtpRowId holds 32-bit NID bit pattern
 		return int32(rowID), true
 	}
 	if tag == pidTagLtpRowVer {
@@ -281,8 +285,10 @@ func (nw *ndbWriter) writeTCCell(dst []byte, pt mapi.PropType, val any, hb *heap
 	if v, ok := encodeInlineProp(pt, val); ok {
 		switch len(dst) {
 		case 1:
+			// #nosec G115 -- [MS-PST] 1-byte table cell value
 			dst[0] = byte(v)
 		case 2:
+			// #nosec G115 -- [MS-PST] 2-byte table cell value
 			binary.LittleEndian.PutUint16(dst, uint16(v))
 		default:
 			binary.LittleEndian.PutUint32(dst, v)
@@ -302,6 +308,7 @@ func (nw *ndbWriter) writeTCCell(dst []byte, pt mapi.PropType, val any, hb *heap
 func buildTCInfoBytes(cols []tcColDesc, rgib [4]uint16, hidRowIndex, hnidRows uint32) []byte {
 	buf := make([]byte, 22+len(cols)*8)
 	buf[0] = bTypeTC
+	// #nosec G115 -- [MS-PST] column count fits in 1-byte TCINFO header field
 	buf[1] = byte(len(cols))
 	for i, v := range rgib {
 		binary.LittleEndian.PutUint16(buf[2+i*2:4+i*2], v)

@@ -619,6 +619,7 @@ func (d *SQLDirectory) queryScopedFedRelationships(domainIDs []int64) (*sql.Rows
 		placeholders[i] = "?"
 		args[i] = domainIDs[i]
 	}
+	// #nosec G202 -- static SQL clause assembly with "?" placeholders
 	q := fedRelSelect + ` WHERE source_domain IN (SELECT LOWER(domainname) FROM domains WHERE id IN (` +
 		strings.Join(placeholders, ",") + `)) ORDER BY source_domain, partner_domain`
 	return d.db.Query(q, args...)

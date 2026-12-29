@@ -107,6 +107,7 @@ func (s *Server) writeBlobDownload(w http.ResponseWriter, r *http.Request, data 
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
 	if r.Method == http.MethodGet {
+		// #nosec G705 -- blob download served with attachment disposition and nosniff
 		if _, werr := w.Write(data); werr != nil {
 			s.logErr("download.write", werr)
 		}

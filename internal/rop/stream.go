@@ -349,6 +349,7 @@ func (s *Session) handleWriteStream(p *ext.Pull, out *ext.Push, handles []uint32
 }
 
 func writeStreamAt(st *streamState, data []byte) uint32 {
+	// #nosec G115 -- st.pos and maxStreamSize are non-negative bounds
 	if uint64(st.pos)+uint64(len(data)) > uint64(maxStreamSize) {
 		return ecTooBig
 	}
@@ -593,6 +594,7 @@ func copyStreamBytes(src, dst *streamState, byteCount uint64) (uint64, uint64, u
 		avail = uint64(len(src.buf.data) - src.pos)
 	}
 	n := min(byteCount, avail)
+	// #nosec G115 -- dst.pos and maxStreamSize are non-negative bounds
 	if uint64(dst.pos)+n > uint64(maxStreamSize) {
 		return 0, 0, ecTooBig
 	}

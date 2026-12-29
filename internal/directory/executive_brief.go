@@ -524,6 +524,7 @@ func (d *SQLDirectory) ListExecutiveQuotaSnapshots(domainIDs []int64, sinceDate 
 		return []ExecutiveQuotaSnapshot{}, nil
 	}
 	placeholders, args := buildIDPlaceholders(domainIDs)
+	// #nosec G202 -- placeholders is a list of "?" matching len(domainIDs)
 	query := `SELECT snapshot_date, 0, SUM(used_bytes), SUM(quota_bytes), SUM(mailbox_count), SUM(over_80pct_count), MAX(created_at)
 		FROM executive_quota_snapshots
 		WHERE domain_id IN (` + placeholders + `) AND snapshot_date >= ?

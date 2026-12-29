@@ -421,7 +421,7 @@ func confirmRowUpdated(db *sql.DB, table string, res sql.Result, id int64) (bool
 		return true, nil
 	}
 	var one int
-	// #nosec G201 -- table is strictly supplied by internal directory helpers
+	// #nosec G201 G202 -- table is strictly supplied by internal directory helpers
 	if err := db.QueryRow("SELECT 1 FROM "+table+" WHERE id = ?", id).Scan(&one); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil

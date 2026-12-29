@@ -157,6 +157,7 @@ func (s *Server) handleUploadCalendarAttachment(w http.ResponseWriter, r *http.R
 
 func (s *Server) readMultipartCalendarAttachment(w http.ResponseWriter, r *http.Request, maxBytes int64) (filename, mimeType string, data []byte, rid string, ok bool) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBytes+(128<<10))
+	// #nosec G120 -- request body is bounded by MaxBytesReader immediately above and by boundBody middleware
 	if err := r.ParseMultipartForm(maxBytes); err != nil {
 		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "attachment upload too large or invalid multipart form"})
 		return "", "", nil, "", false
@@ -231,6 +232,7 @@ func (s *Server) handleDownloadCalendarAttachment(w http.ResponseWriter, r *http
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, fn))
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 	w.WriteHeader(http.StatusOK)
+	// #nosec G705 -- calendar attachment download with safe MIME type, attachment disposition, and nosniff
 	written, werr := w.Write(data)
 	if werr != nil || written != len(data) {
 		logError("calendar-attach-write", werr, logging.Fields{"id": id, "written": written})

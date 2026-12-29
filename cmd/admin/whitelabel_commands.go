@@ -366,6 +366,7 @@ func applyTemplateFileFlag(k, v string, htmlBody, textBody *string) error {
 	default:
 		return fmt.Errorf("unknown option %q", k)
 	}
+	// #nosec G304 -- operator CLI file argument
 	raw, err := os.ReadFile(v)
 	if err != nil {
 		return err

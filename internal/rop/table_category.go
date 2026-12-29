@@ -248,6 +248,7 @@ func (t *tableState) expandBaseLeaves(bags []mapi.PropertyValues) []tableLeaf {
 
 func (t *tableState) leafRowID(base int) uint64 {
 	if t.kind == tableContents && base >= 0 && base < len(t.messageIDs) {
+		// #nosec G115 -- internal message IDs are positive int64 values
 		return uint64(mapi.MakeEIDEx(1, uint64(t.messageIDs[base])))
 	}
 	return uint64(base + 1) // #nosec G115 -- non-negative slice index
@@ -800,6 +801,7 @@ func (t *tableState) pullCollapseStateHeader(p *ext.Pull) (rowID uint64, instNum
 		return 0, 0, 0, false
 	}
 	cnt = binary.LittleEndian.Uint32(hdr[33:37])
+	// #nosec G115 -- cnt and p.Remaining() are validated non-negative bounds
 	if uint64(cnt) > uint64(p.Remaining()/9) {
 		return 0, 0, 0, false
 	}

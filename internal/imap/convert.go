@@ -659,6 +659,7 @@ func encodeASCII(text, replacement string, hasReplace bool) ([]byte, string) {
 	var out []byte
 	for _, r := range text {
 		if r < 0x80 {
+			// #nosec G115 -- rune is bounded to ASCII byte range above
 			out = append(out, byte(r))
 			continue
 		}

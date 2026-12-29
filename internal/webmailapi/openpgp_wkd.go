@@ -142,9 +142,11 @@ func (s *Server) serveWKDKey(w http.ResponseWriter, r *http.Request, domain, has
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(http.StatusOK)
+	// #nosec G705 -- binary OpenPGP public key served as octet-stream with nosniff
 	if _, err := w.Write(bin); err != nil {
 		logError("wkd-key-write", err, logging.Fields{"domain": domain})
 	}

@@ -614,6 +614,8 @@ func (s *Server) handleExportUserMBOX(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", ct)
 	w.Header().Set("Content-Disposition", `attachment; filename="`+sanitizeDownloadName(email, "mbox")+`"`)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	// #nosec G705 -- mbox export download with attachment disposition and nosniff
 	if _, err := w.Write(data); err != nil {
 		s.logger.Warn(logging.Admin, "export.mbox_write", logging.Fields{"email": email, "err": err.Error()})
 	}
@@ -647,6 +649,8 @@ func (s *Server) handleExportUserMSG(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/vnd.ms-outlook")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+sanitizeDownloadName(email, "msg")+`"`)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	// #nosec G705 -- Outlook .msg export download with attachment disposition and nosniff
 	if _, wErr := w.Write(data); wErr != nil {
 		s.logger.Warn(logging.Admin, "export.msg_write", logging.Fields{"email": email, "err": wErr.Error()})
 	}

@@ -43,6 +43,7 @@ func ComputeServerTLSA(dir any, hostname, tlsCertFile string) string {
 		}
 	}
 	if strings.TrimSpace(tlsCertFile) != "" {
+		// #nosec G304 -- tlsCertFile is an operator-configured TLS cert path from config.json
 		raw, err := os.ReadFile(tlsCertFile)
 		if err == nil {
 			if tlsa, compErr := dane.ComputeTLSA311FromPEM(raw); compErr == nil {

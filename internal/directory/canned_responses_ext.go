@@ -315,6 +315,7 @@ func (d *SQLDirectory) hydrateCannedExtras(list []CannedResponse) ([]CannedRespo
 
 func (d *SQLDirectory) loadCannedTeamsBatch(list []CannedResponse, idx map[int64]int, inClause string, args []any) (err error) {
 	rows, err := d.db.Query(
+		// #nosec G202 -- inClause is a list of "?" placeholders matching len(args)
 		`SELECT canned_id, workspace_id FROM canned_response_teams WHERE canned_id IN (`+inClause+`) ORDER BY workspace_id ASC`,
 		args...,
 	)
@@ -337,6 +338,7 @@ func (d *SQLDirectory) loadCannedTeamsBatch(list []CannedResponse, idx map[int64
 
 func (d *SQLDirectory) loadCannedAttachmentsBatch(list []CannedResponse, idx map[int64]int, inClause string, args []any) (err error) {
 	rows, err := d.db.Query(
+		// #nosec G202 -- static SQL clause assembly; values are parameterized
 		`SELECT id, canned_id, filename, content_type, size_bytes, sha256, created_at
 		   FROM canned_response_attachments
 		  WHERE canned_id IN (`+inClause+`)

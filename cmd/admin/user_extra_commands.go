@@ -503,6 +503,7 @@ func applyCLIDelegateFlags(ds *objectstore.DelegateSettings, opts cliDelegateSet
 
 func runSetPhoto(c *cmdContext) {
 	email, filePath := c.args[1], c.args[2]
+	// #nosec G304 -- operator CLI file argument
 	raw, err := os.ReadFile(filePath)
 	if err != nil {
 		log.Fatalf("hermex-admin: set-photo: %v", err)

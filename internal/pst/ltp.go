@@ -182,6 +182,7 @@ func newHeapBuilder(clientSig byte) *heapBuilder {
 func (hb *heapBuilder) reserveBlockZero(item []byte) uint32 {
 	hb.items = append(hb.items, item)
 	hb.curLen += len(item)
+	// #nosec G115 -- [MS-PST] HID packs block index and item count into uint32
 	return (uint32(len(hb.blocks)) << 16) | (uint32(len(hb.items)) << 5)
 }
 
@@ -216,19 +217,23 @@ func buildHNBlock(isFirst bool, blkIdx int, clientSig byte, hidRoot uint32, item
 	offs := make([]uint16, len(items)+1)
 	cur := hdrLen
 	for i, it := range items {
+		// #nosec G115 -- [MS-PST] HN block offset fits in uint16
 		offs[i] = uint16(cur)
 		cur += len(it)
 	}
+	// #nosec G115 -- [MS-PST] HN block offset fits in uint16
 	offs[len(items)] = uint16(cur)
 	if cur%2 != 0 {
 		cur++
 	}
 	pmapSize := 4 + len(offs)*2
 	buf := make([]byte, cur+pmapSize)
+	// #nosec G115 -- [MS-PST] HN block offset fits in uint16
 	writeHNHeader(buf, isFirst, blkIdx, uint16(cur), clientSig, hidRoot)
 	for i, it := range items {
 		copy(buf[offs[i]:], it)
 	}
+	// #nosec G115 -- [MS-PST] HN item count fits in uint16
 	binary.LittleEndian.PutUint16(buf[cur:cur+2], uint16(len(items)))
 	for i, o := range offs {
 		binary.LittleEndian.PutUint16(buf[cur+4+i*2:cur+6+i*2], o)

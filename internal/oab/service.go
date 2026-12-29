@@ -2,7 +2,7 @@ package oab
 
 import (
 	"context"
-	"crypto/sha1" // #nosec G401 -- [MS-OXWOAB] section 3.1.5.1 requires SHA-1 checksums in oab.xml
+	"crypto/sha1" // #nosec G401 G505 -- [MS-OXWOAB] section 3.1.5.1 requires SHA-1 checksums in oab.xml
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"

@@ -279,6 +279,7 @@ func validatePatchSource(oldFull, hdr []byte) (srcSize, tgtSize, tgtCRC uint32, 
 	if err != nil {
 		return 0, 0, 0, err
 	}
+	// #nosec G115 -- OAB file size is bounded well below uint32 max
 	if uint32(len(oldFull)) != srcSize || oabCRC32(oldFull[12:]) != srcCRC {
 		return 0, 0, 0, fmt.Errorf("oab: source file mismatch for diff patch")
 	}

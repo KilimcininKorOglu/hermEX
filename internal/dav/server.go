@@ -566,6 +566,7 @@ func (s *Server) auditSharedDAV(r *http.Request, actor, target string, allowed b
 		Source: directory.AuditSourceDAV, Category: "mailbox", Action: davAuditAction(r.Method), Outcome: auditOutcome(allowed),
 		Actor: actor, ActorType: directory.AuditActorDelegate, AuthMethod: "basic",
 		RemoteIP: serve.ClientAddr(r), TargetType: "mailbox", Target: target,
+		// #nosec G115 -- kind is an internal small enum digit (0-9)
 		DetailsJSON: `{"method":"` + r.Method + `","kind":` + string(rune('0'+int(kind))) + `,"path":"` + strings.ReplaceAll(r.URL.Path, `"`, "") + `"}`,
 	}
 	recOK, err := directory.RecordScopedAudit(s.accounts, ev, target)

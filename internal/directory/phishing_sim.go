@@ -15,6 +15,7 @@ const (
 	// PhishingSimModeLinkClick tracks clicks and immediately displays training guidance.
 	PhishingSimModeLinkClick = "link_click"
 	// PhishingSimModeCredentialHarvest shows a simulated login form without reading submitted credentials.
+	// #nosec G101 -- mode identifier constant, not a credential
 	PhishingSimModeCredentialHarvest = "credential_harvest"
 
 	// PhishingSimScopeGlobal identifies built-in or system-wide templates.
@@ -785,6 +786,7 @@ func (d *SQLDirectory) RecordPhishingSimEvent(targetID int64, eventType, clientI
 		return false, err
 	}
 	// col is restricted to the fixed whitelist in simEventColumn.
+	// #nosec G202 -- col comes from simEventColumn fixed whitelist
 	if _, err := d.db.Exec(
 		`UPDATE phishing_sim_targets SET `+col+` = CASE WHEN `+col+` = 0 THEN ? ELSE `+col+` END WHERE id = ?`,
 		nowUnix, targetID,

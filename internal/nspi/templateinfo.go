@@ -205,6 +205,7 @@ func encodeTemplateTRowSet(dispType uint32) []byte {
 	if dispType == dtDistlist {
 		ctrls = distListTemplateControls()
 	}
+	// #nosec G115 -- control count is a static template definition
 	baseOff := uint32(8 + 36*len(ctrls))
 	strTable := make([]byte, 0, 128)
 	buf := make([]byte, 8, int(baseOff)+128)

@@ -391,6 +391,7 @@ func SlugName(name string) string {
 	prevDash := false
 	for _, r := range strings.ToLower(strings.TrimSpace(name)) {
 		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			// #nosec G115 -- rune is guarded to ASCII range above
 			b = append(b, byte(r))
 			prevDash = false
 			continue

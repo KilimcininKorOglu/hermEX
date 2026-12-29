@@ -201,6 +201,7 @@ func slugify(s string) string {
 
 func foldLatinRune(r rune) byte {
 	if r < 128 {
+		// #nosec G115 -- rune is bounded to ASCII byte range above
 		return byte(r)
 	}
 	repl := map[rune]byte{

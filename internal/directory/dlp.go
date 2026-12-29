@@ -493,6 +493,7 @@ func (d *SQLDirectory) ListDLPRulesForScopes(all bool, orgIDs, domainIDs []int64
 }
 
 func (d *SQLDirectory) queryDLPRules(whereClause string, args []any) (out []DLPRule, err error) {
+	// #nosec G202 -- whereClause is built internally from static literals; values are parameterized
 	q := `SELECT id, name, scope_type, scope_id, priority, enabled, direction, stop_processing,
 	             detectors_json, exceptions_json, action, reject_reason, policy_tip,
 	             allow_override, notify_admins, notify_emails, moderators, expire_hours,
@@ -663,6 +664,7 @@ func (d *SQLDirectory) ListDLPIncidents(action string, all bool, orgIDs, domainI
 	if where == "NONE" {
 		return nil, nil
 	}
+	// #nosec G202 -- static SQL clause assembly; values are parameterized
 	q := `SELECT id, rule_id, rule_name, scope_type, scope_id, domain_id, org_id,
 	             direction, action, sender, recipients, subject, matches_json,
 	             total_matches, override_reason, created_at

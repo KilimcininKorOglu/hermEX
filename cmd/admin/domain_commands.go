@@ -1542,6 +1542,7 @@ func runAddCannedAttachment(c *cmdContext) {
 	if err != nil {
 		log.Fatalf("hermex-admin: add-canned-attachment: %v", err)
 	}
+	// #nosec G304 -- operator CLI file argument
 	data, err := os.ReadFile(filePath)
 	if err != nil {
 		log.Fatalf("hermex-admin: add-canned-attachment: %v", err)

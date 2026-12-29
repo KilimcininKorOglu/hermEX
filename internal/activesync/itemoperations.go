@@ -90,11 +90,13 @@ func writeMultipartWBXML(w http.ResponseWriter, root *wbxml.Node, extraParts [][
 	allParts = append(allParts, part0)
 	allParts = append(allParts, extraParts...)
 
+	// #nosec G115 -- part count is bounded by mailbox fetch request limits
 	count := uint32(len(allParts))
 	headerLen := 4 + len(allParts)*8
 	buf := make([]byte, 0, headerLen+len(part0))
 	buf = binary.LittleEndian.AppendUint32(buf, count)
 
+	// #nosec G115 -- serialized multipart header length is bounded
 	offset := uint32(headerLen)
 	for _, p := range allParts {
 		buf = binary.LittleEndian.AppendUint32(buf, offset)

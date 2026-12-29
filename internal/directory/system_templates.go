@@ -351,6 +351,7 @@ func (d *SQLDirectory) ListSystemEmailTemplates(scopeType string, scopeID int64,
 		return nil, ErrInvalidSystemEmailTemplate
 	}
 	rows, err := d.db.Query(
+		// #nosec G202 -- static SQL clause assembly; values are parameterized
 		`SELECT id, scope_type, scope_id, kind, lang, enabled, subject_template, html_template, text_template, updated_by, updated_at
 		   FROM system_email_templates
 		  WHERE `+strings.Join(clauses, " AND ")+`

@@ -343,6 +343,7 @@ func mapRuneToPDFByte(r rune) byte {
 		return b
 	}
 	if (r >= 0x20 && r <= 0x7E) || (r >= 0xA0 && r <= 0xFF) {
+		// #nosec G115 -- rune is bounded to single-byte PDF WinAnsi range above
 		return byte(r)
 	}
 	return '?'

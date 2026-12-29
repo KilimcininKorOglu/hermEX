@@ -78,14 +78,18 @@ func writeHKPResponse(w http.ResponseWriter, op string, mr, showFP bool, records
 	}
 	if mr {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.WriteHeader(http.StatusOK)
+		// #nosec G705 -- machine-readable HKP index served as text/plain with nosniff
 		if _, err := w.Write([]byte(pgplib.FormatHKPMachineIndex(records))); err != nil {
 			logError("hkp-mr-index-write", err, nil)
 		}
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
+	// #nosec G705 -- FormatHKPHumanIndex escapes every user-controlled field with html.EscapeString
 	if _, err := w.Write([]byte(pgplib.FormatHKPHumanIndex(records, showFP))); err != nil {
 		logError("hkp-html-index-write", err, nil)
 	}

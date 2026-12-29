@@ -164,12 +164,16 @@ func EncodeDistListStream(members []DistListMember, alwaysUseStream bool) []byte
 		if len(eid) == 0 {
 			eid = oneOff
 		}
+		// #nosec G115 -- EntryID length fits in uint32 per [MS-OXOCNTC]
 		body = binary.LittleEndian.AppendUint32(body, uint32(len(eid)))
 		body = append(body, eid...)
+		// #nosec G115 -- OneOff EntryID length fits in uint32 per [MS-OXOCNTC]
 		body = binary.LittleEndian.AppendUint32(body, uint32(len(oneOff)))
 		body = append(body, oneOff...)
 		body = binary.LittleEndian.AppendUint32(body, 0) // ExtraMemberInfoSize
+		// #nosec G115 -- cumulative EntryID length fits in uint32 per [MS-OXOCNTC]
 		totalEntryID += uint32(len(eid))
+		// #nosec G115 -- cumulative OneOff length fits in uint32 per [MS-OXOCNTC]
 		totalOneOff += uint32(len(oneOff))
 	}
 	flags := uint32(0)
@@ -181,6 +185,7 @@ func EncodeDistListStream(members []DistListMember, alwaysUseStream bool) []byte
 	hdr = binary.LittleEndian.AppendUint16(hdr, 0) // Reserved
 	hdr = binary.LittleEndian.AppendUint32(hdr, 0) // BuildVersion
 	hdr = binary.LittleEndian.AppendUint32(hdr, flags)
+	// #nosec G115 -- member count fits in uint32 per [MS-OXOCNTC]
 	hdr = binary.LittleEndian.AppendUint32(hdr, uint32(len(members)))
 	hdr = binary.LittleEndian.AppendUint32(hdr, totalEntryID)
 	hdr = binary.LittleEndian.AppendUint32(hdr, totalOneOff)

@@ -335,6 +335,7 @@ func (s *Store) ContactFolderIDs() ([]ContactFolderInfo, error) {
 }
 
 func isSystemContactFolder(fid int64) bool {
+	// #nosec G115 -- PrivateFID constants are positive 64-bit identifiers
 	switch uint64(fid) {
 	case mapi.PrivateFIDQuickContacts,
 		mapi.PrivateFIDIMContactList,

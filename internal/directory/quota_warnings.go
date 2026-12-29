@@ -162,6 +162,7 @@ func (d *SQLDirectory) ListQuotaWarningPolicies(scopeType string, scopeID int64)
 		args = append(args, scopeID)
 	}
 	rows, err := d.db.Query(
+		// #nosec G202 -- static SQL clause assembly; values are parameterized
 		`SELECT id, scope_type, scope_id, enabled, thresholds, cooldown_hours, notify_admin, admin_threshold_pct, admin_email, updated_by, updated_at
 		   FROM quota_warning_policies
 		  WHERE `+strings.Join(clauses, " AND ")+`
@@ -292,6 +293,7 @@ func (d *SQLDirectory) ListQuotaWarningStates(domainFilter string, minThreshold,
 	}
 	args = append(args, limit)
 	rows, err := d.db.Query(
+		// #nosec G202 -- static SQL clause assembly; values are parameterized
 		`SELECT user_email, domain_name, last_warned_at, last_used_bytes, last_limit_bytes, last_percent,
 		        last_threshold_pct, last_admin_warned_at, last_admin_threshold_pct, warn_count, updated_at
 		   FROM quota_warning_state

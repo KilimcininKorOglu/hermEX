@@ -328,6 +328,7 @@ func (d *SQLDirectory) ListLeaveRequests(f LeaveRequestFilter) (out []LeaveReque
 	}
 	args = append(args, limit)
 	rows, err := d.db.Query(
+		// #nosec G202 -- selectLeaveCols and where are static literals; values are parameterized
 		`SELECT `+selectLeaveCols+` FROM leave_requests`+where+` ORDER BY start_date DESC, id DESC LIMIT ?`,
 		args...,
 	)

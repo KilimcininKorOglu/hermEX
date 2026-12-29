@@ -360,6 +360,7 @@ func (d *SQLDirectory) ListSensitivityAutoLabelRulesForScopes(all bool, orgIDs, 
 }
 
 func (d *SQLDirectory) queryAutoLabelRules(whereClause string, args []any) (out []SensitivityAutoLabelRule, err error) {
+	// #nosec G202 -- whereClause is built internally from static literals; values are parameterized
 	q := `SELECT id, name, scope_type, scope_id, priority, enabled, direction, mode, label_uuid,
 	             detectors_json, exceptions_json, allow_downgrade, override_manual,
 	             stop_processing, policy_tip, notify_user, created_at, updated_at

@@ -111,6 +111,7 @@ func scanSubscriptionCandidate(rows rowScanner) (SubscriptionMessage, error) {
 	if err != nil {
 		return SubscriptionMessage{}, err
 	}
+	// #nosec G115 -- IMAP UID is stored in 32-bit range
 	rec.UID = uint32(uid)
 	if received > 0 {
 		rec.Received = time.Unix(received, 0).UTC()

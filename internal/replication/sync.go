@@ -315,6 +315,7 @@ func copyStageFile(src, dst string) (uint64, error) {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return 0, err
 	}
+	// #nosec G304 -- src is an internal replication staging path under the local store root
 	in, err := os.Open(src)
 	if err != nil {
 		return 0, err
@@ -364,6 +365,7 @@ func fileSizes(paths ...string) uint64 {
 	for idx := range paths {
 		p := paths[idx]
 		if st, err := os.Stat(p); err == nil && st.Size() > 0 {
+			// #nosec G115 -- st.Size() > 0 checked immediately above
 			total += uint64(st.Size())
 		}
 	}

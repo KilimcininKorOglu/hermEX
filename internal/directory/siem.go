@@ -497,6 +497,7 @@ func (d *SQLDirectory) listAuditEventsByIDs(ids []int64) (out []AuditEvent, err 
 		args[i] = ids[i]
 	}
 	rows, err := d.db.Query(
+		// #nosec G202 -- marks contains only "?" placeholders
 		`SELECT `+auditSelectCols+` FROM audit_events WHERE id IN (`+strings.Join(marks, ",")+`) ORDER BY id ASC`,
 		args...,
 	)

@@ -25,6 +25,7 @@ import (
 )
 
 const (
+	// #nosec G101 -- public Google OAuth2 token endpoint URL, not a secret
 	defaultGoogleTokenURL = "https://oauth2.googleapis.com/token"
 	defaultGraphScope     = "https://graph.microsoft.com/.default"
 	defaultEWSScope       = "https://outlook.office365.com/.default"

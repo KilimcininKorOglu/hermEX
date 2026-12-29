@@ -479,6 +479,7 @@ func (d *SQLDirectory) ListSpamTraps(all bool, domainIDs []int64) (out []SpamTra
 			ORDER BY t.address`)
 	} else {
 		ph, args := int64InClause(domainIDs)
+		// #nosec G202 -- ph is a list of "?" placeholders matching domainIDs
 		rows, err = d.db.Query(`SELECT `+spamTrapSelectCols+`
 			FROM spam_traps t LEFT JOIN domains d ON d.id = t.domain_id
 			WHERE t.domain_id IN (`+ph+`) ORDER BY t.address`, args...)
@@ -676,6 +677,7 @@ func (d *SQLDirectory) ListSpamTrapHits(f SpamTrapHitFilter) (out []SpamTrapHit,
 	}
 	where, args := buildSpamTrapHitWhere(f)
 	args = append(args, limit, max(f.Offset, 0))
+	// #nosec G202 -- static SQL clause assembly; values are parameterized
 	query := `SELECT id, trap_id, domain_id, trap_address, trap_type, remote_ip, helo, mail_from, sender_domain,
 		subject, message_id, body_sha256, message_size, smtp_action,
 		bayes_trained, bayes_skipped_reason, ip_blocked, domain_blocked, blocked_pattern,
@@ -908,6 +910,7 @@ func (d *SQLDirectory) queryTrapCounts(st *SpamTrapStats, all bool, domainIDs []
 		return d.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(enabled), 0) FROM spam_traps`).Scan(&st.TotalTraps, &st.EnabledTraps)
 	}
 	ph, args := int64InClause(domainIDs)
+	// #nosec G202 -- ph is a list of "?" placeholders matching domainIDs
 	return d.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(enabled), 0) FROM spam_traps WHERE domain_id IN (`+ph+`)`, args...).Scan(&st.TotalTraps, &st.EnabledTraps)
 }
 
@@ -918,6 +921,7 @@ func (d *SQLDirectory) queryHitStats(st *SpamTrapStats, all bool, domainIDs []in
 	}
 	ph, domArgs := int64InClause(domainIDs)
 	args := append([]any{sinceUnix}, domArgs...)
+	// #nosec G202 -- ph is a list of "?" placeholders matching domainIDs
 	return d.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(bayes_trained), 0), COALESCE(SUM(domain_blocked), 0) FROM spam_trap_hits WHERE occurred_at >= ? AND domain_id IN (`+ph+`)`, args...).
 		Scan(&st.RecentHits, &st.BayesTrained, &st.DomainBlocks)
 }

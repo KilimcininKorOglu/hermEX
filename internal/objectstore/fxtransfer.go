@@ -142,6 +142,7 @@ func (s *Store) createAssociatedMessage(folderID int64, msg *oxcmail.Message) (c
 	if err := execTx(tx,
 		`INSERT INTO messages (message_id, parent_fid, is_associated, change_number, read_state, message_size, mid_string)
 		 VALUES (?, ?, 1, ?, ?, ?, ?)`,
+		// #nosec G115 -- SQLite stores monotonic change number in signed 64-bit column
 		id, folderID, int64(cn), readState(msg.Props), messageSize(msg), mid); err != nil {
 		return 0, err
 	}

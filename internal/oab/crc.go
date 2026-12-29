@@ -11,10 +11,12 @@ func oabCRC32(data []byte) uint32 {
 }
 
 func appendU16(dst []byte, v uint16) []byte {
+	// #nosec G115 -- little-endian uint16 byte extraction
 	return append(dst, byte(v), byte(v>>8))
 }
 
 func appendU32(dst []byte, v uint32) []byte {
+	// #nosec G115 -- little-endian uint32 byte extraction
 	return append(dst, byte(v), byte(v>>8), byte(v>>16), byte(v>>24))
 }
 
@@ -27,8 +29,11 @@ func readU32(b []byte) uint32 {
 }
 
 func putU32(dst []byte, v uint32) {
+	// #nosec G115 -- little-endian uint32 byte extraction
 	dst[0] = byte(v)
+	// #nosec G115 -- little-endian uint32 byte extraction
 	dst[1] = byte(v >> 8)
+	// #nosec G115 -- little-endian uint32 byte extraction
 	dst[2] = byte(v >> 16)
 	dst[3] = byte(v >> 24)
 }

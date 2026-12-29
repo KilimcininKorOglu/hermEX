@@ -624,6 +624,7 @@ func (d *SQLDirectory) ListRecurringMailRunsForUser(userEmail, ruleID, status st
 	}
 	args = append(args, limit)
 	rows, err := d.db.Query(
+		// #nosec G202 -- recurringRunSelectCols and conds are static literals; values are parameterized
 		`SELECT `+recurringRunSelectCols+` FROM recurring_mail_runs WHERE `+strings.Join(conds, " AND ")+` ORDER BY created_at DESC, id DESC LIMIT ?`,
 		args...,
 	)

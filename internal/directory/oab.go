@@ -503,6 +503,7 @@ func (d *SQLDirectory) attachOABHABMeta(recs []OABRecord) {
 
 func (d *SQLDirectory) loadOABBaseRecords(scopeSQL string, scopeArg any) (out []OABRecord, byID map[int64]int, byAddr map[string]int, err error) {
 	const prDisplayName = 0x3001001F
+	// #nosec G202 -- scopeSQL comes from oabScopePredicate static switch
 	q := `
 SELECT u.id, u.username, u.display_type, u.maildir,
        dn.propval_str, hg.propval_str, hb.propval_str, cap.propval_str, ml.owner
@@ -579,6 +580,7 @@ func (d *SQLDirectory) scanOABRecordRow(rows *sql.Rows) (int64, OABRecord, error
 }
 
 func (d *SQLDirectory) attachOABProps(scopeSQL string, scopeArg any, recs []OABRecord, byID map[int64]int) (err error) {
+	// #nosec G202 -- scopeSQL comes from oabScopePredicate static switch
 	q := `
 SELECT p.user_id, p.proptag, p.propval_str
   FROM user_properties p
@@ -608,6 +610,7 @@ SELECT p.user_id, p.proptag, p.propval_str
 }
 
 func (d *SQLDirectory) attachOABAliases(scopeSQL string, scopeArg any, recs []OABRecord, byAddr map[string]int) (err error) {
+	// #nosec G202 -- scopeSQL comes from oabScopePredicate static switch
 	q := `
 SELECT a.mainname, a.aliasname
   FROM aliases a
@@ -638,6 +641,7 @@ SELECT a.mainname, a.aliasname
 }
 
 func (d *SQLDirectory) attachOABDomainAliases(scopeSQL string, scopeArg any, recs []OABRecord) (err error) {
+	// #nosec G202 -- scopeSQL comes from oabScopePredicate static switch
 	q := `
 SELECT d.domainname, da.alias_domain
   FROM domain_aliases da

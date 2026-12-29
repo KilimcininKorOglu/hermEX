@@ -875,6 +875,7 @@ func (d *SQLDirectory) ListMobilePushDevices(f MobilePushDeviceFilter) (out []Mo
 	where, args := buildDeviceWhere(f)
 	limit := clampPushLimit(f.Limit, 100, 500)
 	args = append(args, limit)
+	// #nosec G202 -- static SQL clause assembly; values are parameterized
 	rows, err := d.db.Query(mobilePushDeviceSelect+where+` ORDER BY dev.updated_at DESC, dev.id DESC LIMIT ?`, args...)
 	if err != nil {
 		return nil, err
@@ -1123,6 +1124,7 @@ func (d *SQLDirectory) ListDueMobilePushDeliveries(now int64, limit int) (out []
 func (d *SQLDirectory) ListMobilePushDeliveries(f MobilePushDeliveryFilter) (out []MobilePushDelivery, err error) {
 	where, args := buildDeliveryWhere(f)
 	args = append(args, clampPushLimit(f.Limit, 100, 500))
+	// #nosec G202 -- static SQL clause assembly; values are parameterized
 	rows, err := d.db.Query(mobilePushDeliverySelect+where+` ORDER BY id DESC LIMIT ?`, args...)
 	if err != nil {
 		return nil, err

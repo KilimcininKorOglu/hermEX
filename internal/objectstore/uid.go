@@ -57,6 +57,7 @@ func (s *Store) idxFolderField(folderID int64, column string) (_ int64, err erro
 		return 0, err
 	}
 	var v int64
+	// #nosec G201 -- column is an internal literal selected by callers
 	if err := tx.QueryRow(
 		fmt.Sprintf(`SELECT %s FROM folders WHERE folder_id=?`, column), folderID).Scan(&v); err != nil {
 		return 0, err

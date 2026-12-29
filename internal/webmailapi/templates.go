@@ -550,6 +550,7 @@ func (s *Server) requireTemplateAttachmentStore(w http.ResponseWriter, r *http.R
 
 func (s *Server) readTemplateAttachmentFile(w http.ResponseWriter, r *http.Request) (string, []byte, error) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxTemplateUploadRequestSize)
+	// #nosec G120 -- request body is bounded by MaxBytesReader immediately above and by boundBody middleware
 	if err := r.ParseMultipartForm(maxTemplateUploadRequestSize); err != nil {
 		return "", nil, fmt.Errorf("expected multipart file upload")
 	}

@@ -293,6 +293,7 @@ func (d *SQLDirectory) insertSCIMToken(in SCIMTokenCreateInput, prefix, hash str
 	return info, err
 }
 
+// #nosec G101 -- SQL column list constant, not a secret
 const scimTokenSelectSQL = `
 SELECT t.id, t.name, t.token_prefix, t.scope_type, t.scope_id, t.default_domain_id,
        COALESCE(dm.domainname, ''), t.delete_mode, t.enabled, t.created_by,

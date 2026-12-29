@@ -230,6 +230,7 @@ func (d *SQLDirectory) ListJournalRulesForScopes(all bool, orgIDs, domainIDs []i
 }
 
 func (d *SQLDirectory) queryJournalRules(whereClause string, args []any) (out []JournalRule, err error) {
+	// #nosec G202 -- whereClause is built internally from static literals; values are parameterized
 	q := `SELECT id, name, scope_type, scope_id, enabled, journal_email,
 	             recipient_filter, journal_scope, created_at, updated_at
 	        FROM journal_rules ` + whereClause +

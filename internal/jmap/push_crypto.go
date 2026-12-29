@@ -167,6 +167,7 @@ func sealAES128GCMRecord(cek, nonce, salt, keyID, payload []byte) ([]byte, error
 	var rsBuf [4]byte
 	binary.BigEndian.PutUint32(rsBuf[:], webPushRecordSize)
 	out = append(out, rsBuf[:]...)
+	// #nosec G115 -- RFC 8291 keyID length is validated <= 255
 	out = append(out, byte(len(keyID)))
 	out = append(out, keyID...)
 	out = append(out, ct...)

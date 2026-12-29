@@ -419,6 +419,7 @@ func (d *SQLDirectory) loadDynamicCandidates(domainID, orgID int64, includeShare
 		scopeCond = "d.org_id = ?"
 		scopeArg = orgID
 	}
+	// #nosec G202 -- static SQL clause assembly; values are parameterized
 	q := `
 SELECT u.username, d.domainname,
        COALESCE(dep.propval_str, ''),

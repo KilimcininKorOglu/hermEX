@@ -494,6 +494,7 @@ func rulePatchWithTags(tags *ruleNamedTags, r ewsRule, index int) (objectstore.R
 		return objectstore.RulePatch{}, opErr, false
 	}
 	name := strings.TrimSpace(r.DisplayName)
+	// #nosec G115 -- rule priority is bounded well within int32
 	seq := int32(r.Priority)
 	state := uint32(0)
 	if r.IsEnabled {

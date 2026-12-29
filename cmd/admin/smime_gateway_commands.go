@@ -40,6 +40,7 @@ func decodeSMIMEJSONArg(arg string, dst any) error {
 	raw := strings.TrimSpace(arg)
 	data := []byte(raw)
 	if after, ok := strings.CutPrefix(raw, "@"); ok {
+		// #nosec G304 -- operator CLI @file argument
 		buf, err := os.ReadFile(after)
 		if err != nil {
 			return err

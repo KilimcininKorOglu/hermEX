@@ -83,6 +83,7 @@ func (nw *ndbWriter) writeDataStream(raw []byte) uint64 {
 		end := min(off+maxDataBlockBody, len(raw))
 		bids = append(bids, nw.putBlock(raw[off:end], false))
 	}
+	// #nosec G115 -- [MS-PST] data block byte length fits in uint32
 	return nw.writeXBlockTree(bids, uint32(len(raw)))
 }
 
@@ -103,6 +104,7 @@ func (nw *ndbWriter) putXBlock(level byte, total uint32, bids []uint64) uint64 {
 	buf := make([]byte, 8+len(bids)*8)
 	buf[0] = 0x01
 	buf[1] = level
+	// #nosec G115 -- [MS-PST] XBLOCK entry count fits in uint16
 	binary.LittleEndian.PutUint16(buf[2:4], uint16(len(bids)))
 	binary.LittleEndian.PutUint32(buf[4:8], total)
 	for i, b := range bids {
@@ -128,6 +130,7 @@ func (nw *ndbWriter) writeSubnodes(entries []slEntry) uint64 {
 		siBytes = binary.LittleEndian.AppendUint64(siBytes, slBID)
 	}
 	hdr := []byte{0x02, 0x01, 0, 0, 0, 0, 0, 0}
+	// #nosec G115 -- [MS-PST] subnode entry count fits in uint16
 	binary.LittleEndian.PutUint16(hdr[2:4], uint16(len(siBytes)/16))
 	return nw.putBlock(append(hdr, siBytes...), true)
 }
@@ -136,6 +139,7 @@ func (nw *ndbWriter) putSLBlock(entries []slEntry) uint64 {
 	buf := make([]byte, 8+len(entries)*24)
 	buf[0] = 0x02
 	buf[1] = 0x00
+	// #nosec G115 -- [MS-PST] SLBLOCK entry count fits in uint16
 	binary.LittleEndian.PutUint16(buf[2:4], uint16(len(entries)))
 	for i, e := range entries {
 		off := 8 + i*24
@@ -161,10 +165,12 @@ func (nw *ndbWriter) putBlock(raw []byte, internal bool) uint64 {
 	}
 	ib := nw.allocSpan(uint64(padded))
 	tOff := len(blk) - 16
+	// #nosec G115 -- [MS-PST] PST block size is <= 8176 bytes
 	binary.LittleEndian.PutUint16(blk[tOff:tOff+2], uint16(len(raw)))
 	binary.LittleEndian.PutUint16(blk[tOff+2:tOff+4], ComputeSig(ib, bid))
 	binary.LittleEndian.PutUint32(blk[tOff+4:tOff+8], ComputeCRC(blk[:len(raw)]))
 	binary.LittleEndian.PutUint64(blk[tOff+8:tOff+16], bid)
+	// #nosec G115 -- [MS-PST] PST block size is <= 8176 bytes
 	nw.bbt = append(nw.bbt, bbtEntry{bid: bid, ib: ib, cb: uint16(len(raw)), cRef: 2})
 	nw.blocks[ib] = blk
 	return bid
@@ -302,8 +308,11 @@ func (nw *ndbWriter) buildUpperBTPages(ptype byte, children []btKeyPage) btKeyPa
 }
 
 func (nw *ndbWriter) stampBTPage(page []byte, ptype byte, cEnt, cMax, cbEnt int, level byte, key uint64) btKeyPage {
+	// #nosec G115 -- [MS-PST] BTree page counts fit in 1-byte header fields
 	page[488] = byte(cEnt)
+	// #nosec G115 -- [MS-PST] BTree page counts fit in 1-byte header fields
 	page[489] = byte(cMax)
+	// #nosec G115 -- [MS-PST] BTree page counts fit in 1-byte header fields
 	page[490] = byte(cbEnt)
 	page[491] = level
 	bid := nw.allocPageBID()
@@ -331,6 +340,7 @@ func (nw *ndbWriter) buildAMaps() map[uint64][]byte {
 		}
 		for ib, data := range nw.blocks {
 			if ib >= base && ib < base+amapCoverage {
+				// #nosec G115 -- [MS-PST] AMap slot offset fits in int
 				startSlot := int((ib - base) / 64)
 				numSlots := len(data) / 64
 				markAMapBits(page, startSlot, numSlots)
@@ -440,6 +450,7 @@ func emitSpans(w io.Writer, spans []writeSpan, fileEOF uint64) error {
 
 func writeZeroPad(w io.Writer, zero []byte, n uint64) error {
 	for n > 0 {
+		// #nosec G115 -- min with len(zero) bounds result to buffer size
 		chunk := min(int(n), len(zero))
 		if _, err := w.Write(zero[:chunk]); err != nil {
 			return err

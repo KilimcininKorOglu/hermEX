@@ -231,6 +231,7 @@ func (s *Store) listRowsByStates(states []int) (out []ediscRawRow, err error) {
 		args = append(args, st)
 	}
 	rows, err := s.objdb.Query(
+		// #nosec G202 -- static SQL clause assembly; values are parameterized
 		`SELECT message_id, COALESCE(parent_fid, 0), is_deleted, message_size
 		   FROM messages
 		  WHERE is_deleted IN (`+placeholders(len(states))+`)

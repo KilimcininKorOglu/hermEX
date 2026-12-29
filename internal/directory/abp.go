@@ -634,6 +634,7 @@ func (d *SQLDirectory) loadDynamicCandidatesForEntries(entries []GALEntry) (out 
 		args = append(args, low)
 		out[low] = DynamicCandidate{Username: low, Domain: emailDomainPart(low)}
 	}
+	// #nosec G202 -- static SQL clause assembly; values are parameterized
 	q := `SELECT LOWER(u.username), p.proptag, COALESCE(p.propval_str, '')
 	        FROM users u
 	        JOIN user_properties p ON p.user_id = u.id AND p.order_id = 1

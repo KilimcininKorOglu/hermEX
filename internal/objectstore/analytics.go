@@ -172,6 +172,7 @@ func (s *Store) loadAttachmentAggRows() (byID map[int64]*attAggRow, err error) {
 		if err := rows.Scan(&aid, &tagNum, &raw); err != nil {
 			return nil, err
 		}
+		// #nosec G115 -- SQLite stores 32-bit unsigned MAPI proptag in int64 column
 		applyAttachmentAggProp(byID, aid, mapi.PropTag(uint32(tagNum)), raw)
 	}
 	return byID, rows.Err()

@@ -149,6 +149,7 @@ func applyCMapRange(loB, hiB, dstB []byte, cmap pdfCMap) {
 		return
 	}
 	for k := lo; k <= hi; k++ {
+		// #nosec G115 -- PDF ToUnicode code point fits in Unicode rune
 		cmap[k] = string(rune(dst + (k - lo)))
 	}
 }

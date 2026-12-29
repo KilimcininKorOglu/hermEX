@@ -112,6 +112,7 @@ func parseICSImportRequest(r *http.Request) (icsImportRequest, error) {
 }
 
 func parseMultipartICSImport(r *http.Request) (icsImportRequest, error) {
+	// #nosec G120 -- boundBody middleware caps the request body via MaxBytesReader
 	if err := r.ParseMultipartForm(maxICSImportBytes); err != nil {
 		return icsImportRequest{}, fmt.Errorf("invalid multipart upload")
 	}
@@ -288,6 +289,7 @@ func incomingSeriesIsNewer(st *objectstore.Store, existingID int64, opt oxcical.
 	if err != nil {
 		return false, "open_failed"
 	}
+	// #nosec G115 -- iCalendar SEQUENCE is bounded well within int32
 	existingSeq := int32(storedSequence(st, msg.Props))
 	if ser.Sequence > existingSeq {
 		return true, ""
@@ -344,7 +346,9 @@ func (s *Server) handleExportCalendarICS(w http.ResponseWriter, r *http.Request)
 	filename := safeICSFilename(calName, id)
 	w.Header().Set("Content-Type", "text/calendar; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
+	// #nosec G705 -- iCalendar attachment download with nosniff
 	if n, err := w.Write(merged); err != nil && n == 0 {
 		logError("export-calendar-ics-write", err, nil)
 	}

@@ -43,6 +43,7 @@ func allocNamedID(list *[]mapi.PropertyName, name mapi.PropertyName, create bool
 		return 0
 	}
 	*list = append(*list, name)
+	// #nosec G115 -- named property index fits in uint16 per [MS-OXMSG]
 	return uint16(0x8000 + len(*list) - 1)
 }
 
@@ -92,9 +93,13 @@ func buildMessagePropHeader(topLevel bool, recips, atts int) []byte {
 		size = topLevelHeaderLen
 	}
 	hdr := make([]byte, size)
+	// #nosec G115 -- counts fit in uint32 header fields per [MS-OXMSG]
 	binary.LittleEndian.PutUint32(hdr[8:12], uint32(recips))
+	// #nosec G115 -- counts fit in uint32 header fields per [MS-OXMSG]
 	binary.LittleEndian.PutUint32(hdr[12:16], uint32(atts))
+	// #nosec G115 -- counts fit in uint32 header fields per [MS-OXMSG]
 	binary.LittleEndian.PutUint32(hdr[16:20], uint32(recips))
+	// #nosec G115 -- counts fit in uint32 header fields per [MS-OXMSG]
 	binary.LittleEndian.PutUint32(hdr[20:24], uint32(atts))
 	return hdr
 }
@@ -298,6 +303,7 @@ func encodeVariableProp(st *cfb.Entry, pv mapi.TaggedPropVal) []byte {
 		}
 		tag = tag.WithType(mapi.PtUnicode)
 		data = encodeUTF16LE(s)
+		// #nosec G115 -- property payload length fits in uint32 per [MS-OXMSG]
 		sizeField = uint32(len(data) + 2)
 	case mapi.PtBinary:
 		b, ok := pv.Value.([]byte)
@@ -305,6 +311,7 @@ func encodeVariableProp(st *cfb.Entry, pv mapi.TaggedPropVal) []byte {
 			return nil
 		}
 		data = b
+		// #nosec G115 -- property payload length fits in uint32 per [MS-OXMSG]
 		sizeField = uint32(len(data))
 	case mapi.PtCLSID:
 		g, ok := pv.Value.(mapi.GUID)
@@ -348,10 +355,12 @@ func encodeMultiStringProp(st *cfb.Entry, pv mapi.TaggedPropVal) []byte {
 	lenBuf := make([]byte, len(vals)*4)
 	for i := range vals {
 		b := append(encodeUTF16LE(vals[i]), 0, 0)
+		// #nosec G115 -- multi-value element length fits in uint32 per [MS-OXMSG]
 		binary.LittleEndian.PutUint32(lenBuf[i*4:i*4+4], uint32(len(b)))
 		st.AddChild(&cfb.Entry{Name: prefix + "-" + hexIdx(i), Data: b})
 	}
 	st.AddChild(&cfb.Entry{Name: prefix, Data: lenBuf})
+	// #nosec G115 -- length table size fits in uint32 per [MS-OXMSG]
 	return makeVarEntry(tag, uint32(len(lenBuf)))
 }
 
@@ -363,10 +372,12 @@ func encodeMultiBinaryProp(st *cfb.Entry, pv mapi.TaggedPropVal) []byte {
 	prefix := substgPrefix + hexTag(pv.Tag)
 	lenBuf := make([]byte, len(vals)*8)
 	for i := range vals {
+		// #nosec G115 -- multi-value binary length fits in uint32 per [MS-OXMSG]
 		binary.LittleEndian.PutUint32(lenBuf[i*8:i*8+4], uint32(len(vals[i])))
 		st.AddChild(&cfb.Entry{Name: prefix + "-" + hexIdx(i), Data: vals[i]})
 	}
 	st.AddChild(&cfb.Entry{Name: prefix, Data: lenBuf})
+	// #nosec G115 -- length table size fits in uint32 per [MS-OXMSG]
 	return makeVarEntry(pv.Tag, uint32(len(lenBuf)))
 }
 
@@ -380,6 +391,7 @@ func encodeMultiLongProp(st *cfb.Entry, pv mapi.TaggedPropVal) []byte {
 		binary.LittleEndian.PutUint32(buf[i*4:i*4+4], uint32(vals[i]))
 	}
 	st.AddChild(&cfb.Entry{Name: substgPrefix + hexTag(pv.Tag), Data: buf})
+	// #nosec G115 -- encoded property value length fits in uint32 per [MS-OXMSG]
 	return makeVarEntry(pv.Tag, uint32(len(buf)))
 }
 
@@ -427,6 +439,7 @@ func assignNameIDGUID(g mapi.GUID, idxMap map[mapi.GUID]uint32, guidBuf *[]byte)
 	if idx, ok := idxMap[g]; ok {
 		return idx
 	}
+	// #nosec G115 -- GUID stream index fits in uint32 per [MS-OXMSG]
 	idx := uint32(len(*guidBuf)/16 + 3)
 	gb := guidBytes(g)
 	*guidBuf = append(*guidBuf, gb[:]...)
@@ -437,12 +450,15 @@ func assignNameIDGUID(g mapi.GUID, idxMap map[mapi.GUID]uint32, guidBuf *[]byte)
 func encodeNameIDEntry(n mapi.PropertyName, propIdx int, gIdx uint32, strBuf *[]byte) (entry [8]byte, crcOrID, kindBit uint32) {
 	if n.Kind == mapi.MnidID {
 		binary.LittleEndian.PutUint32(entry[0:4], n.LID)
+		// #nosec G115 -- named property index fits in uint16/uint32 per [MS-OXMSG]
 		binary.LittleEndian.PutUint32(entry[4:8], (uint32(propIdx)<<16)|(gIdx<<1))
 		return entry, n.LID, 0
 	}
+	// #nosec G115 -- string stream offset fits in uint32 per [MS-OXMSG]
 	strOff := uint32(len(*strBuf))
 	nameBytes := encodeUTF16LE(strings.TrimSpace(n.Name))
 	var lenHdr [4]byte
+	// #nosec G115 -- named property UTF-16LE name length fits in uint32 per [MS-OXMSG]
 	binary.LittleEndian.PutUint32(lenHdr[:], uint32(len(nameBytes)))
 	*strBuf = append(*strBuf, lenHdr[:]...)
 	*strBuf = append(*strBuf, nameBytes...)
@@ -450,6 +466,7 @@ func encodeNameIDEntry(n mapi.PropertyName, propIdx int, gIdx uint32, strBuf *[]
 		*strBuf = append(*strBuf, make([]byte, 4-rem)...)
 	}
 	binary.LittleEndian.PutUint32(entry[0:4], strOff)
+	// #nosec G115 -- named property index fits in uint16/uint32 per [MS-OXMSG]
 	binary.LittleEndian.PutUint32(entry[4:8], (uint32(propIdx)<<16)|(gIdx<<1)|1)
 	return entry, namedStreamCRC(n.GUID, n.Name), 1
 }

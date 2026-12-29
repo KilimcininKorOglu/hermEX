@@ -398,6 +398,7 @@ func declDiffExitCode(hasDrift, detailed bool) int {
 }
 
 func loadAndValidateDeclManifest(filePath, formatHint string, allowEnvSecrets bool) ([]byte, gitops.Manifest, string, error) {
+	// #nosec G304 -- operator CLI manifest file argument
 	f, err := os.Open(filePath)
 	if err != nil {
 		return nil, gitops.Manifest{}, "", err

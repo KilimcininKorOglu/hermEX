@@ -645,6 +645,7 @@ func (d *SQLDirectory) CountRecentLogEvents(ctx context.Context, events []string
 	for _, ev := range events {
 		args = append(args, ev)
 	}
+	// #nosec G201 -- placeholders is a list of "?" matching len(events)
 	query := fmt.Sprintf(`SELECT COUNT(*) FROM system_logs WHERE occurred_at_ns >= ? AND event IN (%s)`, placeholders)
 	var count int64
 	if err := d.db.QueryRowContext(ctx, query, args...).Scan(&count); err != nil {

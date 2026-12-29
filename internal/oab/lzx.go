@@ -60,6 +60,7 @@ func UnwrapLZX(compressed []byte) ([]byte, error) {
 		out = append(out, blk...)
 		off = nextOff
 	}
+	// #nosec G115 -- LZX output buffer is capped well below uint32 max
 	if uint32(len(out)) != targetSize {
 		return nil, fmt.Errorf("oab: lzx decoded %d bytes, header expects %d", len(out), targetSize)
 	}

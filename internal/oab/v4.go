@@ -457,10 +457,13 @@ func appendV4Uint32(dst []byte, v uint32) []byte {
 	case v <= 0xFF:
 		return append(dst, 0x81, byte(v))
 	case v <= 0xFFFF:
+		// #nosec G115 -- [MS-OXOAB] 2-byte little-endian count encoding
 		return append(dst, 0x82, byte(v), byte(v>>8))
 	case v <= 0xFFFFFF:
+		// #nosec G115 -- [MS-OXOAB] 3-byte little-endian count encoding
 		return append(dst, 0x83, byte(v), byte(v>>8), byte(v>>16))
 	default:
+		// #nosec G115 -- [MS-OXOAB] 4-byte little-endian count encoding
 		return append(dst, 0x84, byte(v), byte(v>>8), byte(v>>16), byte(v>>24))
 	}
 }

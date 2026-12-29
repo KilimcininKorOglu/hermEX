@@ -26,6 +26,7 @@ var supportedIMAPComparators = []string{
 
 // turkishResponses maps common server status response suffixes to Turkish
 // (RFC 5255 section 3). Leading [RESP-CODE] tokens are preserved verbatim.
+// #nosec G101 -- localized IMAP status strings, not credentials
 var turkishResponses = map[string]string{
 	"CAPABILITY completed":                         "CAPABILITY tamamlandı",
 	"NOOP completed":                               "NOOP tamamlandı",

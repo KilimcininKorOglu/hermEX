@@ -464,6 +464,7 @@ func (d *SQLDirectory) ListCentralSignatureTemplatesForScopes(all bool, orgIDs, 
 		return []CentralSignatureTemplate{}, nil
 	}
 	rows, err := d.db.Query(
+		// #nosec G202 -- selectCentralSigCols and where use static SQL literals; values are parameterized
 		`SELECT `+selectCentralSigCols+` FROM central_signature_templates WHERE `+where+` ORDER BY priority ASC, id ASC`,
 		args...,
 	)
@@ -604,6 +605,7 @@ func (d *SQLDirectory) ListCampaignBannersForScopes(all bool, orgIDs, domIDs []i
 		return []CampaignBanner{}, nil
 	}
 	rows, err := d.db.Query(
+		// #nosec G202 -- selectCampaignBannerCols and where use static SQL literals; values are parameterized
 		`SELECT `+selectCampaignBannerCols+` FROM campaign_banners WHERE `+where+` ORDER BY priority ASC, id ASC`,
 		args...,
 	)

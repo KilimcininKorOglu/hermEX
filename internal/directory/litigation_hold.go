@@ -453,7 +453,7 @@ func (d *SQLDirectory) resolveHoldUser(targetID int64, label string) (resolvedHo
 func (d *SQLDirectory) resolveHoldNamedRow(table, col, kind string, targetID int64, label string) (resolvedHoldTarget, error) {
 	if targetID > 0 {
 		var name string
-		// #nosec G201 -- table and col come from an internal two-case switch
+		// #nosec G201 G202 -- table and col come from an internal two-case switch
 		err := d.db.QueryRow("SELECT "+col+" FROM "+table+" WHERE id = ?", targetID).Scan(&name)
 		if errors.Is(err, sql.ErrNoRows) {
 			return resolvedHoldTarget{}, fmt.Errorf("directory: %s %d not found", kind, targetID)
@@ -462,7 +462,7 @@ func (d *SQLDirectory) resolveHoldNamedRow(table, col, kind string, targetID int
 	}
 	var id int64
 	var name string
-	// #nosec G201 -- table and col come from an internal two-case switch
+	// #nosec G201 G202 -- table and col come from an internal two-case switch
 	err := d.db.QueryRow("SELECT id, "+col+" FROM "+table+" WHERE "+col+" = ?", label).Scan(&id, &name)
 	if errors.Is(err, sql.ErrNoRows) {
 		return resolvedHoldTarget{}, fmt.Errorf("directory: %s %q not found", kind, label)

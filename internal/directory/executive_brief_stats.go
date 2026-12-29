@@ -100,6 +100,7 @@ func (d *SQLDirectory) queryBriefTraceTotals(domainIDs []int64, startUnix, endUn
 	args = append(args, idArgs...)
 	args = append(args, idArgs...)
 	args = append(args, startUnix, endUnix)
+	// #nosec G202 -- ph is a list of "?" placeholders matching domainIDs
 	row := d.db.QueryRow(
 		`SELECT
 			COUNT(*),
@@ -116,21 +117,25 @@ func (d *SQLDirectory) queryBriefTraceTotals(domainIDs []int64, startUnix, endUn
 func (d *SQLDirectory) queryBriefThreatTotals(domainIDs []int64, startUnix, endUnix int64, m *BriefMetrics) error {
 	ph, idArgs := buildIDPlaceholders(domainIDs)
 	args := append(append([]any(nil), idArgs...), startUnix, endUnix)
+	// #nosec G202 -- ph is a list of "?" placeholders matching domainIDs
 	if err := d.db.QueryRow(
 		`SELECT COUNT(*) FROM av_quarantine WHERE domain_id IN (`+ph+`) AND created_at >= ? AND created_at < ?`, args...,
 	).Scan(&m.AVQuarantined); err != nil {
 		return err
 	}
+	// #nosec G202 -- ph is a list of "?" placeholders matching domainIDs
 	if err := d.db.QueryRow(
 		`SELECT COUNT(*) FROM antibec_events WHERE domain_id IN (`+ph+`) AND occurred_at >= ? AND occurred_at < ?`, args...,
 	).Scan(&m.AntiBECEvents); err != nil {
 		return err
 	}
+	// #nosec G202 -- ph is a list of "?" placeholders matching domainIDs
 	if err := d.db.QueryRow(
 		`SELECT COUNT(*) FROM zap_job_items WHERE domain_id IN (`+ph+`) AND processed_at >= ? AND processed_at < ? AND status IN ('quarantined','soft_deleted','remediated')`, args...,
 	).Scan(&m.ZAPRemediated); err != nil {
 		return err
 	}
+	// #nosec G202 -- ph is a list of "?" placeholders matching domainIDs
 	return d.db.QueryRow(
 		`SELECT COUNT(*) FROM phishing_reports WHERE domain_id IN (`+ph+`) AND created_at >= ? AND created_at < ?`, args...,
 	).Scan(&m.PhishingReports)
@@ -139,6 +144,7 @@ func (d *SQLDirectory) queryBriefThreatTotals(domainIDs []int64, startUnix, endU
 func (d *SQLDirectory) queryBriefDLPTotals(domainIDs []int64, startUnix, endUnix int64, m *BriefMetrics) error {
 	ph, idArgs := buildIDPlaceholders(domainIDs)
 	args := append(append([]any(nil), idArgs...), startUnix, endUnix)
+	// #nosec G202 -- ph is a list of "?" placeholders matching domainIDs
 	row := d.db.QueryRow(
 		`SELECT
 			COALESCE(SUM(CASE WHEN action = 'block' THEN 1 ELSE 0 END), 0),
@@ -181,6 +187,7 @@ func (d *SQLDirectory) queryBriefTopTargets(domainIDs []int64, startUnix, endUni
 func (d *SQLDirectory) collectSpamTargets(domainIDs []int64, startUnix, endUnix int64, add func(string, func(*BriefTargetStat, int), int)) (err error) {
 	ph, idArgs := buildIDPlaceholders(domainIDs)
 	args := append(append([]any(nil), idArgs...), startUnix, endUnix)
+	// #nosec G202 -- ph is a list of "?" placeholders matching domainIDs
 	rows, err := d.db.Query(
 		`SELECT LOWER(recipient), COUNT(*) FROM message_traces
 		 WHERE recipient_domain_id IN (`+ph+`) AND started_at >= ? AND started_at < ?
@@ -205,6 +212,7 @@ func (d *SQLDirectory) collectSpamTargets(domainIDs []int64, startUnix, endUnix 
 func (d *SQLDirectory) collectAntiBECTargets(domainIDs []int64, startUnix, endUnix int64, add func(string, func(*BriefTargetStat, int), int)) (err error) {
 	ph, idArgs := buildIDPlaceholders(domainIDs)
 	args := append(append([]any(nil), idArgs...), startUnix, endUnix)
+	// #nosec G202 -- ph is a list of "?" placeholders matching domainIDs
 	rows, err := d.db.Query(
 		`SELECT LOWER(recipient), COUNT(*) FROM antibec_events
 		 WHERE domain_id IN (`+ph+`) AND occurred_at >= ? AND occurred_at < ? AND recipient <> ''
@@ -228,6 +236,7 @@ func (d *SQLDirectory) collectAntiBECTargets(domainIDs []int64, startUnix, endUn
 func (d *SQLDirectory) collectZAPTargets(domainIDs []int64, startUnix, endUnix int64, add func(string, func(*BriefTargetStat, int), int)) (err error) {
 	ph, idArgs := buildIDPlaceholders(domainIDs)
 	args := append(append([]any(nil), idArgs...), startUnix, endUnix)
+	// #nosec G202 -- ph is a list of "?" placeholders matching domainIDs
 	rows, err := d.db.Query(
 		`SELECT LOWER(mailbox), COUNT(*) FROM zap_job_items
 		 WHERE domain_id IN (`+ph+`) AND processed_at >= ? AND processed_at < ?
@@ -327,6 +336,7 @@ func (d *SQLDirectory) queryBriefAuthTraffic(domainIDs []int64, startUnix, endUn
 
 func (d *SQLDirectory) seedBriefDomainList(domainIDs []int64, byID map[int64]*BriefDomainAuthTraffic) (err error) {
 	ph, args := buildIDPlaceholders(domainIDs)
+	// #nosec G202 -- ph is a list of "?" placeholders matching domainIDs
 	rows, err := d.db.Query(
 		`SELECT d.id, d.domainname, COALESCE((
 		   SELECT k.selector FROM dkim_keys k
@@ -367,6 +377,7 @@ func (d *SQLDirectory) hasBIMIRootCA() (bool, error) {
 func (d *SQLDirectory) fillBriefDMARCTraffic(domainIDs []int64, startUnix, endUnix int64, byID map[int64]*BriefDomainAuthTraffic) (err error) {
 	ph, idArgs := buildIDPlaceholders(domainIDs)
 	args := append(append([]any(nil), idArgs...), startUnix, endUnix)
+	// #nosec G202 -- ph is a list of "?" placeholders matching domainIDs
 	rows, err := d.db.Query(
 		`SELECT p.domain_id,
 			COALESCE(SUM(r.msg_count), 0),
@@ -400,6 +411,7 @@ func (d *SQLDirectory) fillBriefDMARCTraffic(domainIDs []int64, startUnix, endUn
 func (d *SQLDirectory) fillBriefTLSTraffic(domainIDs []int64, startUnix, endUnix int64, byID map[int64]*BriefDomainAuthTraffic) (err error) {
 	ph, idArgs := buildIDPlaceholders(domainIDs)
 	args := append(append([]any(nil), idArgs...), startUnix, endUnix)
+	// #nosec G202 -- ph is a list of "?" placeholders matching domainIDs
 	rows, err := d.db.Query(
 		`SELECT p.domain_id, COALESCE(SUM(t.success_count), 0), COALESCE(SUM(t.failure_count), 0)
 		 FROM tlsrpt_report_policies t

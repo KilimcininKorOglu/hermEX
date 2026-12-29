@@ -301,6 +301,7 @@ func predecessorChangeList(replica mapi.GUID, cn uint64) ([]byte, error) {
 // insertProps writes a property bag into an object's _properties table within a
 // transaction. table and idCol are internal constants, never caller input.
 func insertProps(tx *sql.Tx, table, idCol string, id int64, props mapi.PropertyValues) (err error) {
+	// #nosec G201 -- table and idCol are internal constants, never caller input
 	stmt, err := tx.Prepare(fmt.Sprintf(
 		`INSERT INTO %s (%s, proptag, propval) VALUES (?, ?, ?)`, table, idCol))
 	if err != nil {

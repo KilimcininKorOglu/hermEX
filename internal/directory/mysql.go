@@ -600,6 +600,7 @@ func (d *SQLDirectory) MaildirsByHomeserver(nodeID int) (out []string, err error
 }
 
 func (d *SQLDirectory) maildirsFiltered(extraWhere string, extraArgs []any) (out []string, err error) {
+	// #nosec G202 -- extraWhere is supplied internally as a static literal
 	q := `
 SELECT DISTINCT u.maildir
   FROM users u JOIN domains d ON u.domain_id = d.id
@@ -653,6 +654,7 @@ func (d *SQLDirectory) MailboxOwnersByHomeserver(nodeID int) (out []MailboxOwner
 }
 
 func (d *SQLDirectory) mailboxOwnersFiltered(extraWhere string, extraArgs []any) (out []MailboxOwner, err error) {
+	// #nosec G202 -- extraWhere is supplied internally as a static literal
 	q := `
 SELECT u.username, u.maildir
   FROM users u JOIN domains d ON u.domain_id = d.id
@@ -756,6 +758,7 @@ func (d *SQLDirectory) ResolveDisplayNames(addresses []string) (out map[string]s
 		placeholders[i] = "?"
 		args = append(args, keys[i])
 	}
+	// #nosec G202 -- static SQL clause assembly; values are parameterized
 	q := `SELECT u.username, dn.propval_str
   FROM users u
   LEFT JOIN user_properties dn ON dn.user_id = u.id AND dn.proptag = ? AND dn.order_id = 1
@@ -1077,6 +1080,7 @@ func (d *SQLDirectory) ListUsersByHomeserver(nodeID int) (out []UserInfo, err er
 }
 
 func (d *SQLDirectory) listUsersFiltered(where string, args ...any) (out []UserInfo, err error) {
+	// #nosec G202 -- where is supplied internally as a static literal
 	q := `SELECT id, username, domain_id, address_status, homeserver, externid IS NOT NULL, ldap_hidden FROM users ` + where + ` ORDER BY username`
 	rows, err := d.db.Query(q, args...)
 	if err != nil {

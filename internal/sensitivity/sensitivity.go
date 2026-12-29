@@ -310,6 +310,7 @@ func SetItemLabel(st *objectstore.Store, itemID int64, lbl directory.Sensitivity
 	props.Set(mapi.MakeTag(ids[0], mapi.PtUnicode), strings.ToLower(strings.TrimSpace(lbl.LabelUUID)))
 	props.Set(mapi.MakeTag(ids[1], mapi.PtUnicode), strings.TrimSpace(lbl.Name))
 	props.Set(mapi.MakeTag(ids[2], mapi.PtUnicode), strconv.Itoa(lbl.Level))
+	// #nosec G115 -- MAPI sensitivity enum is in [0, 3]
 	props.Set(mapi.PrSensitivity, int32(lbl.MAPISensitivity))
 	return st.ModifyMessageProperties(itemID, props)
 }

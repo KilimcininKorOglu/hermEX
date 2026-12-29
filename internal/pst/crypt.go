@@ -119,6 +119,7 @@ func EncodeBlock(method byte, bid uint64, data []byte) {
 	case CryptMethodPermute:
 		cryptTable(mpbbCrypt[0:256], data)
 	case CryptMethodCyclic:
+		// #nosec G115 -- [MS-PST] cyclic cipher seeds with low 32 bits of BID
 		cryptCyclic(uint32(bid), data)
 	}
 }
@@ -129,6 +130,7 @@ func DecodeBlock(method byte, bid uint64, data []byte) {
 	case CryptMethodPermute:
 		cryptTable(mpbbCrypt[512:768], data)
 	case CryptMethodCyclic:
+		// #nosec G115 -- [MS-PST] cyclic cipher seeds with low 32 bits of BID
 		cryptCyclic(uint32(bid), data)
 	}
 }
@@ -143,14 +145,17 @@ func cryptCyclic(dwKey uint32, data []byte) {
 	mpR := mpbbCrypt[0:256]
 	mpS := mpbbCrypt[256:512]
 	mpI := mpbbCrypt[512:768]
+	// #nosec G115 -- [MS-PST] cyclic cipher XOR folds uint32 key into uint16
 	w := uint16(dwKey ^ (dwKey >> 16))
 	for i, b := range data {
+		// #nosec G115 -- [MS-PST] cyclic cipher uses low byte of folded key
 		b += byte(w)
 		b = mpR[b]
 		b += byte(w >> 8)
 		b = mpS[b]
 		b -= byte(w >> 8)
 		b = mpI[b]
+		// #nosec G115 -- [MS-PST] cyclic cipher uses low byte of folded key
 		b -= byte(w)
 		data[i] = b
 		w++

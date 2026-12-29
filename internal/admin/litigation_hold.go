@@ -327,6 +327,7 @@ func (s *Server) handleExportHeldItem(w http.ResponseWriter, r *http.Request) {
 	s.recordMailboxExportAudit(r, claimsOf(r).Login, email, storeName, mid)
 	w.Header().Set("Content-Type", "message/rfc822")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="held-item-%d.eml"`, mid))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	writeRawBytes(w, raw)
 }
 
@@ -746,6 +747,7 @@ func (s *Server) writeUIHeldItemEML(w http.ResponseWriter, r *http.Request, cl c
 	s.recordMailboxExportAudit(r, cl.Login, email, storeName, mid)
 	w.Header().Set("Content-Type", "message/rfc822")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="held-item-%d.eml"`, mid))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	writeRawBytes(w, raw)
 }
 
@@ -809,6 +811,7 @@ func formatHoldTime(t time.Time) string {
 }
 
 func writeRawBytes(w http.ResponseWriter, raw []byte) {
+	// #nosec G705 -- callers write RFC 822 attachment downloads with nosniff
 	if written, err := w.Write(raw); err != nil && written >= 0 {
 		return
 	}

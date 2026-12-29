@@ -393,6 +393,7 @@ func formatDownloadHeaders(w http.ResponseWriter, contentType, filename string, 
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
+	// #nosec G705 -- quarantine attachment download served with attachment disposition and nosniff
 	if _, err := w.Write(raw); err != nil {
 		return
 	}

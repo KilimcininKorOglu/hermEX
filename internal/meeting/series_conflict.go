@@ -154,10 +154,12 @@ func partialDecision(report *SeriesConflictReport, cfg objectstore.MeetingConfig
 		report.DeclinedReason = "all_occurrences_conflict"
 		return ResponseDeclined, false
 	}
+	// #nosec G115 -- conflict count is bounded by expanded occurrences well within int32
 	if cfg.MaxConflictInstances > 0 && int32(report.ConflictCount) > cfg.MaxConflictInstances {
 		report.DeclinedReason = "max_conflict_instances_exceeded"
 		return ResponseDeclined, false
 	}
+	// #nosec G115 -- conflict percent is in [0, 100]
 	if cfg.MaxConflictPercent > 0 && int32(report.ConflictPercent) > cfg.MaxConflictPercent {
 		report.DeclinedReason = "max_conflict_percent_exceeded"
 		return ResponseDeclined, false
