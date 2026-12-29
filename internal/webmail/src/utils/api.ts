@@ -1228,6 +1228,22 @@ export interface CalendarSubscription {
   eventCount: number
 }
 
+export interface HolidayPack {
+  code: string
+  name: string
+  nativeName: string
+  timezone: string
+  color: string
+  defaultColor: string
+  source: 'builtin' | 'custom'
+  subscribed: boolean
+  isDefault: boolean
+  hasOverride: boolean
+  eventCount: number
+  caldavPath: string
+  icsUrl: string
+}
+
 export interface CalendarPublicLink {
   id: number
   calendarId: string
@@ -4722,6 +4738,22 @@ class API {
 
   async syncCalendarSubscription(id: number): Promise<CalendarSubscription> {
     return this.post(`/calendar/subscriptions/${id}/sync`, {})
+  }
+
+  async listHolidayPacks(): Promise<{ packs?: HolidayPack[] }> {
+    return this.get('/calendar/holidays/packs')
+  }
+
+  async setHolidaySubscription(input: {
+    code: string
+    enabled: boolean
+    color?: string
+  }): Promise<HolidayPack> {
+    return this.put('/calendar/holidays/subscriptions', input)
+  }
+
+  holidayPackICSUrl(code: string): string {
+    return `/api/v1/calendar/holidays/packs/${encodeURIComponent(code)}/ics`
   }
 
   async listCalendarPublicLinks(): Promise<{

@@ -26,6 +26,7 @@ import (
 	"hermex/internal/activesync"
 	"hermex/internal/directory"
 	"hermex/internal/easpolicy"
+	"hermex/internal/holidays"
 	"hermex/internal/objectstore"
 	"hermex/internal/oxcfg"
 	"hermex/internal/ruleconv"
@@ -127,6 +128,9 @@ type fakeDir struct {
 	mailMergeJobs            []directory.MailMergeJob
 	calendarSubscriptions    []directory.CalendarSubscription
 	calendarPublicLinks      []directory.CalendarPublicLink
+	holidayPacks             []holidays.Pack
+	holidayEvents            map[string][]holidays.Event
+	domainHolidays           map[int64][]directory.DomainHolidayPack
 	maildirs                 []string
 	ldapHidden               map[string]bool
 	verdicts                 []directory.SpamVerdict
@@ -6576,6 +6580,181 @@ func (f *fakeDir) DeleteCalendarPublicLink(id int64, userEmail string) (bool, er
 		}
 	}
 	return false, nil
+}
+
+func (f *fakeDir) ensureHolidaySeed() {
+	if f.holidayPacks != nil {
+		return
+	}
+	f.holidayPacks = holidays.BuiltinPacks()
+	f.holidayEvents = map[string][]holidays.Event{}
+	for i := range f.holidayPacks {
+		code := f.holidayPacks[i].Code
+		if evs, ok := holidays.BuiltinEvents(code, holidays.BuiltinStartYear, holidays.BuiltinEndYear); ok {
+			f.holidayEvents[code] = evs
+		}
+	}
+	if f.domainHolidays == nil {
+		f.domainHolidays = map[int64][]directory.DomainHolidayPack{}
+	}
+}
+
+func (f *fakeDir) ListHolidayPacks(enabledOnly bool) ([]holidays.Pack, error) {
+	if err := f.readErrs["ListHolidayPacks"]; err != nil {
+		return nil, err
+	}
+	f.ensureHolidaySeed()
+	out := make([]holidays.Pack, 0, len(f.holidayPacks))
+	for i := range f.holidayPacks {
+		if !enabledOnly || f.holidayPacks[i].Enabled {
+			out = append(out, f.holidayPacks[i])
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeDir) GetHolidayPack(code string) (holidays.Pack, bool, error) {
+	norm, err := holidays.NormalizeCode(code)
+	if err != nil {
+		return holidays.Pack{}, false, err
+	}
+	f.ensureHolidaySeed()
+	for i := range f.holidayPacks {
+		if f.holidayPacks[i].Code == norm {
+			return f.holidayPacks[i], true, nil
+		}
+	}
+	return holidays.Pack{}, false, nil
+}
+
+func (f *fakeDir) UpdateHolidayPack(code string, upd directory.HolidayPackUpdate) (holidays.Pack, bool, error) {
+	norm, err := holidays.NormalizeCode(code)
+	if err != nil {
+		return holidays.Pack{}, false, err
+	}
+	f.ensureHolidaySeed()
+	for i := range f.holidayPacks {
+		if f.holidayPacks[i].Code != norm {
+			continue
+		}
+		p := &f.holidayPacks[i]
+		if s := strings.TrimSpace(upd.Name); s != "" {
+			p.Name = s
+		}
+		if upd.NativeName != "" {
+			p.NativeName = strings.TrimSpace(upd.NativeName)
+		}
+		if s := strings.TrimSpace(upd.Timezone); s != "" {
+			p.Timezone = s
+		}
+		if s := strings.TrimSpace(upd.DefaultColor); s != "" {
+			p.DefaultColor = holidays.NormalizeHexColor(s, p.DefaultColor)
+		}
+		if upd.Enabled != nil {
+			p.Enabled = *upd.Enabled
+		}
+		p.Version++
+		return *p, true, nil
+	}
+	return holidays.Pack{}, false, nil
+}
+
+func (f *fakeDir) ImportHolidayPack(meta holidays.Pack, evs []holidays.Event) (holidays.Pack, error) {
+	norm, err := holidays.NormalizeCode(meta.Code)
+	if err != nil {
+		return holidays.Pack{}, err
+	}
+	if len(evs) == 0 {
+		return holidays.Pack{}, holidays.ErrEmptyICS
+	}
+	f.ensureHolidaySeed()
+	tz := strings.TrimSpace(meta.Timezone)
+	if tz == "" {
+		tz = "UTC"
+	}
+	color := holidays.NormalizeHexColor(meta.DefaultColor, "#10b981")
+	p := holidays.Pack{
+		Code: norm, Name: strings.TrimSpace(meta.Name), NativeName: strings.TrimSpace(meta.NativeName),
+		Timezone: tz, DefaultColor: color, Source: holidays.SourceCustom, Enabled: true, Version: 1, EventCount: len(evs),
+	}
+	for i := range f.holidayPacks {
+		if f.holidayPacks[i].Code == norm {
+			p.Version = f.holidayPacks[i].Version + 1
+			p.Enabled = f.holidayPacks[i].Enabled
+			f.holidayPacks[i] = p
+			f.holidayEvents[norm] = evs
+			return p, nil
+		}
+	}
+	f.holidayPacks = append(f.holidayPacks, p)
+	f.holidayEvents[norm] = evs
+	return p, nil
+}
+
+func (f *fakeDir) DeleteHolidayPack(code string) (bool, error) {
+	norm, err := holidays.NormalizeCode(code)
+	if err != nil {
+		return false, err
+	}
+	f.ensureHolidaySeed()
+	for i := range f.holidayPacks {
+		if f.holidayPacks[i].Code != norm {
+			continue
+		}
+		if f.holidayPacks[i].Source == holidays.SourceBuiltin {
+			return false, directory.ErrHolidayPackBuiltin
+		}
+		f.holidayPacks = append(f.holidayPacks[:i], f.holidayPacks[i+1:]...)
+		delete(f.holidayEvents, norm)
+		return true, nil
+	}
+	return false, nil
+}
+
+func (f *fakeDir) ListHolidayPackEvents(code, startDate, endDate string) ([]holidays.Event, error) {
+	norm, err := holidays.NormalizeCode(code)
+	if err != nil {
+		return nil, err
+	}
+	f.ensureHolidaySeed()
+	evs := f.holidayEvents[norm]
+	out := make([]holidays.Event, 0, len(evs))
+	for i := range evs {
+		if startDate != "" && endDate != "" && (evs[i].EndDate <= startDate || evs[i].StartDate >= endDate) {
+			continue
+		}
+		out = append(out, evs[i])
+	}
+	return out, nil
+}
+
+func (f *fakeDir) ListDomainHolidayPacks(domainID int64) ([]directory.DomainHolidayPack, error) {
+	if err := f.readErrs["ListDomainHolidayPacks"]; err != nil {
+		return nil, err
+	}
+	f.ensureHolidaySeed()
+	items := f.domainHolidays[domainID]
+	if items == nil {
+		return []directory.DomainHolidayPack{}, nil
+	}
+	return append([]directory.DomainHolidayPack(nil), items...), nil
+}
+
+func (f *fakeDir) SetDomainHolidayPacks(domainID int64, items []directory.DomainHolidayPack) error {
+	f.ensureHolidaySeed()
+	clean := make([]directory.DomainHolidayPack, 0, len(items))
+	for i := range items {
+		norm, err := holidays.NormalizeCode(items[i].PackCode)
+		if err != nil {
+			return err
+		}
+		if _, found, err := f.GetHolidayPack(norm); err != nil || !found {
+			return fmt.Errorf("unknown holiday pack %q", norm)
+		}
+		clean = append(clean, directory.DomainHolidayPack{DomainID: domainID, PackCode: norm, Color: items[i].Color})
+	}
+	f.domainHolidays[domainID] = clean
+	return nil
 }
 
 func (f *fakeDir) GetIRMSettings() (directory.IRMSettings, bool, error) {

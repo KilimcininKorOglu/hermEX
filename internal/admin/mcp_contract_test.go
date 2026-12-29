@@ -203,6 +203,13 @@ func truncateDirtyContractTables(t *testing.T, db *sql.DB) {
 			mustExec(t, db, "DELETE FROM `"+tbl+"` WHERE is_builtin = 0")
 			continue
 		}
+		if tbl == "holiday_packs" {
+			mustExec(t, db, "DELETE FROM `holiday_packs` WHERE source <> 'builtin'")
+			continue
+		}
+		if tbl == "holiday_pack_events" {
+			continue
+		}
 		mustExec(t, db, "TRUNCATE TABLE `"+tbl+"`")
 	}
 	mustExec(t, db, "SET FOREIGN_KEY_CHECKS=1")
@@ -3099,6 +3106,31 @@ func (e *contractEnv) runCalendarToolContracts() {
 		e.t.Fatalf("list_calendar_public_links token exposure mismatch: %s", linksRaw)
 	}
 	e.callOK("revoke_calendar_public_link", map[string]any{"id": link.ID})
+	e.runHolidayToolContracts()
+}
+
+func (e *contractEnv) runHolidayToolContracts() {
+	e.t.Helper()
+	packsRaw := e.callOK("list_holiday_packs", map[string]any{"enabled_only": true})
+	if !strings.Contains(packsRaw, `"TR"`) {
+		e.t.Fatalf("list_holiday_packs missing TR: %s", packsRaw)
+	}
+	expRaw := e.callOK("export_holiday_pack_ics", map[string]any{"code": "TR"})
+	if !strings.Contains(expRaw, "TRANSP:TRANSPARENT") {
+		e.t.Fatalf("export_holiday_pack_ics missing TRANSP:TRANSPARENT: %s", expRaw)
+	}
+	sampleICS := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:mcp-hol@contract\r\nDTSTART;VALUE=DATE:20260707\r\nDTEND;VALUE=DATE:20260708\r\nSUMMARY:MCP Holiday\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+	e.callOK("import_holiday_pack", map[string]any{"code": "ZZ-MCP", "name": "MCP Custom", "ics": sampleICS})
+	disable := false
+	e.callOK("set_holiday_pack_status", map[string]any{"code": "ZZ-MCP", "enabled": disable})
+	e.callOK("set_domain_holiday_packs", map[string]any{"domain_id": e.dom1ID, "codes": []string{"TR"}})
+	domRaw := e.callOK("show_domain_holiday_packs", map[string]any{"domain_id": e.dom1ID})
+	if !strings.Contains(domRaw, `"TR"`) {
+		e.t.Fatalf("show_domain_holiday_packs missing TR: %s", domRaw)
+	}
+	callMustFail(e.t, e.sess, "delete_holiday_pack", map[string]any{"code": "TR"})
+	e.callOK("delete_holiday_pack", map[string]any{"code": "ZZ-MCP"})
+	e.callOK("set_domain_holiday_packs", map[string]any{"domain_id": e.dom1ID, "codes": []string{}})
 }
 
 func (e *contractEnv) runUnsubscribeToolContracts() {

@@ -3,9 +3,45 @@ package admin
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+type mcpHolidayPackListIn struct {
+	EnabledOnly bool `json:"enabled_only,omitempty" jsonschema:"List only enabled holiday packs"`
+}
+
+type mcpHolidayPackCodeIn struct {
+	Code string `json:"code" jsonschema:"Country or regional holiday pack code (e.g. TR, US, DE-BY)"`
+}
+
+type mcpHolidayPackUpdateIn struct {
+	Code         string `json:"code" jsonschema:"Country or regional holiday pack code"`
+	Name         string `json:"name,omitempty" jsonschema:"Updated display name"`
+	NativeName   string `json:"native_name,omitempty" jsonschema:"Updated local/native display name"`
+	Timezone     string `json:"timezone,omitempty" jsonschema:"IANA timezone identifier"`
+	DefaultColor string `json:"default_color,omitempty" jsonschema:"Default hex color (#rrggbb)"`
+	Enabled      *bool  `json:"enabled,omitempty" jsonschema:"Enable or disable the holiday pack"`
+}
+
+type mcpHolidayPackImportIn struct {
+	Code         string `json:"code" jsonschema:"Country or regional holiday pack code (2..16 chars, A-Z/0-9/-)"`
+	Name         string `json:"name" jsonschema:"Calendar display name"`
+	NativeName   string `json:"native_name,omitempty" jsonschema:"Optional native display name"`
+	Timezone     string `json:"timezone,omitempty" jsonschema:"Optional IANA timezone (default UTC)"`
+	DefaultColor string `json:"default_color,omitempty" jsonschema:"Optional hex color (#rrggbb)"`
+	ICS          string `json:"ics" jsonschema:"RFC 5545 VCALENDAR .ics payload"`
+}
+
+type mcpHolidayDomainIDIn struct {
+	DomainID int64 `json:"domain_id" jsonschema:"Target domain ID"`
+}
+
+type mcpDomainHolidaySetIn struct {
+	DomainID int64    `json:"domain_id" jsonschema:"Target domain ID"`
+	Codes    []string `json:"codes" jsonschema:"Default holiday pack codes for the domain (empty array clears defaults)"`
+}
 
 type mcpCalendarSharingSettingsIn struct {
 	SubscriptionsEnabled       *bool   `json:"subscriptions_enabled,omitempty" jsonschema:"Allow users to subscribe to external webcal/ICS feeds"`
@@ -62,4 +98,75 @@ func (s *Server) registerCalendarMCPTools(srv *mcp.Server, sess mcpSession) {
 			}
 			return http.MethodDelete, fmt.Sprintf("/admin/calendar/public-links/%d", in.ID), nil, nil
 		})
+	s.registerHolidayMCPTools(srv, sess)
+}
+
+func (s *Server) registerHolidayMCPTools(srv *mcp.Server, sess mcpSession) {
+	apiCallTool(s, srv, sess, tierDomainRead, false, "list_holiday_packs", "List built-in and custom country public holiday packs",
+		func(in mcpHolidayPackListIn) (string, string, any, error) {
+			path := "/admin/holiday-packs"
+			if in.EnabledOnly {
+				path += "?enabled=1"
+			}
+			return http.MethodGet, path, nil, nil
+		})
+	apiCallTool(s, srv, sess, tierSystemWrite, true, "set_holiday_pack_status", "Enable, disable, or update metadata for a public holiday pack",
+		func(in mcpHolidayPackUpdateIn) (string, string, any, error) {
+			if in.Code == "" {
+				return "", "", nil, fmt.Errorf("code is required")
+			}
+			return http.MethodPut, "/admin/holiday-packs/" + url.PathEscape(in.Code), buildHolidayPackPatchBody(in), nil
+		})
+	apiCallTool(s, srv, sess, tierSystemWrite, true, "import_holiday_pack", "Import or replace a custom .ics public holiday pack",
+		func(in mcpHolidayPackImportIn) (string, string, any, error) {
+			return http.MethodPost, "/admin/holiday-packs/import", in, nil
+		})
+	apiCallTool(s, srv, sess, tierDomainRead, false, "export_holiday_pack_ics", "Export a public holiday pack as RFC 5545 .ics text",
+		func(in mcpHolidayPackCodeIn) (string, string, any, error) {
+			if in.Code == "" {
+				return "", "", nil, fmt.Errorf("code is required")
+			}
+			return http.MethodGet, "/admin/holiday-packs/" + url.PathEscape(in.Code) + "/ics", nil, nil
+		})
+	apiCallTool(s, srv, sess, tierSystemWrite, true, "delete_holiday_pack", "Delete a custom public holiday pack (built-in packs must be disabled)",
+		func(in mcpHolidayPackCodeIn) (string, string, any, error) {
+			if in.Code == "" {
+				return "", "", nil, fmt.Errorf("code is required")
+			}
+			return http.MethodDelete, "/admin/holiday-packs/" + url.PathEscape(in.Code), nil, nil
+		})
+	apiCallTool(s, srv, sess, tierDomainRead, false, "show_domain_holiday_packs", "Show default public holiday packs assigned to a domain",
+		func(in mcpHolidayDomainIDIn) (string, string, any, error) {
+			if in.DomainID <= 0 {
+				return "", "", nil, fmt.Errorf("domain_id must be positive")
+			}
+			return http.MethodGet, fmt.Sprintf("/admin/domains/%d/holiday-packs", in.DomainID), nil, nil
+		})
+	apiCallTool(s, srv, sess, tierDomainWrite, true, "set_domain_holiday_packs", "Replace default public holiday packs assigned to a domain",
+		func(in mcpDomainHolidaySetIn) (string, string, any, error) {
+			if in.DomainID <= 0 {
+				return "", "", nil, fmt.Errorf("domain_id must be positive")
+			}
+			return http.MethodPut, fmt.Sprintf("/admin/domains/%d/holiday-packs", in.DomainID), map[string]any{"codes": in.Codes}, nil
+		})
+}
+
+func buildHolidayPackPatchBody(in mcpHolidayPackUpdateIn) map[string]any {
+	body := map[string]any{}
+	if in.Name != "" {
+		body["name"] = in.Name
+	}
+	if in.NativeName != "" {
+		body["native_name"] = in.NativeName
+	}
+	if in.Timezone != "" {
+		body["timezone"] = in.Timezone
+	}
+	if in.DefaultColor != "" {
+		body["default_color"] = in.DefaultColor
+	}
+	if in.Enabled != nil {
+		body["enabled"] = *in.Enabled
+	}
+	return body
 }

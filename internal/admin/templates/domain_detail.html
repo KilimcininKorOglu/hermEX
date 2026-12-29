@@ -335,6 +335,20 @@
 </section>
 
 <section class="card">
+{{template "card-head" (dict "Icon" "calendar" "Title" "holidays.domainTitle" "Desc" "holidays.domainDesc")}}
+{{with index .ReadFailed "domainHolidays"}}<p class="error">{{t .}}</p>{{else}}
+<form hx-put="/admin/ui/domains/{{.Domain.ID}}/holiday-packs" hx-target="#user-status" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<div class="field-grid">
+{{range .AvailableHolidayPacks}}<label class="check"><input type="checkbox" name="pack_code" value="{{.Code}}"{{if index $.DomainHolidaySelected .Code}} checked{{end}}> {{.Name}} (<code>{{.Code}}</code>)</label>
+{{end}}
+</div>
+<button type="submit">{{t "holidays.domainSave"}}</button>
+</form>
+{{end}}
+</section>
+
+<section class="card">
 {{template "card-head" (dict "Icon" "sliders-horizontal" "Title" "domainDetail.overrideTitle" "Desc" "domainDetail.overrideDesc")}}
 {{with index .ReadFailed "override"}}<p class="error">{{t .}}</p>{{else}}
 <form hx-put="/admin/ui/domains/{{.Domain.ID}}/createdefaults" hx-target="#user-status" hx-swap="outerHTML"

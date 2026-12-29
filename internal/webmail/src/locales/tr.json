@@ -1866,6 +1866,18 @@
       "disabledByAdmin": "Harici takvim abonelikleri yönetici tarafından devre dışı bırakıldı.",
       "readOnly": "Abone olunan takvimler salt-okunurdur"
     },
+    "holidays": {
+      "button": "Resmi tatiller",
+      "title": "Resmi Tatil Takvimleri",
+      "description": "Webmail ve CalDAV üzerinde sunulan salt-okunur ülke tatil paketleri.",
+      "defaultBadge": "Varsayılan",
+      "copyCalDAV": "CalDAV URL kopyala",
+      "downloadICS": ".ics indir",
+      "copied": "CalDAV URL kopyalandı",
+      "empty": "Kullanılabilir resmi tatil paketi yok.",
+      "failed": "Tatil takvimi güncellenemedi.",
+      "readOnly": "Resmi tatil takvimleri salt-okunurdur."
+    },
     "publicShare": {
       "button": "Paylaşım linki",
       "title": "Genel Takvim Linkleri",

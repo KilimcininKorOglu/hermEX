@@ -17,6 +17,7 @@ import (
 	"hermex/internal/directory"
 	"hermex/internal/easpolicy"
 	"hermex/internal/expgrants"
+	"hermex/internal/holidays"
 	"hermex/internal/ipdefense"
 	"hermex/internal/ldapauth"
 	"hermex/internal/logging"
@@ -354,6 +355,14 @@ type Directory interface {
 	DeleteCalendarSubscription(id int64, userEmail string) (bool, error)
 	AdminListCalendarPublicLinks(limit int) ([]directory.CalendarPublicLink, error)
 	DeleteCalendarPublicLink(id int64, userEmail string) (bool, error)
+	ListHolidayPacks(enabledOnly bool) ([]holidays.Pack, error)
+	GetHolidayPack(code string) (holidays.Pack, bool, error)
+	UpdateHolidayPack(code string, upd directory.HolidayPackUpdate) (holidays.Pack, bool, error)
+	ImportHolidayPack(meta holidays.Pack, evs []holidays.Event) (holidays.Pack, error)
+	DeleteHolidayPack(code string) (bool, error)
+	ListHolidayPackEvents(code, startDate, endDate string) ([]holidays.Event, error)
+	ListDomainHolidayPacks(domainID int64) ([]directory.DomainHolidayPack, error)
+	SetDomainHolidayPacks(domainID int64, items []directory.DomainHolidayPack) error
 	CreateMigrationJob(directory.MigrationJob) (int64, error)
 	GetMigrationJob(id int64) (directory.MigrationJob, bool, error)
 	ListMigrationJobs(domainIDs []int64, all bool, limit int) ([]directory.MigrationJob, error)
@@ -2069,6 +2078,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerRoutingMatrixRoutes(mux)
 	s.registerDynamicGroupRoutes(mux)
 	s.registerDomainAliasRoutes(mux)
+	s.registerHolidayRoutes(mux)
 	s.registerFederationRoutes(mux)
 	s.registerABPHABRoutes(mux)
 	s.registerDomainOnboardingRoutes(mux)

@@ -94,6 +94,7 @@ func (s *Server) addLimitSettings(data map[string]any, failed readFailures) {
 	s.fillFetchPolicy(data, failed)
 	s.fillMigrationSettings(data, failed)
 	s.fillCalendarSharing(data, failed)
+	s.fillHolidayPacks(data, failed)
 	s.fillUnsubscribeSettings(data, failed)
 	s.fillRSSSettings(data, failed)
 	s.fillTeamOOOSettings(data, failed)

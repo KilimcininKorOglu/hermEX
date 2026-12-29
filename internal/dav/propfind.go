@@ -156,7 +156,7 @@ func (s *Server) calendarPropfindResponses(kind resourceKind, mailbox, caller, p
 	var err error
 	if kind == kindCalHomeSet {
 		rs, msg, err = s.homeSetChildren(s.calHomeSetPropsResponse(mailbox, pathUser), depth, func() ([]msResponse, error) {
-			return s.allCalendarCollections(mailbox, pathUser)
+			return s.allCalendarCollections(mailbox, caller, pathUser)
 		})
 	} else {
 		rs, err = s.calendarResponses(mailbox, caller, pathUser, coll, depth)
@@ -567,7 +567,7 @@ func (s *Server) calendarResponses(mailbox, caller, user, coll, depth string) ([
 
 // allCalendarCollections lists every calendar in the home set: the well-known
 // Calendar plus each user-created child collection.
-func (s *Server) allCalendarCollections(mailbox, user string) ([]msResponse, error) {
+func (s *Server) allCalendarCollections(mailbox, caller, user string) ([]msResponse, error) {
 	st, err := objectstore.OpenExisting(mailbox)
 	if err != nil {
 		return nil, err
@@ -608,7 +608,7 @@ func (s *Server) allCalendarCollections(mailbox, user string) ([]msResponse, err
 	// appears in the caller's calendar home set, under the owner's principal href, so a
 	// client discovers it without configuring the owner's URL by hand. Access is gated
 	// at the routing layer (resolveTarget).
-	out, err = s.appendSharedCalendarCollections(out, user)
+	out, err = s.appendSharedCalendarCollections(out, caller, user)
 	if err != nil {
 		return nil, err
 	}
@@ -623,7 +623,7 @@ func (s *Server) allCalendarCollections(mailbox, user string) ([]msResponse, err
 	return out, nil
 }
 
-func (s *Server) appendSharedCalendarCollections(out []msResponse, user string) ([]msResponse, error) {
+func (s *Server) appendSharedCalendarCollections(out []msResponse, caller, user string) ([]msResponse, error) {
 	shared, err := s.sharedCalendars(user)
 	if err != nil {
 		return nil, err
@@ -633,7 +633,8 @@ func (s *Server) appendSharedCalendarCollections(out []msResponse, user string) 
 	if err != nil {
 		return nil, err
 	}
-	return append(out, sharedT...), nil
+	out = append(out, sharedT...)
+	return s.appendHolidayCalendarCollections(out, caller, user)
 }
 
 // scheduleInboxCollectionResponse builds the collection-level PROPFIND response for

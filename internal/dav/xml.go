@@ -189,6 +189,15 @@ func ownerPrivilegeSet() *privilegeSet {
 	}}
 }
 
+// readOnlyPrivilegeSet advertises read-only privileges for virtual holiday calendars.
+func readOnlyPrivilegeSet() *privilegeSet {
+	return &privilegeSet{Privileges: []privilege{
+		{Read: empty},
+		{ReadCurrentUserPrivilegeSet: empty},
+		{ReadFreeBusy: empty},
+	}}
+}
+
 // davACL represents DAV:acl containing one or more DAV:ace elements (RFC 3744 §5.5).
 type davACL struct {
 	XMLName xml.Name `xml:"DAV: acl"`

@@ -14,6 +14,7 @@
 {{template "fetchpolicy-card" .}}
 {{template "migration-settings-card" .}}
 {{template "calendar-sharing-card" .}}
+{{template "holiday-packs-card" .}}
 {{template "unsubscribe-card" .}}
 {{template "rss-card" .}}
 {{template "team-ooo-card" .}}
@@ -369,6 +370,50 @@
 </tbody>
 </table>
 {{end}}
+{{end}}
+</div>{{end}}
+
+{{define "holiday-packs-card"}}<section class="card">
+{{template "card-head" (dict "Icon" "calendar" "Title" "holidays.title" "Desc" "holidays.desc")}}
+{{template "holiday-packs-panel" .}}
+</section>{{end}}
+
+{{define "holiday-packs-panel"}}<div id="holiday-packs-panel">
+{{template "notice" .Notice}}
+{{with index .ReadFailed "holidayPacks"}}<p class="error">{{t .}}</p>{{else}}
+<table class="grid">
+<thead><tr><th>{{t "holidays.colCode"}}</th><th>{{t "holidays.colName"}}</th><th>{{t "holidays.colEvents"}}</th><th>{{t "holidays.colVersion"}}</th><th>{{t "holidays.colStatus"}}</th><th>{{t "holidays.colAction"}}</th></tr></thead>
+<tbody>
+{{range .HolidayPacks}}<tr>
+<td><code>{{.Code}}</code></td>
+<td>{{.Name}}{{if eq .Source "custom"}} <span class="badge">{{t "holidays.sourceCustom"}}</span>{{end}}</td>
+<td>{{.EventCount}}</td>
+<td>v{{.Version}}</td>
+<td>{{if not .Enabled}}<span class="badge">{{t "holidays.disabled"}}</span>{{end}}</td>
+<td class="actions">
+<a href="/admin/ui/limits/holiday-packs/{{.Code}}/ics">{{t "holidays.downloadICS"}}</a>
+<form class="inline" hx-post="/admin/ui/limits/holiday-packs/{{.Code}}/toggle" hx-target="#holiday-packs-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="enabled" value="{{if .Enabled}}0{{else}}1{{end}}">
+<button type="submit">{{if .Enabled}}{{t "holidays.disable"}}{{else}}{{t "holidays.enable"}}{{end}}</button>
+</form>
+{{if eq .Source "custom"}}<form class="inline" hx-post="/admin/ui/limits/holiday-packs/{{.Code}}/delete" hx-target="#holiday-packs-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="danger">{{t "holidays.delete"}}</button>
+</form>{{end}}
+</td>
+</tr>{{end}}
+</tbody>
+</table>
+<h3>{{t "holidays.importTitle"}}</h3>
+<form class="form-grid cols-3" enctype="multipart/form-data" hx-post="/admin/ui/limits/holiday-packs/import" hx-encoding="multipart/form-data" hx-target="#holiday-packs-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "holidays.code"}} <input type="text" name="code" required maxlength="16" placeholder="DE-BY"></label>
+<label>{{t "holidays.name"}} <input type="text" name="name" required maxlength="255"></label>
+<label>{{t "holidays.nativeName"}} <input type="text" name="native_name" maxlength="255"></label>
+<label>{{t "holidays.timezone"}} <input type="text" name="timezone" value="UTC" maxlength="64"></label>
+<label>{{t "holidays.color"}} <input type="text" name="default_color" value="#10b981" maxlength="7"></label>
+<label>{{t "holidays.icsFile"}} <input type="file" name="ics_file" accept=".ics,text/calendar"></label>
+<label class="full">{{t "holidays.icsText"}} <textarea name="ics_text" rows="4"></textarea></label>
+<button type="submit">{{t "holidays.importSubmit"}}</button>
+</form>
 {{end}}
 </div>{{end}}
 

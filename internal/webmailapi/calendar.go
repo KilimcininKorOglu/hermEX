@@ -59,6 +59,7 @@ type eventJSON struct {
 	Canceled          bool   `json:"canceled,omitempty"`
 	ReadOnly          bool   `json:"readOnly,omitempty"`
 	SubscriptionID    int64  `json:"subscriptionId,omitempty"`
+	HolidayCode       string `json:"holidayCode,omitempty"`
 	Color             string `json:"color,omitempty"`
 	ETag              string `json:"etag,omitempty"`
 	ChangeKey         string `json:"changeKey,omitempty"`
@@ -494,6 +495,7 @@ func (s *Server) handleGetEvents(w http.ResponseWriter, r *http.Request) {
 		if claims, ok := s.session(r); ok {
 			subStart, subEnd, subWin := eventWindow(r)
 			events = append(events, s.subscriptionEventsForUser(claims.Email, subStart, subEnd, subWin)...)
+			events = append(events, s.holidayEventsForUser(claims.Email, subStart, subEnd, subWin)...)
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"events": events})

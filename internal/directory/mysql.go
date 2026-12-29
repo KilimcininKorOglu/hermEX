@@ -112,6 +112,7 @@ func (d *SQLDirectory) EnsureSchema() error {
 	}
 	d.wrapLDAPBindPasswords()
 	d.syncHideMasks()
+	d.seedBuiltinHolidayPacks()
 	return nil
 }
 

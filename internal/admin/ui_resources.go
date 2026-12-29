@@ -312,6 +312,7 @@ func (s *Server) addDomainPolicies(data map[string]any, failed readFailures, dd 
 	if s.noteRead(failed, "retention", "what.mrmPolicies", rErr) {
 		data["RetentionPolicies"] = retPolicies
 	}
+	s.fillDomainHolidayPacks(data, failed, dd.ID)
 	branding, _, err := s.dir.GetDomainBranding(dd.Name)
 	if s.noteRead(failed, "branding", "what.branding", err) {
 		data["Branding"] = branding

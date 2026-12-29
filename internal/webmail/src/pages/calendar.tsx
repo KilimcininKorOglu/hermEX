@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef, type CSSProperties, type Dispatch, type ReactNode, type SetStateAction } from "react"
 import { Link } from "react-router-dom"
-import { CalendarDays, CalendarOff, Plus, MapPin, Clock, Edit, Trash2, MoreHorizontal, Users, Repeat, Bell, Printer, ChevronLeft, ChevronRight, Settings2, Share2, X, Download, Upload, Rss, Globe, CalendarCheck, History } from "lucide-react"
+import { CalendarDays, CalendarOff, Flag, Plus, MapPin, Clock, Edit, Trash2, MoreHorizontal, Users, Repeat, Bell, Printer, ChevronLeft, ChevronRight, Settings2, Share2, X, Download, Upload, Rss, Globe, CalendarCheck, History } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { PageHeader } from "@/components/page-header"
 import { Input } from "@/components/ui/input"
@@ -36,6 +36,7 @@ import { SchedulingAssistant } from "@/components/scheduling-assistant"
 import { CalendarAttachments } from "@/components/calendar-attachments"
 import { CalendarImportDialog } from "@/components/calendar-import-dialog"
 import { CalendarSubscriptionDialog } from "@/components/calendar-subscription-dialog"
+import { CalendarHolidaysDialog } from "@/components/calendar-holidays-dialog"
 import { CalendarPublicShareDialog } from "@/components/calendar-public-share-dialog"
 import { RoomServicePicker, type PendingRoomService } from "@/components/room-service-picker"
 import { TimezoneDSTPreview } from "@/components/timezone-dst-preview"
@@ -59,7 +60,7 @@ import {
   wallTime,
   weekDays,
 } from "@/utils/calendarGrid"
-import api, { type Calendar, type CalendarEvent, type CalendarSubscription, type Room, type CalendarSettings, type SensitivityLabelItem } from "@/utils/api"
+import api, { type Calendar, type CalendarEvent, type CalendarSubscription, type HolidayPack, type Room, type CalendarSettings, type SensitivityLabelItem } from "@/utils/api"
 import {
   emptyEventForm,
   eventFormError,
@@ -314,6 +315,7 @@ function useCalendarData(cursor: Date, owner: string) {
   const [loading, setLoading] = useState(true)
   const [calendars, setCalendars] = useState<Calendar[]>([])
   const [subscriptions, setSubscriptions] = useState<CalendarSubscription[]>([])
+  const [holidayPacks, setHolidayPacks] = useState<HolidayPack[]>([])
   const [visibleCalendarIds, setVisibleCalendarIds] = useState<Set<string>>(new Set(["default"]))
   const [rooms, setRooms] = useState<Room[]>([])
   // allCategories is the user's master category list (name + color), loaded once
@@ -324,21 +326,27 @@ function useCalendarData(cursor: Date, owner: string) {
   const loadCalendars = useCallback(async () => {
     try {
       const targetOwner = owner || undefined
-      const [res, subRes] = await Promise.all([
+      const [res, subRes, holRes] = await Promise.all([
         api.getCalendars(targetOwner),
         targetOwner
           ? Promise.resolve({ subscriptions: [] as CalendarSubscription[] })
           : api.listCalendarSubscriptions().catch(() => ({ subscriptions: [] as CalendarSubscription[] })),
+        targetOwner
+          ? Promise.resolve({ packs: [] as HolidayPack[] })
+          : api.listHolidayPacks().catch(() => ({ packs: [] as HolidayPack[] })),
       ])
       const cals = res.calendars ?? []
       const subs = (subRes.subscriptions ?? []).filter((s) => s.enabled)
+      const hols = (holRes.packs ?? []).filter((p) => p.subscribed)
       setCalendars(cals)
       setSubscriptions(subs)
-      setVisibleCalendarIds(new Set([...cals.map((c) => c.id), ...subs.map((s) => `sub:${s.id}`)]))
+      setHolidayPacks(hols)
+      setVisibleCalendarIds(new Set([...cals.map((c) => c.id), ...subs.map((s) => `sub:${s.id}`), ...hols.map((p) => `holiday:${p.code.toLowerCase()}`)]))
     } catch {
       // Fallback: single default calendar.
       setCalendars([])
       setSubscriptions([])
+      setHolidayPacks([])
     }
   }, [owner])
 
@@ -394,6 +402,7 @@ function useCalendarData(cursor: Date, owner: string) {
   const overlayCalendars: Calendar[] = [
     ...calendars,
     ...subscriptions.map((s) => ({ id: `sub:${s.id}`, name: s.name, color: s.color, isDefault: false })),
+    ...holidayPacks.map((p) => ({ id: `holiday:${p.code.toLowerCase()}`, name: p.name, color: p.color, isDefault: false })),
   ]
 
   return { events, loading, load, calendars, overlayCalendars, loadCalendars, visibleCalendarIds, toggleVisible, rooms, allCategories, sensitivityLabels }
@@ -450,7 +459,7 @@ function useEventEditor(load: () => Promise<void>, owner: string) {
 
   const openEdit = (ev: CalendarEvent) => {
     if (ev.readOnly) {
-      toast.info(t("calendar.subscriptions.readOnly"))
+      toast.info(t(ev.calendarId?.startsWith("holiday:") ? "calendar.holidays.readOnly" : "calendar.subscriptions.readOnly"))
       return
     }
     openWith(ev.uid, ev.tracking ?? null, eventFormOf(ev), ev.etag)
@@ -719,6 +728,7 @@ export function CalendarPage() {
   const [shareCal, setShareCal] = useState<Calendar | null>(null)
   const [importOpen, setImportOpen] = useState(false)
   const [subOpen, setSubOpen] = useState(false)
+  const [holidaysOpen, setHolidaysOpen] = useState(false)
   const [publicShareOpen, setPublicShareOpen] = useState(false)
   const data = useCalendarData(cursor, owner)
   const editor = useEventEditor(data.load, owner)
@@ -749,6 +759,7 @@ export function CalendarPage() {
           window.location.assign(api.exportCalendarICSUrl(data.calendars[0]?.id ?? "calendar"))
         }}
         onSubscriptions={() => setSubOpen(true)}
+        onHolidays={() => setHolidaysOpen(true)}
         onPublicShare={() => setPublicShareOpen(true)}
         showSideBySide={visibleCalendars.length >= 2 && isTimeGrid(view)}
         sideBySide={sideBySide}
@@ -842,6 +853,14 @@ export function CalendarPage() {
           await data.load()
         }}
       />
+      <CalendarHolidaysDialog
+        open={holidaysOpen}
+        onOpenChange={setHolidaysOpen}
+        onChanged={async () => {
+          await data.loadCalendars()
+          await data.load()
+        }}
+      />
       <CalendarPublicShareDialog
         open={publicShareOpen}
         onOpenChange={setPublicShareOpen}
@@ -885,6 +904,7 @@ function CalendarToolbar(props: {
   onImport: () => void
   onExport: () => void
   onSubscriptions: () => void
+  onHolidays: () => void
   onPublicShare: () => void
   showSideBySide: boolean
   sideBySide: boolean
@@ -971,6 +991,10 @@ function CalendarToolbar(props: {
         <Button variant="outline" onClick={props.onSubscriptions} title={t("calendar.subscriptions.button")} disabled={Boolean(props.owner)}>
           <Rss className="mr-1.5 h-4 w-4" />
           <span className="hidden xl:inline">{t("calendar.subscriptions.button")}</span>
+        </Button>
+        <Button variant="outline" onClick={props.onHolidays} title={t("calendar.holidays.button")} disabled={Boolean(props.owner)}>
+          <Flag className="mr-1.5 h-4 w-4" />
+          <span className="hidden xl:inline">{t("calendar.holidays.button")}</span>
         </Button>
         <Button variant="outline" onClick={props.onPublicShare} title={t("calendar.publicShare.button")} disabled={Boolean(props.owner)}>
           <Globe className="mr-1.5 h-4 w-4" />

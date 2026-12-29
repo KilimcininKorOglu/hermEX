@@ -1866,6 +1866,18 @@
       "disabledByAdmin": "External calendar subscriptions are disabled by the administrator.",
       "readOnly": "Subscribed calendars are read-only"
     },
+    "holidays": {
+      "button": "Holidays",
+      "title": "Public Holiday Calendars",
+      "description": "Read-only country holiday packs synced in Webmail and CalDAV.",
+      "defaultBadge": "Default",
+      "copyCalDAV": "Copy CalDAV URL",
+      "downloadICS": "Download .ics",
+      "copied": "CalDAV URL copied",
+      "empty": "No public holiday packs available.",
+      "failed": "Could not update holiday calendar.",
+      "readOnly": "Public holiday calendars are read-only."
+    },
     "publicShare": {
       "button": "Share link",
       "title": "Public Calendar Links",

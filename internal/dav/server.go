@@ -216,6 +216,10 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 		s.handleAttachmentDownload(w, r, user, dp.user, dp.object)
 		return
 	}
+	if code, isHol := isHolidayPath(dp); isHol {
+		s.handleHolidayRequest(w, r, user, dp, code)
+		return
+	}
 	target, authorized, err := s.resolveTarget(r, user, mailbox, dp.user, dp.kind, dp.collection)
 	if err != nil {
 		s.davError(w, err, http.StatusInternalServerError)

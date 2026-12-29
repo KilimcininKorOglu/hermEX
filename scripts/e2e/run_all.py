@@ -84,6 +84,7 @@ ALL_SUITES = (
     "tlsrpt_report_settings",
     "archive_policy",
     "geoip_update",
+    "public_holidays",
 )
 
 ADMIN_REQUIRED_SUITES = frozenset({
@@ -142,6 +143,7 @@ ADMIN_REQUIRED_SUITES = frozenset({
     "tlsrpt_report_settings",
     "archive_policy",
     "geoip_update",
+    "public_holidays",
 })
 
 HOST_SUITES = {"smtp": "smtp_test.py", "imap": "imap_test.py", "pop3": "pop3_test.py", "sieve": "sieve_test.py"}
@@ -240,6 +242,7 @@ def build_admin_suite_cmd(suite: str, args: argparse.Namespace, e2e_dir: Path) -
         "tlsrpt_report_settings": (["tlsrpt_report_settings_test.py", "--admin-url", args.admin_url], []),
         "archive_policy": (["archive_policy_test.py", "--host", args.host, "--admin-url", args.admin_url], []),
         "geoip_update": (["geoip_update_test.py", "--admin-url", args.admin_url], []),
+        "public_holidays": (["public_holidays_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url, "--user", args.user, "--password", args.password], []),
     }
     head, tail = specs[suite]
     return base + [str(e2e_dir / head[0])] + head[1:] + tail + adm + ins
