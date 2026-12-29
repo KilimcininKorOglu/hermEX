@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -471,12 +472,7 @@ func (f *fakeDir) ListQuarantineFiltered(fl directory.AVQuarantineFilter) ([]dir
 }
 
 func containsInt64(list []int64, target int64) bool {
-	for _, v := range list {
-		if v == target {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(list, target)
 }
 
 func (f *fakeDir) GetQuarantine(id int64) (directory.QuarantineRecord, bool, error) {

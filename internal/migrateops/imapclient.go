@@ -318,8 +318,8 @@ func (c *imapClient) finishSASLChallenge(tag, mech, errAck string) error {
 		if err != nil {
 			return err
 		}
-		if strings.HasPrefix(line, "+") {
-			challengeMsg = strings.TrimSpace(strings.TrimPrefix(line, "+"))
+		if after, ok := strings.CutPrefix(line, "+"); ok {
+			challengeMsg = strings.TrimSpace(after)
 			if err := c.writeRawLine(errAck); err != nil {
 				return err
 			}
@@ -435,11 +435,11 @@ func (c *imapClient) examineAndSearchAfter(rawName string, lastUID, prevValidity
 func parseUIDValidity(lines []string) uint32 {
 	for _, line := range lines {
 		upper := strings.ToUpper(line)
-		idx := strings.Index(upper, "[UIDVALIDITY ")
-		if idx < 0 {
+		_, after, ok := strings.Cut(upper, "[UIDVALIDITY ")
+		if !ok {
 			continue
 		}
-		rest := upper[idx+13:]
+		rest := after
 		end := strings.IndexByte(rest, ']')
 		if end <= 0 {
 			continue
@@ -467,7 +467,7 @@ func parseSearchUIDs(lines []string) []uint32 {
 		if !strings.HasPrefix(strings.ToUpper(line), "* SEARCH") {
 			continue
 		}
-		for _, tok := range strings.Fields(line[8:]) {
+		for tok := range strings.FieldsSeq(line[8:]) {
 			if u, err := strconv.ParseUint(tok, 10, 32); err == nil {
 				uids = append(uids, uint32(u))
 			}
@@ -540,11 +540,11 @@ func extractFetchFlags(hdr string) []string {
 		return nil
 	}
 	rest := hdr[idx+7:]
-	end := strings.IndexByte(rest, ')')
-	if end < 0 {
+	before, _, ok := strings.Cut(rest, ")")
+	if !ok {
 		return nil
 	}
-	return strings.Fields(rest[:end])
+	return strings.Fields(before)
 }
 
 func extractFetchDate(hdr string) time.Time {
@@ -554,11 +554,11 @@ func extractFetchDate(hdr string) time.Time {
 		return time.Time{}
 	}
 	rest := hdr[idx+14:]
-	end := strings.IndexByte(rest, '"')
-	if end < 0 {
+	before, _, ok := strings.Cut(rest, "\"")
+	if !ok {
 		return time.Time{}
 	}
-	t, err := time.Parse("02-Jan-2006 15:04:05 -0700", rest[:end])
+	t, err := time.Parse("02-Jan-2006 15:04:05 -0700", before)
 	if err != nil {
 		return time.Time{}
 	}
@@ -566,7 +566,7 @@ func extractFetchDate(hdr string) time.Time {
 }
 
 func extractHeaderMessageID(hdrBody string) string {
-	for _, line := range strings.Split(strings.ReplaceAll(hdrBody, "\r\n", "\n"), "\n") {
+	for line := range strings.SplitSeq(strings.ReplaceAll(hdrBody, "\r\n", "\n"), "\n") {
 		if k, v, ok := strings.Cut(line, ":"); ok && strings.EqualFold(strings.TrimSpace(k), "Message-ID") {
 			return strings.TrimSpace(v)
 		}

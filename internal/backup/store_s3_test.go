@@ -107,7 +107,7 @@ func (m *mockS3Server) verifySigV4(r *http.Request) bool {
 
 func parseAuthKV(s string) map[string]string {
 	out := make(map[string]string)
-	for _, p := range strings.Split(s, ",") {
+	for p := range strings.SplitSeq(s, ",") {
 		p = strings.TrimSpace(p)
 		if k, v, ok := strings.Cut(p, "="); ok {
 			out[k] = v

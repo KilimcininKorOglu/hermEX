@@ -290,7 +290,7 @@ func (s *Server) handleUIPruneTransactionalState(w http.ResponseWriter, r *http.
 
 func splitCSVTrim(raw string) []string {
 	var out []string
-	for _, part := range strings.Split(raw, ",") {
+	for part := range strings.SplitSeq(raw, ",") {
 		if trimmed := strings.TrimSpace(part); trimmed != "" {
 			out = append(out, trimmed)
 		}

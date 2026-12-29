@@ -405,7 +405,7 @@ func parseMailtoNotifyURI(raw string) ([]string, string, error) {
 		src = strings.TrimSpace(q.Get("to"))
 	}
 	var rcpts []string
-	for _, p := range strings.Split(src, ",") {
+	for p := range strings.SplitSeq(src, ",") {
 		addr := bareAddress(strings.TrimSpace(p))
 		if addr != "" {
 			rcpts = append(rcpts, addr)

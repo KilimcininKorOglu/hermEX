@@ -103,7 +103,7 @@ func applySieveExtListCLIOption(opts *sieveExtListCLIOpts, arg string) error {
 
 func splitExtListCLIMembers(raw string) []string {
 	var out []string
-	for _, tok := range strings.Split(raw, ",") {
+	for tok := range strings.SplitSeq(raw, ",") {
 		if v := strings.TrimSpace(tok); v != "" {
 			out = append(out, v)
 		}

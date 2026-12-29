@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"maps"
 )
 
 const (
@@ -130,10 +131,12 @@ func (n *ndbReader) parseHeaderBody(hdr []byte) error {
 }
 
 func (n *ndbReader) readPage(ib uint64, wantType byte) ([]byte, error) {
+	// #nosec G115 -- n.size is non-negative file size
 	if ib+512 > uint64(n.size) {
 		return nil, fmt.Errorf("pst: page offset %#x exceeds file size %#x", ib, n.size)
 	}
 	page := make([]byte, 512)
+	// #nosec G115 -- ib+512 <= n.size checked above so ib fits in int64
 	if _, err := n.r.ReadAt(page, int64(ib)); err != nil {
 		return nil, fmt.Errorf("pst: read page %#x: %w", ib, err)
 	}
@@ -251,6 +254,7 @@ func (n *ndbReader) parseBBTEntry(rec []byte) bbtEntry {
 func (n *ndbReader) parseNBTEntry(rec []byte) nbtEntry {
 	if n.unicode {
 		return nbtEntry{
+			// #nosec G115 -- [MS-PST] NBT NID is 32-bit value stored in 64-bit slot
 			nid:       uint32(binary.LittleEndian.Uint64(rec[0:8])),
 			bidData:   binary.LittleEndian.Uint64(rec[8:16]),
 			bidSub:    binary.LittleEndian.Uint64(rec[16:24]),
@@ -275,10 +279,12 @@ func (n *ndbReader) readSingleBlock(bid uint64) ([]byte, error) {
 		tSize = 16
 	}
 	blkSize := max(((int(ent.cb)+tSize+63)/64)*64, 64)
+	// #nosec G115 -- blkSize <= maxPSTBlockSize and n.size is non-negative
 	if blkSize > maxPSTBlockSize || ent.ib+uint64(blkSize) > uint64(n.size) {
 		return nil, fmt.Errorf("pst: invalid block %#x bounds", bid)
 	}
 	raw := make([]byte, blkSize)
+	// #nosec G115 -- ent.ib+blkSize <= n.size checked above so ent.ib fits in int64
 	if _, err := n.r.ReadAt(raw, int64(ent.ib)); err != nil {
 		return nil, fmt.Errorf("pst: read block %#x: %w", bid, err)
 	}
@@ -390,9 +396,7 @@ func (n *ndbReader) parseSubnodeBlock(blk []byte, out map[uint32]slEntry, depth 
 		if err != nil {
 			return nil, err
 		}
-		for k, v := range sub {
-			out[k] = v
-		}
+		maps.Copy(out, sub)
 	}
 	return out, nil
 }
@@ -413,6 +417,7 @@ func (n *ndbReader) subnodeEntrySize(cLevel byte) int {
 func (n *ndbReader) parseSLEntry(rec []byte) slEntry {
 	if n.unicode {
 		return slEntry{
+			// #nosec G115 -- [MS-PST] BBT NID is 32-bit value stored in 64-bit slot
 			nid:     uint32(binary.LittleEndian.Uint64(rec[0:8])),
 			bidData: binary.LittleEndian.Uint64(rec[8:16]),
 			bidSub:  binary.LittleEndian.Uint64(rec[16:24]),

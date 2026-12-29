@@ -270,7 +270,7 @@ type parsedOption struct {
 
 func (c *verbCursor) readOptions(count uint32) ([]parsedOption, error) {
 	out := make([]parsedOption, 0, count)
-	for i := uint32(0); i < count; i++ {
+	for range count {
 		po, err := c.readOneOption()
 		if err != nil {
 			return nil, err

@@ -76,7 +76,7 @@ func appendMicrodataProp(obj map[string]any, prop string, val any) {
 	if val == nil {
 		return
 	}
-	for _, name := range strings.Fields(prop) {
+	for name := range strings.FieldsSeq(prop) {
 		if existing, exists := obj[name]; exists {
 			if list, ok := existing.([]any); ok {
 				obj[name] = append(list, val)
@@ -91,7 +91,7 @@ func appendMicrodataProp(obj map[string]any, prop string, val any) {
 
 func microdataItemType(n *html.Node) string {
 	raw := strings.TrimSpace(attrVal(n, "itemtype"))
-	for _, tok := range strings.Fields(raw) {
+	for tok := range strings.FieldsSeq(raw) {
 		if name := stripSchemaPrefix(tok); name != "" {
 			return name
 		}

@@ -574,7 +574,7 @@ func extractHeaderValues(hdr []byte, targetName string) []string {
 		}
 		curName, curVal = "", ""
 	}
-	for _, rawLine := range bytes.Split(hdr, []byte("\n")) {
+	for rawLine := range bytes.SplitSeq(hdr, []byte("\n")) {
 		line := strings.TrimSuffix(string(rawLine), "\r")
 		if line == "" {
 			break

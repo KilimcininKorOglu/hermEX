@@ -179,7 +179,7 @@ func runCLICmd(t *testing.T, env *cliTestEnv, args ...string) string {
 
 func extractJobID(t *testing.T, out string) string {
 	t.Helper()
-	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) > 0 && fields[0] != "ID" && fields[0] != "id" {
 			return strings.TrimPrefix(fields[0], "#")

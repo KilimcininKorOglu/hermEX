@@ -159,15 +159,16 @@ func parseHeader(data []byte) (header, error) {
 		return header{}, errors.New("cfb: truncated first sector")
 	}
 	hdr := header{
-		sectorSize:    sectSize,
-		miniSectSize:  1 << miniShift,
-		numFAT:        binary.LittleEndian.Uint32(data[44:48]),
-		firstDir:      binary.LittleEndian.Uint32(data[48:52]),
-		miniCutoff:    binary.LittleEndian.Uint32(data[56:60]),
-		firstMiniFAT:  binary.LittleEndian.Uint32(data[60:64]),
-		numMiniFAT:    binary.LittleEndian.Uint32(data[64:68]),
-		firstDIFAT:    binary.LittleEndian.Uint32(data[68:72]),
-		numDIFAT:      binary.LittleEndian.Uint32(data[72:76]),
+		sectorSize:   sectSize,
+		miniSectSize: 1 << miniShift,
+		numFAT:       binary.LittleEndian.Uint32(data[44:48]),
+		firstDir:     binary.LittleEndian.Uint32(data[48:52]),
+		miniCutoff:   binary.LittleEndian.Uint32(data[56:60]),
+		firstMiniFAT: binary.LittleEndian.Uint32(data[60:64]),
+		numMiniFAT:   binary.LittleEndian.Uint32(data[64:68]),
+		firstDIFAT:   binary.LittleEndian.Uint32(data[68:72]),
+		numDIFAT:     binary.LittleEndian.Uint32(data[72:76]),
+		// #nosec G115 -- CFB sector count is bounded by input slice length
 		totalSectors:  uint32((len(data) - sectSize) / sectSize),
 		totalBytesLen: len(data),
 	}
@@ -192,6 +193,7 @@ func collectFATSectors(data []byte, hdr header) ([]uint32, error) {
 	cur := hdr.firstDIFAT
 	seen := map[uint32]bool{}
 	perSect := hdr.sectorSize/4 - 1
+	// #nosec G115 -- loop compares against uint32 DIFAT limit
 	for cur != endOfChain && cur != freeSect && uint32(len(seen)) < hdr.numDIFAT+1 {
 		if seen[cur] || cur >= hdr.totalSectors {
 			return nil, errors.New("cfb: invalid or cyclic DIFAT chain")
@@ -234,6 +236,7 @@ func readMiniArea(data []byte, hdr header, fat []uint32, root rawDirEntry) ([]ui
 	if !hasMiniFAT(hdr) {
 		return nil, nil, nil
 	}
+	// #nosec G115 -- hdr.numMiniFAT and hdr.sectorSize are validated non-negative CFB header values
 	mfBytes, err := readChain(data, hdr, fat, hdr.firstMiniFAT, uint64(hdr.numMiniFAT)*uint64(hdr.sectorSize))
 	if err != nil {
 		return nil, nil, fmt.Errorf("cfb: mini FAT chain: %w", err)
@@ -312,6 +315,7 @@ func readMiniChain(miniStream []byte, miniFAT []uint32, start uint32, size uint6
 		}
 		seen[cur] = true
 		chunk := miniStream[off:min(off+MiniSectorSize, len(miniStream))]
+		// #nosec G115 -- bounded by CFB stream size check before read loop
 		need := int(size - uint64(len(out)))
 		if len(chunk) > need {
 			chunk = chunk[:need]
@@ -337,10 +341,7 @@ func parseRawDirs(dirBytes []byte) []rawDirEntry {
 	for i := range count {
 		off := i * DirEntrySize
 		b := dirBytes[off : off+DirEntrySize]
-		nameLen := int(binary.LittleEndian.Uint16(b[64:66]))
-		if nameLen > 64 {
-			nameLen = 64
-		}
+		nameLen := min(int(binary.LittleEndian.Uint16(b[64:66])), 64)
 		size := binary.LittleEndian.Uint64(b[120:128])
 		// Per [MS-CFB] 2.6.1, ignore high 32 bits for v3 files (512-byte sectors).
 		if nameLen > 0 {
@@ -460,6 +461,7 @@ func encodeUTF16Name(name string) ([]byte, uint16) {
 	for i := range u {
 		binary.LittleEndian.PutUint16(out[i*2:i*2+2], u[i])
 	}
+	// #nosec G115 -- CFB directory entry name is capped at 32 UTF-16 code units
 	return out, uint16((len(u) + 1) * 2)
 }
 
@@ -537,6 +539,7 @@ func (ws *writerState) appendChildren(children []*Entry) (uint32, error) {
 	ids := make([]uint32, len(sorted))
 	for i := range sorted {
 		e := sorted[i]
+		// #nosec G115 -- CFB directory count is bounded in memory
 		id := uint32(len(ws.dirs))
 		ids[i] = id
 		d := writeDirEntry{
@@ -582,6 +585,7 @@ func (ws *writerState) writeStreamPayload(data []byte) (uint32, uint32) {
 		return endOfChain, 0
 	}
 	if len(data) < MiniStreamCutoff {
+		// #nosec G115 -- miniFAT entry count is bounded in memory
 		start := uint32(len(ws.miniFAT))
 		n := (len(data) + MiniSectorSize - 1) / MiniSectorSize
 		for i := range n {
@@ -595,8 +599,10 @@ func (ws *writerState) writeStreamPayload(data []byte) (uint32, uint32) {
 			}
 			ws.miniFAT = append(ws.miniFAT, next)
 		}
+		// #nosec G115 -- mini-stream length is below miniStreamCutoff (4096)
 		return start, uint32(len(data))
 	}
+	// #nosec G115 -- CFB stream length fits in uint32 per CFBF v3 format
 	return ws.allocChain(data), uint32(len(data))
 }
 
@@ -604,6 +610,7 @@ func (ws *writerState) allocChain(data []byte) uint32 {
 	if len(data) == 0 {
 		return endOfChain
 	}
+	// #nosec G115 -- sector count/start index fits in uint32
 	start := uint32(len(ws.sectors))
 	n := (len(data) + SectorSize - 1) / SectorSize
 	for i := range n {
@@ -625,6 +632,7 @@ func (ws *writerState) finalizeMiniArea() {
 		return
 	}
 	ws.dirs[0].startSect = ws.allocChain(ws.miniBuf)
+	// #nosec G115 -- mini-stream buffer fits in uint32 per CFBF format
 	ws.dirs[0].size = uint32(len(ws.miniBuf))
 }
 
@@ -678,6 +686,7 @@ func (ws *writerState) writeMiniFATSectors() (uint32, uint32) {
 		raw = append(raw, pad...)
 	}
 	start := ws.allocChain(raw)
+	// #nosec G115 -- sector count is bounded in memory
 	return start, uint32(len(raw) / SectorSize)
 }
 
@@ -699,6 +708,7 @@ func (ws *writerState) writeFATAndDIFAT() ([]uint32, uint32, uint32) {
 	}
 	fatSects := make([]uint32, fatCount)
 	for i := range fatCount {
+		// #nosec G115 -- FAT sector index fits in uint32
 		fatSects[i] = uint32(len(ws.sectors))
 		ws.sectors = append(ws.sectors, make([]byte, SectorSize))
 		ws.fat = append(ws.fat, fatSect)
@@ -724,6 +734,7 @@ func (ws *writerState) writeOverflowDIFAT(fatSects []uint32) (uint32, uint32) {
 	}
 	overflow := fatSects[HeaderDIFATCount:]
 	n := (len(overflow) + MaxDIFATPerSect - 1) / MaxDIFATPerSect
+	// #nosec G115 -- sector count/start index fits in uint32
 	start := uint32(len(ws.sectors))
 	for i := range n {
 		sect := make([]byte, SectorSize)
@@ -743,6 +754,7 @@ func (ws *writerState) writeOverflowDIFAT(fatSects []uint32) (uint32, uint32) {
 		ws.sectors = append(ws.sectors, sect)
 		ws.fat = append(ws.fat, difSect)
 	}
+	// #nosec G115 -- DIFAT sector count fits in uint32
 	return start, uint32(n)
 }
 
@@ -754,6 +766,7 @@ func (ws *writerState) assembleFile(dirStart, miniFATStart, miniFATCount uint32,
 	binary.LittleEndian.PutUint16(hdr[28:30], 0xFFFE)
 	binary.LittleEndian.PutUint16(hdr[30:32], 9)
 	binary.LittleEndian.PutUint16(hdr[32:34], 6)
+	// #nosec G115 -- FAT sector count fits in uint32 header field
 	binary.LittleEndian.PutUint32(hdr[44:48], uint32(len(fatSects)))
 	binary.LittleEndian.PutUint32(hdr[48:52], dirStart)
 	binary.LittleEndian.PutUint32(hdr[56:60], MiniStreamCutoff)

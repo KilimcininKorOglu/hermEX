@@ -158,7 +158,7 @@ func extractSimpleMessageID(raw []byte) string {
 	} else if end := strings.Index(text, "\n\n"); end >= 0 {
 		text = text[:end]
 	}
-	for _, line := range strings.Split(text, "\n") {
+	for line := range strings.SplitSeq(text, "\n") {
 		if len(line) > 11 && strings.EqualFold(line[:11], "message-id:") {
 			return strings.TrimSpace(line[11:])
 		}

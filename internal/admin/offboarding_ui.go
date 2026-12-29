@@ -129,8 +129,7 @@ func (s *Server) handleUIOffboardingRun(w http.ResponseWriter, r *http.Request, 
 }
 
 func offboardingErrMessage(err error) string {
-	var ve *OffboardingValidationError
-	if errors.As(err, &ve) {
+	if ve, ok := errors.AsType[*OffboardingValidationError](err); ok {
 		return ve.Message
 	}
 	return err.Error()

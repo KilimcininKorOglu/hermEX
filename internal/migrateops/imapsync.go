@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -127,9 +128,7 @@ func resolveIMAPAccessToken(ctx context.Context, cfg IMAPSyncConfig) (string, er
 func cloneIMAPWatermark(in *IMAPWatermark) *IMAPWatermark {
 	out := &IMAPWatermark{Folders: map[string]IMAPFolderWatermark{}}
 	if in != nil {
-		for k, v := range in.Folders {
-			out.Folders[k] = v
-		}
+		maps.Copy(out.Folders, in.Folders)
 	}
 	return out
 }

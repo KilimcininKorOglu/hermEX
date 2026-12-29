@@ -22,7 +22,9 @@ type scalarCodec struct {
 // scalarCodecs are the codecs by scalar type. PtAppTime and PtCurrency share the
 // encodings of PtDouble and PtI8, as they do on the MAPI wire.
 var scalarCodecs = map[mapi.PropType]scalarCodec{
-	mapi.PtShort:    {formatInt, parseIntBits(16, func(n int64) any { return int16(n) }), sliceOf[int16]},
+	// #nosec G115 -- parseIntBits validates bit width (16/32) before calling converter
+	mapi.PtShort: {formatInt, parseIntBits(16, func(n int64) any { return int16(n) }), sliceOf[int16]},
+	// #nosec G115 -- parseIntBits validates bit width (16/32) before calling converter
 	mapi.PtLong:     {formatInt, parseIntBits(32, func(n int64) any { return int32(n) }), sliceOf[int32]},
 	mapi.PtI8:       {formatInt, parseIntBits(64, func(n int64) any { return n }), sliceOf[int64]},
 	mapi.PtCurrency: {formatInt, parseIntBits(64, func(n int64) any { return n }), sliceOf[int64]},

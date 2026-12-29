@@ -61,13 +61,7 @@ type SimulationResult struct {
 func SimulatePolicy(opts SimOptions, records []directory.DMARCSimulatorRecord) SimulationResult {
 	adkim := normalizeAlign(opts.ADKIM)
 	aspf := normalizeAlign(opts.ASPF)
-	pct := opts.Pct
-	if pct < 0 {
-		pct = 0
-	}
-	if pct > 100 {
-		pct = 100
-	}
+	pct := min(max(opts.Pct, 0), 100)
 	sp := strings.ToLower(strings.TrimSpace(opts.SP))
 	res := SimulationResult{
 		Domain: strings.ToLower(strings.TrimSpace(opts.Domain)),
@@ -130,7 +124,7 @@ func evalDKIMAligned(rec directory.DMARCSimulatorRecord, mode string) bool {
 		return strings.EqualFold(strings.TrimSpace(rec.DKIMEval), "pass")
 	}
 	headerFrom := strings.ToLower(strings.TrimSpace(rec.HeaderFrom))
-	for _, entry := range strings.Split(rec.DKIMResults, ";") {
+	for entry := range strings.SplitSeq(rec.DKIMResults, ";") {
 		dom, status := parseAuthPair(entry)
 		if status != "pass" {
 			continue
@@ -154,7 +148,7 @@ func evalSPFAligned(rec directory.DMARCSimulatorRecord, mode string) bool {
 		}
 		return domainsAligned(headerFrom, envFrom, mode)
 	}
-	for _, entry := range strings.Split(rec.SPFResults, ";") {
+	for entry := range strings.SplitSeq(rec.SPFResults, ";") {
 		dom, status := parseAuthPair(entry)
 		if status != "pass" {
 			continue

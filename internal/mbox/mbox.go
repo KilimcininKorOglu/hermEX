@@ -222,8 +222,8 @@ func (w *Writer) WriteMessage(raw []byte, date time.Time, sender string) error {
 func (w *Writer) writeEscapedBody(raw []byte) error {
 	normalized := bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n"))
 	normalized = bytes.TrimSuffix(normalized, []byte("\n"))
-	lines := bytes.Split(normalized, []byte("\n"))
-	for _, line := range lines {
+	lines := bytes.SplitSeq(normalized, []byte("\n"))
+	for line := range lines {
 		s := string(line)
 		if isFromEscapable(s) {
 			if err := w.bw.WriteByte('>'); err != nil {

@@ -299,7 +299,7 @@ func TestExportPreservesUTF8AcrossFoldBoundary(t *testing.T) {
 	if !utf8.Valid(out) {
 		t.Fatalf("folded output is not valid UTF-8: %q", out)
 	}
-	for _, phys := range strings.Split(strings.TrimSuffix(string(out), "\r\n"), "\r\n") {
+	for phys := range strings.SplitSeq(strings.TrimSuffix(string(out), "\r\n"), "\r\n") {
 		if len(phys) > 75 {
 			t.Errorf("physical line exceeds 75 octets (%d): %q", len(phys), phys)
 		}

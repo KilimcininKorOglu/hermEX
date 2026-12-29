@@ -2,6 +2,7 @@ package rop
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -201,12 +202,7 @@ func isProtectedStoreProp(tag mapi.PropTag) bool {
 }
 
 func hasProtectedStoreTag(tags []mapi.PropTag) bool {
-	for i := range tags {
-		if isProtectedStoreProp(tags[i]) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(tags, isProtectedStoreProp)
 }
 
 func hasProtectedStoreProp(props []mapi.TaggedPropVal) bool {

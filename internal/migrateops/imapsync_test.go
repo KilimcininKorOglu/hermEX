@@ -283,7 +283,7 @@ func (m *mockIMAPServer) handleUIDCmd(w *bufio.Writer, tag, rest, selected strin
 
 func (m *mockIMAPServer) handleUIDFetch(w *bufio.Writer, tag, uidSet, rest string, items []mockIMAPMsg) {
 	want := map[uint32]bool{}
-	for _, s := range strings.Split(uidSet, ",") {
+	for s := range strings.SplitSeq(uidSet, ",") {
 		if u, err := strconv.ParseUint(strings.TrimSpace(s), 10, 32); err == nil {
 			want[uint32(u)] = true
 		}
@@ -456,8 +456,7 @@ func (f *fakeJobStore) FinishMigrationJob(id int64, status string, p directory.M
 }
 
 func TestMigrationWorkerExecutionAndLiveCancel(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	firstDone := make(chan struct{})
 	var mgr *Manager
 	var jobID int64 = 77
@@ -515,11 +514,11 @@ func TestMigrationWorkerExecutionAndLiveCancel(t *testing.T) {
 
 func parseSearchMinUID(rest string) uint32 {
 	upper := strings.ToUpper(rest)
-	idx := strings.Index(upper, "UID ")
-	if idx < 0 {
+	_, after, ok := strings.Cut(upper, "UID ")
+	if !ok {
 		return 0
 	}
-	rangePart := strings.TrimSpace(upper[idx+4:])
+	rangePart := strings.TrimSpace(after)
 	colon := strings.IndexByte(rangePart, ':')
 	if colon > 0 {
 		rangePart = rangePart[:colon]

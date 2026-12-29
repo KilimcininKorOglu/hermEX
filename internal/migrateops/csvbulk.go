@@ -256,8 +256,7 @@ func provisionCSVUser(dir BulkDirectory, u parsedUserRow, opt CSVBulkOptions) er
 		maildir = opt.MaildirFor(u.email)
 	}
 	if _, err := dir.CreateUser(u.email, u.pass, maildir); err != nil {
-		var shortErr *directory.PasswordTooShortError
-		if errors.As(err, &shortErr) {
+		if shortErr, ok := errors.AsType[*directory.PasswordTooShortError](err); ok {
 			return fmt.Errorf("password policy requires >= %d chars", shortErr.Min)
 		}
 		return err

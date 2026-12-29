@@ -12,16 +12,17 @@ const (
 	CapVacationResponse = "urn:ietf:params:jmap:vacationresponse"
 	CapSieve            = "urn:ietf:params:jmap:sieve"
 	CapQuota            = "urn:ietf:params:jmap:quota"
-	CapWebSocket        = "urn:ietf:params:jmap:websocket"
-	CapMDN              = "urn:ietf:params:jmap:mdn"
-	CapBlob             = "urn:ietf:params:jmap:blob"
-	CapContacts         = "urn:ietf:params:jmap:contacts"
-	CapCalendars        = "urn:ietf:params:jmap:calendars"
-	CapPrincipals       = "urn:ietf:params:jmap:principals"
-	CapPrincipalsOwner  = "urn:ietf:params:jmap:principals:owner"
-	CapTasks            = "urn:ietf:params:jmap:tasks"
-	CapTasksParse       = "urn:ietf:params:jmap:tasks:parse"
-	CapMaskedEmail      = "https://www.fastmail.com/dev/maskedemail"
+	// #nosec G101 -- RFC 8887 JMAP WebSocket capability URN, not a secret
+	CapWebSocket       = "urn:ietf:params:jmap:websocket"
+	CapMDN             = "urn:ietf:params:jmap:mdn"
+	CapBlob            = "urn:ietf:params:jmap:blob"
+	CapContacts        = "urn:ietf:params:jmap:contacts"
+	CapCalendars       = "urn:ietf:params:jmap:calendars"
+	CapPrincipals      = "urn:ietf:params:jmap:principals"
+	CapPrincipalsOwner = "urn:ietf:params:jmap:principals:owner"
+	CapTasks           = "urn:ietf:params:jmap:tasks"
+	CapTasksParse      = "urn:ietf:params:jmap:tasks:parse"
+	CapMaskedEmail     = "https://www.fastmail.com/dev/maskedemail"
 )
 
 // Request represents an RFC 8620 §3.3 JMAP method request envelope.

@@ -148,7 +148,7 @@ func compileCronFields(cs *Schedule, fields []string) error {
 }
 
 func parseCronField(field string, minVal, maxVal int, wrapSunday bool, dst []bool) error {
-	for _, part := range strings.Split(field, ",") {
+	for part := range strings.SplitSeq(field, ",") {
 		if err := parseCronPart(strings.TrimSpace(part), minVal, maxVal, wrapSunday, dst); err != nil {
 			return err
 		}
@@ -179,12 +179,12 @@ func parseCronPart(part string, minVal, maxVal int, wrapSunday bool, dst []bool)
 }
 
 func splitCronStep(part string) (string, int, error) {
-	idx := strings.IndexByte(part, '/')
-	if idx < 0 {
+	before, after, ok := strings.Cut(part, "/")
+	if !ok {
 		return part, 1, nil
 	}
-	base := strings.TrimSpace(part[:idx])
-	rawStep := strings.TrimSpace(part[idx+1:])
+	base := strings.TrimSpace(before)
+	rawStep := strings.TrimSpace(after)
 	step, err := strconv.Atoi(rawStep)
 	if err != nil || step <= 0 {
 		return "", 0, fmt.Errorf("invalid step %q", rawStep)
@@ -196,16 +196,16 @@ func parseCronRange(base string, minVal, maxVal int) (int, int, error) {
 	if base == "*" {
 		return minVal, maxVal, nil
 	}
-	dash := strings.IndexByte(base, '-')
-	if dash < 0 {
+	before, after, ok := strings.Cut(base, "-")
+	if !ok {
 		v, err := parseCronBound(base, minVal, maxVal)
 		if err != nil {
 			return 0, 0, fmt.Errorf("value %q out of range %d..%d", base, minVal, maxVal)
 		}
 		return v, v, nil
 	}
-	lo, errLo := parseCronBound(base[:dash], minVal, maxVal)
-	hi, errHi := parseCronBound(base[dash+1:], minVal, maxVal)
+	lo, errLo := parseCronBound(before, minVal, maxVal)
+	hi, errHi := parseCronBound(after, minVal, maxVal)
 	if errLo != nil || errHi != nil || lo > hi {
 		return 0, 0, fmt.Errorf("range %q out of bounds %d..%d", base, minVal, maxVal)
 	}

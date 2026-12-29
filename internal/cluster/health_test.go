@@ -164,7 +164,7 @@ func TestDefaultProbeHTTPDegradedAndDefaultServerFallback(t *testing.T) {
 	}
 
 	// Open circuit on default node 0 -> DefaultServer must fall back to node 1.
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		r.RecordNodeFailure(0, "down")
 	}
 	def, ok := r.DefaultServer()

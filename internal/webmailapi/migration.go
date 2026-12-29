@@ -95,9 +95,9 @@ func (s *Server) handleImportArchive(w http.ResponseWriter, r *http.Request) {
 	}
 	defer closeStore(st)
 
+	// #nosec G120 -- boundBody middleware caps /api/v1/mail/import-archive with maxMigrationUpload via MaxBytesReader
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
-		var maxErr *http.MaxBytesError
-		if errors.As(err, &maxErr) {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "request body too large"})
 			return
 		}

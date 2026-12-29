@@ -144,7 +144,7 @@ func assertMaskedFirstDelivery(t *testing.T, d *SQLDirectory, me MaskedEmail) Ma
 func assertMaskedMuteDeleteAndCollision(t *testing.T, d *SQLDirectory, me MaskedEmail) {
 	t.Helper()
 	if _, err := d.UpdateMaskedEmail("bob@mask.test", me.ID, MaskedEmailPatch{
-		Description: strPtr("hijack"),
+		Description: new("hijack"),
 	}); !errors.Is(err, ErrMaskedEmailNotFound) {
 		t.Fatalf("cross-user update err = %v, want ErrMaskedEmailNotFound", err)
 	}
@@ -212,5 +212,3 @@ func assertIdentityContains(t *testing.T, d *SQLDirectory, login, addr string, w
 		t.Fatalf("Identities(%s) contains %q = %v, want %v (all=%v)", login, addr, found, want, ids)
 	}
 }
-
-func strPtr(s string) *string { return &s }

@@ -38,7 +38,7 @@ func init() {
 
 func splitCLISenders(csv string) []string {
 	var out []string
-	for _, p := range strings.Split(csv, ",") {
+	for p := range strings.SplitSeq(csv, ",") {
 		if t := strings.TrimSpace(p); t != "" {
 			out = append(out, t)
 		}

@@ -97,6 +97,7 @@ func readBERLengthStream(r io.Reader, maxBytes int) (int, error) {
 	for _, b := range buf {
 		length = (length << 8) | uint64(b)
 	}
+	// #nosec G115 -- maxBytes is a positive BER decode cap
 	if length > uint64(maxBytes) {
 		return 0, errBERTooLarge
 	}
@@ -165,7 +166,7 @@ func readBERLengthSlice(data []byte) (length, consumed int, err error) {
 		return 0, 0, errBERTruncated
 	}
 	var val uint64
-	for i := 0; i < n; i++ {
+	for i := range n {
 		val = (val << 8) | uint64(data[1+i])
 	}
 	if val > uint64(defaultMaxMessageBytes*4) {
@@ -212,15 +213,18 @@ func encodeBER(tag byte, content []byte) []byte {
 
 func encodeBERLength(n int) []byte {
 	if n < 0x80 {
+		// #nosec G115 -- n < 128 short-form BER length
 		return []byte{byte(n)}
 	}
 	var buf [4]byte
+	// #nosec G115 -- BER length is non-negative and bounded
 	binary.BigEndian.PutUint32(buf[:], uint32(n))
 	start := 0
 	for start < 3 && buf[start] == 0 {
 		start++
 	}
 	out := make([]byte, 0, 1+(4-start))
+	// #nosec G115 -- start is in [0, 3], so 0x80|(4-start) is in [0x81, 0x84]
 	out = append(out, byte(0x80|(4-start)))
 	return append(out, buf[start:]...)
 }

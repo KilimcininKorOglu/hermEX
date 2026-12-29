@@ -1041,6 +1041,7 @@ func decodeSFRestriction(r *sfReader) (mapi.Restriction, error) {
 	if err != nil {
 		return mapi.Restriction{}, err
 	}
+	// #nosec G115 -- [MS-OXOCFG] restriction type is a 1-byte wire field
 	resType := mapi.RestrictionType(rt)
 	if res, handled, cErr := decodeSFCompositeRestriction(r, resType); handled {
 		return res, cErr
@@ -1127,7 +1128,8 @@ func decodeSFProperty(r *sfReader) (mapi.Restriction, error) {
 		return mapi.Restriction{}, err
 	}
 	return mapi.Restriction{
-		Type:  mapi.ResProperty,
+		Type: mapi.ResProperty,
+		// #nosec G115 -- [MS-OXOCFG] relop is a 1-byte wire field
 		Value: mapi.PropertyRestriction{Relop: mapi.Relop(relop), PropTag: mapi.PropTag(tag), PropVal: pv},
 	}, nil
 }
@@ -1140,7 +1142,8 @@ func decodeSFCompare(r *sfReader) (mapi.Restriction, error) {
 		return mapi.Restriction{}, errTruncated
 	}
 	return mapi.Restriction{
-		Type:  mapi.ResPropCompare,
+		Type: mapi.ResPropCompare,
+		// #nosec G115 -- [MS-OXOCFG] relop is a 1-byte wire field
 		Value: mapi.ComparePropsRestriction{Relop: mapi.Relop(relop), PropTag1: mapi.PropTag(t1), PropTag2: mapi.PropTag(t2)},
 	}, nil
 }
@@ -1153,7 +1156,8 @@ func decodeSFBitmask(r *sfReader) (mapi.Restriction, error) {
 		return mapi.Restriction{}, errTruncated
 	}
 	return mapi.Restriction{
-		Type:  mapi.ResBitmask,
+		Type: mapi.ResBitmask,
+		// #nosec G115 -- [MS-OXOCFG] bitmask relop is a 1-byte wire field
 		Value: mapi.BitmaskRestriction{Relop: mapi.BitmaskRelop(relop), PropTag: mapi.PropTag(tag), Mask: mask},
 	}, nil
 }

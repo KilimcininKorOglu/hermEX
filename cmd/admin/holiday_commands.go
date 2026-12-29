@@ -223,7 +223,7 @@ func runDomainHolidayPacks(c *cmdContext) {
 
 func parseDomainHolidayCodes(raw string) []directory.DomainHolidayPack {
 	out := make([]directory.DomainHolidayPack, 0)
-	for _, part := range strings.Split(raw, ",") {
+	for part := range strings.SplitSeq(raw, ",") {
 		if code := strings.TrimSpace(part); code != "" {
 			out = append(out, directory.DomainHolidayPack{PackCode: code})
 		}

@@ -6,7 +6,7 @@ package mobileconfig
 import (
 	"bytes"
 	"crypto"
-	"crypto/sha1"
+	"crypto/sha1" // #nosec G505 -- RFC 4122 version 5 deterministic UUID requires SHA-1
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
@@ -498,6 +498,7 @@ func deterministicUUID(seed string) string {
 	buf := make([]byte, 0, len(ns)+len(seed))
 	buf = append(buf, ns[:]...)
 	buf = append(buf, seed...)
+	// #nosec G401 -- RFC 4122 version 5 deterministic UUID requires SHA-1
 	digest := sha1.Sum(buf)
 	var sum [16]byte
 	copy(sum[:], digest[:16])
@@ -664,10 +665,12 @@ func ResolveSigningCert(loader CertLoader, hostname, tlsCertFile, tlsKeyFile str
 		}
 	}
 	if strings.TrimSpace(tlsCertFile) != "" && strings.TrimSpace(tlsKeyFile) != "" {
+		// #nosec G304 -- tlsCertFile is an operator-configured server path from config.json
 		cRaw, cErr := os.ReadFile(tlsCertFile)
 		if cErr != nil {
 			return "", "", false, fmt.Errorf("mobileconfig: read fallback cert: %w", cErr)
 		}
+		// #nosec G304 -- tlsKeyFile is an operator-configured server path from config.json
 		kRaw, kErr := os.ReadFile(tlsKeyFile)
 		if kErr != nil {
 			return "", "", false, fmt.Errorf("mobileconfig: read fallback key: %w", kErr)

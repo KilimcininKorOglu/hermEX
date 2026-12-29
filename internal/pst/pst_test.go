@@ -311,10 +311,7 @@ func appendU32(b []byte, v uint32) []byte {
 }
 
 func makeANSIBlock(bid uint32, ib uint64, crypt byte, raw []byte) []byte {
-	padded := ((len(raw) + 12 + 63) / 64) * 64
-	if padded < 64 {
-		padded = 64
-	}
+	padded := max(((len(raw)+12+63)/64)*64, 64)
 	blk := make([]byte, padded)
 	copy(blk, raw)
 	EncodeBlock(crypt, uint64(bid), blk[:len(raw)])

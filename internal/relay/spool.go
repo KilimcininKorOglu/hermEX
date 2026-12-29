@@ -325,10 +325,7 @@ func (s *Spool) insert(from, ret, envid string, recipients []DSNRecipient, body 
 	lane := LaneForPriority(prio)
 	relUnix := unixOrZero(opts.ReleaseAt)
 	byUnix := unixOrZero(opts.DeliverByAt)
-	nextUnix := now.Unix()
-	if relUnix > nextUnix {
-		nextUnix = relUnix
-	}
+	nextUnix := max(relUnix, now.Unix())
 	traceFlag := boolInt(opts.DeliverByTrace)
 	localFlag := boolInt(opts.LocalRelease)
 	tp, ts := sanitizeEnqueueTrace(opts)
@@ -549,9 +546,11 @@ func (s *Spool) MarkDeliverByNotified(recipientID int64) error {
 func (s *Spool) CountFutureRelease(owner string) (userCount, systemCount int, err error) {
 	// #nosec G202 -- s.table returns fixed literal table name
 	tbl := s.table("messages")
+	// #nosec G202 -- s.table returns fixed literal table name
 	if err = s.db.QueryRow(`SELECT COUNT(*) FROM ` + tbl + ` WHERE release_at > 0`).Scan(&systemCount); err != nil {
 		return 0, 0, err
 	}
+	// #nosec G202 -- s.table returns fixed literal table name
 	if err = s.db.QueryRow(`SELECT COUNT(*) FROM `+tbl+` WHERE release_at > 0 AND envelope_from = ?`, owner).Scan(&userCount); err != nil {
 		return 0, 0, err
 	}
@@ -657,6 +656,7 @@ func (s *Spool) ListFiltered(lane string) (got []QueueEntry, err error) {
 	if err != nil {
 		return nil, err
 	}
+	// #nosec G202 -- s.table returns fixed literal table names
 	q := `
 SELECT r.id, m.id, m.envelope_from, r.recipient, r.attempts,
        m.enqueued_at, r.next_attempt, r.last_error, LENGTH(m.body),

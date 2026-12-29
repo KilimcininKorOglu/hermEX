@@ -243,8 +243,8 @@ func readCSVRecords(raw []byte) ([][]string, error) {
 
 func detectCSVDelimiter(text string) rune {
 	firstLine := text
-	if nl := strings.IndexByte(text, '\n'); nl >= 0 {
-		firstLine = text[:nl]
+	if before, _, ok := strings.Cut(text, "\n"); ok {
+		firstLine = before
 	}
 	commas, semis := countUnquotedDelimiters(firstLine)
 	if semis > commas {

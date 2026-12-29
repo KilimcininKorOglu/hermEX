@@ -511,7 +511,7 @@ func sameConversation(tgtConv []byte, tgtRefs map[string]bool, tgtTopic string, 
 func threadRefSet(th objectstore.ThreadHeaders) map[string]bool {
 	out := map[string]bool{}
 	addTokens := func(raw string) {
-		for _, tok := range strings.Fields(raw) {
+		for tok := range strings.FieldsSeq(raw) {
 			norm := strings.ToLower(strings.Trim(strings.TrimSpace(tok), "<>"))
 			if norm != "" {
 				out[norm] = true

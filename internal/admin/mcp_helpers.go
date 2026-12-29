@@ -98,8 +98,7 @@ func normalizeKey(s string) string {
 
 func structFieldLookup(rt reflect.Type) map[string]string {
 	lookup := make(map[string]string, rt.NumField()*2)
-	for i := range rt.NumField() {
-		f := rt.Field(i)
+	for f := range rt.Fields() {
 		canonical := fieldJSONName(f)
 		if canonical == "" {
 			continue

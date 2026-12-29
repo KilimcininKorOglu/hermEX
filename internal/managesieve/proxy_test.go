@@ -247,7 +247,7 @@ func TestManageSieveFailsFastWhenCircuitOpen(t *testing.T) {
 		}{"bob@hermex.test": {dir: "/nonexistent/bob", hs: 1}},
 	}
 	router := cluster.NewRouter(0, false, store, store, nil)
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		router.RecordNodeFailure(1, "down")
 	}
 	pod0Auth := directory.StaticAccounts{"bob@hermex.test": {Password: "secret", MailboxPath: "/nonexistent/bob"}}

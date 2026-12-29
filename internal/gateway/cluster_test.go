@@ -414,7 +414,7 @@ func TestGatewayReturns503WhenCircuitBreakerOpen(t *testing.T) {
 		routes:  map[string]int{"bob@hermex.test": 1},
 	}
 	router := cluster.NewRouter(0, false, store, store, nil)
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		router.RecordNodeFailure(1, "down")
 	}
 	h := WithClusterProxy(ClusterProxyConfig{

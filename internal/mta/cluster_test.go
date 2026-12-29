@@ -306,7 +306,7 @@ func TestMTAClusterFailsFastWithTempErrorWhenCircuitOpen(t *testing.T) {
 		accts:   map[string]mtaClusterAcct{"bob@hermex.test": {pass: "pw", dir: "/nonexistent/bob", hs: 1}},
 	}
 	r := cluster.NewRouter(0, false, pod0Dir, pod0Dir, nil)
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		r.RecordNodeFailure(1, "down")
 	}
 	EnableClusterDelivery(r, []byte("mta-cb-secret"), nil)
@@ -317,8 +317,7 @@ func TestMTAClusterFailsFastWithTempErrorWhenCircuitOpen(t *testing.T) {
 	mustNoErr(t, "MAIL", sess.Mail("ext@example.net", smtp.MailParams{}))
 	mustNoErr(t, "RCPT", sess.Rcpt("bob@hermex.test", smtp.RcptParams{}))
 	dataErr := sess.Data(strings.NewReader("Subject: CircuitOpen\r\n\r\nbody\r\n"))
-	var te *smtp.TempError
-	if !errors.As(dataErr, &te) {
+	if _, ok := errors.AsType[*smtp.TempError](dataErr); !ok {
 		t.Fatalf("circuit-open DATA err = %v, want *smtp.TempError", dataErr)
 	}
 }

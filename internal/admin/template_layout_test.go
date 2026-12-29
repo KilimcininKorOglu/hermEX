@@ -2,8 +2,10 @@ package admin
 
 import (
 	"io/fs"
+	"maps"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -86,19 +88,14 @@ func hasGridClass(attrs string) bool {
 	if len(m) < 2 {
 		return false
 	}
-	for _, tok := range strings.Fields(m[1]) {
-		if tok == "grid" {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(strings.Fields(m[1]), "grid")
 }
 
 func checkCSSClassTokens(t *testing.T, name, cleaned string, cssClasses map[string]bool) {
 	t.Helper()
 	seen := make(map[string]bool)
 	for _, m := range reClassAttr.FindAllStringSubmatch(cleaned, -1) {
-		for _, tok := range strings.Fields(m[1]) {
+		for tok := range strings.FieldsSeq(m[1]) {
 			if seen[tok] || cssClasses[tok] {
 				continue
 			}
@@ -159,9 +156,7 @@ func mergeTemplateStyleClasses(base map[string]bool, raw string) map[string]bool
 		return base
 	}
 	merged := make(map[string]bool, len(base)+16)
-	for k, v := range base {
-		merged[k] = v
-	}
+	maps.Copy(merged, base)
 	for _, blk := range styles {
 		for _, m := range reCSSClass.FindAllStringSubmatch(blk, -1) {
 			merged[m[1]] = true

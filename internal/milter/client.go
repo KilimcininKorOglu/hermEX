@@ -498,8 +498,8 @@ func ParseListenAddr(raw string) (network, addr string, err error) {
 	if trimmed == "" {
 		return "", "", nil
 	}
-	if strings.HasPrefix(trimmed, "unix://") {
-		sockPath := strings.TrimPrefix(trimmed, "unix://")
+	if after, ok := strings.CutPrefix(trimmed, "unix://"); ok {
+		sockPath := after
 		if !strings.HasPrefix(sockPath, "/") || strings.Contains(sockPath, "..") {
 			return "", "", fmt.Errorf("milter: invalid unix listen path %q", raw)
 		}

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -107,9 +108,7 @@ func indexSharedByEmail(shared map[string]sharedAccount) map[string]sharedAccoun
 func buildSelfPrincipal(c caller, baseCaps map[string]any) principalRecord {
 	id := PrincipalIDFor(c.email)
 	acctCaps := map[string]any{}
-	for k, v := range baseCaps {
-		acctCaps[k] = v
-	}
+	maps.Copy(acctCaps, baseCaps)
 	return principalRecord{
 		id:    id,
 		email: c.email,

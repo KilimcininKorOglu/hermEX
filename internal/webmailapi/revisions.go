@@ -379,8 +379,7 @@ func (s *Server) handleRestorePIMRevision(w http.ResponseWriter, r *http.Request
 		return
 	}
 	newCN, err := mb.st.RestoreItemRevision(id, revID, lock.CN, lock.HasLock, mb.user)
-	var vce *objectstore.VersionConflictError
-	if errors.As(err, &vce) {
+	if vce, ok := errors.AsType[*objectstore.VersionConflictError](err); ok {
 		writeVersionConflict(w, mb.st, id, vce.CurrentCN, loadCurrent(mb.st, id), nil)
 		return
 	}
@@ -676,8 +675,7 @@ func (s *Server) localRestorePublicRevision(w http.ResponseWriter, email string,
 		return
 	}
 	newCN, err := st.RestoreItemRevision(info.ID, revID, lock.CN, lock.HasLock, email)
-	var vce *objectstore.VersionConflictError
-	if errors.As(err, &vce) {
+	if vce, ok := errors.AsType[*objectstore.VersionConflictError](err); ok {
 		detail, msgID, found := s.loadPublicMessageDetail(email, fid, uid)
 		var curAny any
 		if found && msgID >= 0 {

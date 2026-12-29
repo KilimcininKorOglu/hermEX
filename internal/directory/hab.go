@@ -398,7 +398,7 @@ func (d *SQLDirectory) verifyManagerChain(userLow, mgrLow string) error {
 		return errors.New("manager account not found")
 	}
 	cur := mgrLow
-	for depth := 0; depth < 32; depth++ {
+	for range 32 {
 		h, found, err := d.GetUserHierarchy(cur)
 		if err != nil || !found || h.ManagerEmail == "" {
 			return err

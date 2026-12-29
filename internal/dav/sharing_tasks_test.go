@@ -95,8 +95,8 @@ func currentPrivSet(section string) string {
 		return ""
 	}
 	rest := section[start:]
-	if end := strings.Index(rest, "</current-user-privilege-set>"); end >= 0 {
-		return rest[:end]
+	if before, _, ok := strings.Cut(rest, "</current-user-privilege-set>"); ok {
+		return before
 	}
 	return rest
 }
@@ -107,8 +107,8 @@ func sharedTasksSection(xmlBody, href string) string {
 		return ""
 	}
 	rest := xmlBody[idx:]
-	if end := strings.Index(rest, "</response>"); end >= 0 {
-		return rest[:end]
+	if before, _, ok := strings.Cut(rest, "</response>"); ok {
+		return before
 	}
 	return rest
 }

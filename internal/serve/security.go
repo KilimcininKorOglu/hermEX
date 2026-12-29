@@ -75,7 +75,7 @@ func isSafeSandboxCSP(raw string) bool {
 	}
 	hasSandbox := false
 	hasDefaultNone := false
-	for _, part := range strings.Split(raw, ";") {
+	for part := range strings.SplitSeq(raw, ";") {
 		dir := strings.ToLower(strings.TrimSpace(part))
 		if dir == "" {
 			continue

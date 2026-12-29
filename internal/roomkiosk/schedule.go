@@ -410,7 +410,7 @@ func extractOrganizerEmail(msg *oxcmail.Message, rawICS []byte) string {
 }
 
 func parseOrganizerFromICS(raw []byte) string {
-	for _, line := range strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n") {
+	for line := range strings.SplitSeq(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n") {
 		upper := strings.ToUpper(line)
 		if !strings.HasPrefix(upper, "ORGANIZER") {
 			continue

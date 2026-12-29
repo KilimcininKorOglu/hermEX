@@ -3,6 +3,7 @@ package mta
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -210,19 +211,15 @@ func (s *session) executeMatrixWebhook(m routingmatrix.MatchResult, to string) e
 
 func appendUniqueID(m map[string][]int64, key string, id int64) {
 	list := m[key]
-	for i := range list {
-		if list[i] == id {
-			return
-		}
+	if slices.Contains(list, id) {
+		return
 	}
 	m[key] = append(list, id)
 }
 
 func (s *session) appendInboundVirtual(addr string) {
-	for i := range s.inboundVirtual {
-		if s.inboundVirtual[i] == addr {
-			return
-		}
+	if slices.Contains(s.inboundVirtual, addr) {
+		return
 	}
 	s.inboundVirtual = append(s.inboundVirtual, addr)
 }

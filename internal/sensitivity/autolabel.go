@@ -2,6 +2,7 @@ package sensitivity
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -448,12 +449,7 @@ func containsCRLF(raw []byte) bool {
 }
 
 func containsLF(raw []byte) bool {
-	for i := range raw {
-		if raw[i] == '\n' {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(raw, '\n')
 }
 
 func addrListMatches(patterns []string, addr string) bool {

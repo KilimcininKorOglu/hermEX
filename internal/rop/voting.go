@@ -1,6 +1,7 @@
 package rop
 
 import (
+	"slices"
 	"strings"
 
 	"hermex/internal/mapi"
@@ -147,13 +148,13 @@ func findSentMessageByInternetID(st *objectstore.Store, internetID string) int64
 	if err != nil {
 		return 0
 	}
-	for i := len(msgs) - 1; i >= 0; i-- {
-		pv, err := st.GetMessageProperties(msgs[i].ID, mapi.PrInternetMessageID)
+	for _, msg := range slices.Backward(msgs) {
+		pv, err := st.GetMessageProperties(msg.ID, mapi.PrInternetMessageID)
 		if err != nil {
 			continue
 		}
 		if strings.TrimSpace(votingStrProp(pv, mapi.PrInternetMessageID)) == want {
-			return msgs[i].ID
+			return msg.ID
 		}
 	}
 	return 0

@@ -234,8 +234,8 @@ func (f *fakeDir) ListAlertEvents(flt directory.AlertEventFilter) ([]directory.A
 		return nil, err
 	}
 	var out []directory.AlertEvent
-	for i := len(f.alertEvents) - 1; i >= 0; i-- {
-		ev := f.alertEvents[i]
+	for _, ev := range slices.Backward(f.alertEvents) {
+
 		if flt.RuleID > 0 && ev.RuleID != flt.RuleID {
 			continue
 		}

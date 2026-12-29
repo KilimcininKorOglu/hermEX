@@ -11,7 +11,7 @@ func execSQLFileStatements(t *testing.T, db *sql.DB, relPath string) {
 	t.Helper()
 	raw, err := os.ReadFile(relPath)
 	mustNoErr(t, "read sql file "+relPath, err)
-	for _, part := range strings.Split(string(raw), ";") {
+	for part := range strings.SplitSeq(string(raw), ";") {
 		stmt := strings.TrimSpace(part)
 		if stmt == "" {
 			continue

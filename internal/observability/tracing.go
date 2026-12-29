@@ -211,7 +211,7 @@ func ParseOTLPHeaders(raw string) (map[string]string, error) {
 
 func parseLineHeaders(raw string) (map[string]string, error) {
 	out := make(map[string]string)
-	for _, line := range strings.Split(raw, "\n") {
+	for line := range strings.SplitSeq(raw, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue

@@ -2,6 +2,7 @@ package jmap
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -117,12 +118,7 @@ func walkWildcard(arr []any, rest []string) ([]any, bool) {
 }
 
 func containsWildcard(segs []string) bool {
-	for i := range segs {
-		if segs[i] == "*" {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(segs, "*")
 }
 
 func unescapePointer(s string) string {

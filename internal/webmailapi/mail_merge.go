@@ -574,10 +574,10 @@ func (s *Server) deliverOneMailMergeItem(store mailMergeStore, item directory.Ma
 
 func ensureBulkPrecedence(raw []byte) []byte {
 	hdr := raw
-	if idx := bytes.Index(raw, []byte("\r\n\r\n")); idx >= 0 {
-		hdr = raw[:idx]
-	} else if idx := bytes.Index(raw, []byte("\n\n")); idx >= 0 {
-		hdr = raw[:idx]
+	if before, _, ok := bytes.Cut(raw, []byte("\r\n\r\n")); ok {
+		hdr = before
+	} else if before, _, ok := bytes.Cut(raw, []byte("\n\n")); ok {
+		hdr = before
 	}
 	for line := range bytes.SplitSeq(hdr, []byte("\n")) {
 		trimmed := strings.ToLower(strings.TrimSpace(string(line)))

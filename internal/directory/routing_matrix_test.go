@@ -50,7 +50,7 @@ func assertRoutingMatrixRejectsHostile(t *testing.T, d *SQLDirectory, domA, domB
 		{DomainID: domA, Name: "bad-folder", DomainMatchMode: RoutingDomainModeExact, TargetType: RoutingTargetMailbox, TargetValue: "team@matrixa.test", TargetFolder: "../escape"},
 		{DomainID: domA, Name: "bad-hdr", DomainMatchMode: RoutingDomainModeExact, TargetType: RoutingTargetDrop, AddHeadersJSON: `{"X-Bad":"a\r\nb"}`},
 		{DomainID: domB, Name: "missing-hook", DomainMatchMode: RoutingDomainModeExact, TargetType: RoutingTargetInboundWebhook},
-		{DomainID: domA, Name: "bad-relay-prio", DomainMatchMode: RoutingDomainModeExact, TargetType: RoutingTargetRelay, TargetValue: "out@ext.test", RelayPriority: intPtr(20)},
+		{DomainID: domA, Name: "bad-relay-prio", DomainMatchMode: RoutingDomainModeExact, TargetType: RoutingTargetRelay, TargetValue: "out@ext.test", RelayPriority: new(20)},
 	}
 	for i := range bad {
 		if _, err := d.CreateRecipientRoutingRule(bad[i]); err == nil {

@@ -86,7 +86,7 @@ func ParseCron(expr, timezone string) (*CronSchedule, error) {
 }
 
 func parseField(field string, minVal, maxVal int, wrapSunday bool, dst []bool) error {
-	for _, part := range strings.Split(field, ",") {
+	for part := range strings.SplitSeq(field, ",") {
 		if err := parsePart(strings.TrimSpace(part), minVal, maxVal, wrapSunday, dst); err != nil {
 			return err
 		}
@@ -117,32 +117,32 @@ func parsePart(part string, minVal, maxVal int, wrapSunday bool, dst []bool) err
 }
 
 func splitStep(part string) (string, int, error) {
-	slash := strings.IndexByte(part, '/')
-	if slash < 0 {
+	before, after, ok := strings.Cut(part, "/")
+	if !ok {
 		return part, 1, nil
 	}
-	stepStr := part[slash+1:]
+	stepStr := after
 	step, err := strconv.Atoi(stepStr)
 	if err != nil || step <= 0 {
 		return "", 0, fmt.Errorf("invalid step %q", stepStr)
 	}
-	return part[:slash], step, nil
+	return before, step, nil
 }
 
 func parseRangeBounds(rangeStr string, minVal, maxVal int) (int, int, error) {
 	if rangeStr == "*" {
 		return minVal, maxVal, nil
 	}
-	dash := strings.IndexByte(rangeStr, '-')
-	if dash < 0 {
+	before, after, ok := strings.Cut(rangeStr, "-")
+	if !ok {
 		v, err := parseBoundedInt(rangeStr, minVal, maxVal)
 		return v, v, err
 	}
-	lo, err := parseBoundedInt(rangeStr[:dash], minVal, maxVal)
+	lo, err := parseBoundedInt(before, minVal, maxVal)
 	if err != nil {
 		return 0, 0, err
 	}
-	hi, err := parseBoundedInt(rangeStr[dash+1:], minVal, maxVal)
+	hi, err := parseBoundedInt(after, minVal, maxVal)
 	if err != nil {
 		return 0, 0, err
 	}

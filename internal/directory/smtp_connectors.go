@@ -116,8 +116,8 @@ func normalizeDomainList(raw []string) ([]string, error) {
 			continue
 		}
 		check := clean
-		if strings.HasPrefix(clean, "*.") {
-			check = strings.TrimPrefix(clean, "*.")
+		if after, ok := strings.CutPrefix(clean, "*."); ok {
+			check = after
 		}
 		if check == "" || !strings.Contains(check, ".") || strings.Contains(check, "*") || !validHost(check) {
 			return nil, fmt.Errorf("%w: invalid domain pattern %q", ErrInvalidSMTPConnector, entry)
@@ -314,8 +314,8 @@ func MatchConnectorDomain(pattern, domain string) bool {
 	if p == "" || d == "" {
 		return false
 	}
-	if strings.HasPrefix(p, "*.") {
-		suffix := strings.TrimPrefix(p, "*.")
+	if after, ok := strings.CutPrefix(p, "*."); ok {
+		suffix := after
 		return d == suffix || strings.HasSuffix(d, "."+suffix)
 	}
 	return d == p

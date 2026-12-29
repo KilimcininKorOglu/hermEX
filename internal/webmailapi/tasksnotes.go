@@ -351,8 +351,7 @@ func (s *Server) handleUpdateTask(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeTaskUpdateError(w http.ResponseWriter, st *objectstore.Store, id int64, in taskJSON, err error) {
-	var vce *objectstore.VersionConflictError
-	if errors.As(err, &vce) {
+	if vce, ok := errors.AsType[*objectstore.VersionConflictError](err); ok {
 		cur, found := loadCurrentTaskJSON(st, id)
 		var diffs []conflictFieldDiff
 		if found {

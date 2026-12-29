@@ -328,7 +328,7 @@ func resolveCLIIMAPCreds(normAuth, pass, accessTok, refreshTok, clientSec string
 
 func marshalCLIIMAPOpts(in cliIMAPJobInput, tokIsRefresh bool) string {
 	var excl []string
-	for _, p := range strings.Split(in.excludeRaw, ",") {
+	for p := range strings.SplitSeq(in.excludeRaw, ",") {
 		if t := strings.TrimSpace(p); t != "" {
 			excl = append(excl, t)
 		}

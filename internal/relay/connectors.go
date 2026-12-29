@@ -86,10 +86,11 @@ func (w *Worker) connectorTLSConfig(serverName string, c directory.SMTPConnector
 	// SHA-256 leaf digest and optional SANs; SAN-only pinning keeps full CA chain verification.
 	skipCA := c.RequireCert && len(c.CertFingerprints) > 0
 	return &tls.Config{
-		ServerName:         serverName,
-		MinVersion:         tls.VersionTLS12,
-		CurvePreferences:   w.outboundCurvePreferences(),
-		RootCAs:            w.RootCAs,
+		ServerName:       serverName,
+		MinVersion:       tls.VersionTLS12,
+		CurvePreferences: w.outboundCurvePreferences(),
+		RootCAs:          w.RootCAs,
+		// #nosec G402 -- skipCA is only true with RequireCert and pinned CertFingerprints verified by VerifyConnection
 		InsecureSkipVerify: skipCA,
 		VerifyConnection: func(cs tls.ConnectionState) error {
 			if !skipCA && len(cs.PeerCertificates) > 0 {

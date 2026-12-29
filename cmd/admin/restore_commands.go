@@ -308,7 +308,7 @@ func applyRestoreItemIDFlag(k, v string, opts *restoreItemCLIOpts) error {
 }
 
 func parseMessageIDList(raw string, dst *[]int64) error {
-	for _, tok := range strings.Split(raw, ",") {
+	for tok := range strings.SplitSeq(raw, ",") {
 		part := strings.TrimSpace(tok)
 		if part == "" {
 			continue

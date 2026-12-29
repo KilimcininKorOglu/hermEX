@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -524,12 +525,7 @@ func splitTargetsCSV(csv string) []string {
 
 func targetMatches(targets []string, probeName string) bool {
 	low := strings.ToLower(strings.TrimSpace(probeName))
-	for i := range targets {
-		if targets[i] == low {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(targets, low)
 }
 
 func computeComponentState(matched, up, degraded, maint int) string {

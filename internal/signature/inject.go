@@ -10,6 +10,7 @@ import (
 	stdmime "mime"
 	"mime/quotedprintable"
 	"net/textproto"
+	"slices"
 	"strings"
 
 	"hermex/internal/directory"
@@ -363,12 +364,7 @@ func hasHTMLPart(p *hxmime.Part) bool {
 	if p.Type == "text" && p.Subtype == "html" {
 		return true
 	}
-	for i := range p.Children {
-		if hasHTMLPart(p.Children[i]) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(p.Children, hasHTMLPart)
 }
 
 func innerEntityBytes(p *hxmime.Part, isRoot bool) []byte {

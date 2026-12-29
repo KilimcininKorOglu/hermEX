@@ -58,10 +58,7 @@ func normalizePrefix(raw string) string {
 }
 
 func trimSelector(base, suffix string) string {
-	maxBase := 63 - len(suffix)
-	if maxBase < 1 {
-		maxBase = 1
-	}
+	maxBase := max(63-len(suffix), 1)
 	if len(base) > maxBase {
 		base = strings.TrimRight(base[:maxBase], "-")
 	}

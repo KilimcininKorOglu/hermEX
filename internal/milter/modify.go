@@ -25,11 +25,11 @@ func splitMessage(raw []byte) (headers []headerEntry, body []byte) {
 }
 
 func splitHeaderAndBodyBytes(raw []byte) (hdrBlock, body []byte) {
-	if idx := bytes.Index(raw, []byte("\r\n\r\n")); idx >= 0 {
-		return raw[:idx], raw[idx+4:]
+	if before, after, ok := bytes.Cut(raw, []byte("\r\n\r\n")); ok {
+		return before, after
 	}
-	if idx := bytes.Index(raw, []byte("\n\n")); idx >= 0 {
-		return raw[:idx], raw[idx+2:]
+	if before, after, ok := bytes.Cut(raw, []byte("\n\n")); ok {
+		return before, after
 	}
 	return raw, nil
 }

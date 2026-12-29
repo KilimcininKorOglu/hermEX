@@ -580,6 +580,7 @@ func (h *Handler) pubListMessages(req PublicFolderReq) (PublicFolderResp, int, e
 	out := make([]PublicFolderMsg, 0, len(msgs))
 	for _, m := range msgs {
 		item := PublicFolderMsg{
+			// #nosec G115 -- IMAP message flags are 32-bit bitmasks stored in int64
 			UID: m.UID, MessageID: m.ID, Flags: uint32(m.Flags), ModSeq: 0,
 			InternalDate: m.InternalDate, Size: m.Size, Sender: m.Sender, Subject: m.Subject,
 			Preview: m.Preview, HasAttachments: m.HasAttachments,
@@ -724,8 +725,7 @@ func (h *Handler) pubUpdatePost(req PublicFolderReq) (PublicFolderResp, int, err
 		return PublicFolderResp{Exists: true, RequireLock: true}, http.StatusOK, nil
 	}
 	info, err := st.UpdatePostIfMatch(req.FID, req.UID, req.ExpectedCN, req.HasExpected, raw, req.Caller, "publicfolder")
-	var vce *objectstore.VersionConflictError
-	if errors.As(err, &vce) {
+	if vce, ok := errors.AsType[*objectstore.VersionConflictError](err); ok {
 		return PublicFolderResp{Exists: true, Conflict: true, CurrentCN: vce.CurrentCN, CurrentETag: objectstore.ETagFromCN(vce.CurrentCN)}, http.StatusOK, nil
 	}
 	if errors.Is(err, objectstore.ErrNotFound) {
@@ -805,8 +805,7 @@ func (h *Handler) pubRestoreRevision(req PublicFolderReq) (PublicFolderResp, int
 		return PublicFolderResp{Exists: true, RequireLock: true}, http.StatusOK, nil
 	}
 	newCN, err := st.RestoreItemRevision(info.ID, req.RevisionID, req.ExpectedCN, req.HasExpected, req.Caller)
-	var vce *objectstore.VersionConflictError
-	if errors.As(err, &vce) {
+	if vce, ok := errors.AsType[*objectstore.VersionConflictError](err); ok {
 		return PublicFolderResp{Exists: true, Conflict: true, CurrentCN: vce.CurrentCN, CurrentETag: objectstore.ETagFromCN(vce.CurrentCN)}, http.StatusOK, nil
 	}
 	if errors.Is(err, objectstore.ErrNotFound) {

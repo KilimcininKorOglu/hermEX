@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -316,10 +317,8 @@ func resolveObsDomainScope(f DeliverabilityFilter) ([]int64, bool) {
 	if f.AllScopes {
 		return []int64{f.DomainID}, true
 	}
-	for i := range f.DomainIDs {
-		if f.DomainIDs[i] == f.DomainID {
-			return []int64{f.DomainID}, true
-		}
+	if slices.Contains(f.DomainIDs, f.DomainID) {
+		return []int64{f.DomainID}, true
 	}
 	return nil, false
 }
@@ -350,6 +349,7 @@ func (d *SQLDirectory) loadObsTLSCounters(f DeliverabilityFilter, ids []int64, s
 		extra += " AND protocol = ?"
 		args = append(args, v)
 	}
+	// #nosec G202 -- static SQL clause assembly; values are parameterized
 	rows, err := d.db.Query(`SELECT day, protocol, tls_version, tls_curve, outcome, SUM(sessions)
 		FROM tls_observatory_daily WHERE day >= ?`+domSQL+extra+`
 		GROUP BY day, protocol, tls_version, tls_curve, outcome ORDER BY day ASC`, args...)
@@ -442,6 +442,7 @@ func (d *SQLDirectory) mergeTLSRPTPolicies(f DeliverabilityFilter, ids []int64, 
 	all := f.AllScopes && f.DomainID <= 0
 	domSQL, domArgs := obsDomainClause("p.domain_id", all, ids)
 	args := append([]any{startUnix}, domArgs...)
+	// #nosec G202 -- static SQL clause assembly; values are parameterized
 	rows, err := d.db.Query(`SELECT t.policy_type, SUM(t.success_count), SUM(t.failure_count)
 		FROM tlsrpt_report_policies t
 		JOIN tlsrpt_reports p ON p.id = t.tlsrpt_report_id
@@ -465,6 +466,7 @@ func (d *SQLDirectory) mergeOutboundTLSPolicies(f DeliverabilityFilter, ids []in
 	all := f.AllScopes && f.DomainID <= 0
 	domSQL, domArgs := obsDomainClause("domain_id", all, ids)
 	args := append([]any{startDay}, domArgs...)
+	// #nosec G202 -- static SQL clause assembly; values are parameterized
 	rows, err := d.db.Query(`SELECT tls_policy, outcome, SUM(sessions)
 		FROM tls_observatory_daily
 		WHERE day >= ? AND tls_policy IN ('tlsa', 'sts')`+domSQL+`

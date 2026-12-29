@@ -166,20 +166,14 @@ func EvaluateWarmupCap(ip EgressIP, now time.Time) (day, dailyCap, hourlyCap int
 	}
 	startDay := time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, time.UTC)
 	curDay := time.Date(now.UTC().Year(), now.UTC().Month(), now.UTC().Day(), 0, 0, 0, 0, time.UTC)
-	elapsed := int(curDay.Sub(startDay) / (24 * time.Hour))
-	if elapsed < 0 {
-		elapsed = 0
-	}
+	elapsed := max(int(curDay.Sub(startDay)/(24*time.Hour)), 0)
 	if elapsed >= len(sched) {
 		return len(sched), 0, 0, false
 	}
 	daily := sched[elapsed]
 	hourly := 0
 	if ip.WarmupHourlyPacing {
-		hourly = (daily + 23) / 24
-		if hourly < 1 {
-			hourly = 1
-		}
+		hourly = max((daily+23)/24, 1)
 	}
 	return elapsed + 1, daily, hourly, true
 }
@@ -791,6 +785,7 @@ func (d *SQLDirectory) resolveEffectivePool(domainID, orgID int64) (EgressIPPool
 }
 
 func (d *SQLDirectory) poolAssignedTo(scopeType string, scopeID int64) (EgressIPPool, bool, error) {
+	// #nosec G202 -- poolSelectCols is a static column list; values are parameterized
 	p, err := scanEgressIPPool(d.db.QueryRow(`SELECT p.`+strings.ReplaceAll(poolSelectCols, ", ", ", p.")+`
 		FROM egress_pool_assignments a
 		JOIN egress_ip_pools p ON p.id = a.pool_id

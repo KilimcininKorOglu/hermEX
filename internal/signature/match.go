@@ -1,6 +1,7 @@
 package signature
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -86,9 +87,7 @@ func normalizeDirection(dir string) string {
 
 func ensureProfileDefaults(prof map[string]string, sender string) map[string]string {
 	out := make(map[string]string, len(prof)+4)
-	for k, v := range prof {
-		out[k] = v
-	}
+	maps.Copy(out, prof)
 	if strings.TrimSpace(out["email"]) == "" {
 		out["email"] = sender
 	}

@@ -169,8 +169,8 @@ func normalizeMediaType(raw string) string {
 }
 
 func stripMediaParams(raw string) string {
-	if idx := strings.IndexByte(raw, ';'); idx >= 0 {
-		return raw[:idx]
+	if before, _, ok := strings.Cut(raw, ";"); ok {
+		return before
 	}
 	return raw
 }

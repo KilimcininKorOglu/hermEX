@@ -43,12 +43,12 @@ func tryDecodeSequence(rest string) (rep string, advance int, matched bool, err 
 	if strings.Contains(inner, "${") {
 		return "", 0, false, nil
 	}
-	colon := strings.IndexByte(inner, ':')
-	if colon < 0 {
+	before, after, ok := strings.Cut(inner, ":")
+	if !ok {
 		return "", 0, false, nil
 	}
-	prefix := strings.ToLower(inner[:colon])
-	payload := inner[colon+1:]
+	prefix := strings.ToLower(before)
+	payload := after
 	switch prefix {
 	case "hex":
 		out, ok := parseHexOctets(payload)

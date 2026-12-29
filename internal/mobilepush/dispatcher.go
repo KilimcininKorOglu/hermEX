@@ -128,9 +128,7 @@ func (d *Dispatcher) DispatchDue(ctx context.Context, limit, concurrency int, no
 	var rep DispatchReport
 	var wg sync.WaitGroup
 	for range workers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for deliv := range jobs {
 				if ctx.Err() != nil {
 					return
@@ -141,7 +139,7 @@ func (d *Dispatcher) DispatchDue(ctx context.Context, limit, concurrency int, no
 				addReportOutcome(&rep, outcome)
 				mu.Unlock()
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	return rep, nil

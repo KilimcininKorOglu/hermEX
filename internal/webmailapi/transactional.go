@@ -493,10 +493,10 @@ func txHost(hostname string) string {
 
 func ensureTxMessageIDAndStripBcc(raw []byte, msgID string) ([]byte, string) {
 	sep := []byte("\r\n\r\n")
-	idx := bytes.Index(raw, sep)
+	before, after, ok := bytes.Cut(raw, sep)
 	head, body := raw, []byte(nil)
-	if idx >= 0 {
-		head, body = raw[:idx], raw[idx+len(sep):]
+	if ok {
+		head, body = before, after
 	}
 	lines := strings.Split(string(head), "\r\n")
 	kept := make([]string, 0, len(lines)+1)

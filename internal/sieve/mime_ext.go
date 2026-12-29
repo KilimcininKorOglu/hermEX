@@ -6,6 +6,7 @@ import (
 	"io"
 	stdmime "mime"
 	"mime/multipart"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -189,8 +190,8 @@ func (sc *Script) validateBreak(cmd Command) error {
 	if err != nil {
 		return err
 	}
-	for i := len(sc.loopNames) - 1; i >= 0; i-- {
-		if sc.loopNames[i] == want {
+	for _, v := range slices.Backward(sc.loopNames) {
+		if v == want {
 			return nil
 		}
 	}

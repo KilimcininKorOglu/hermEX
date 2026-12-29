@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -242,8 +243,8 @@ func mergeNotes(primaryNote string, secondaries []ContactView, overflowEmails, o
 	}
 	var phones []string
 	for _, entry := range overflowLog {
-		if strings.HasPrefix(entry, "phone:") {
-			phones = append(phones, strings.TrimPrefix(entry, "phone:"))
+		if after, ok := strings.CutPrefix(entry, "phone:"); ok {
+			phones = append(phones, after)
 		}
 	}
 	if len(phones) > 0 {
@@ -254,9 +255,7 @@ func mergeNotes(primaryNote string, secondaries []ContactView, overflowEmails, o
 
 func mergeExtraPhones(base map[string]string, secondaries []ContactView) map[string]string {
 	out := map[string]string{}
-	for k, v := range base {
-		out[k] = v
-	}
+	maps.Copy(out, base)
 	for i := range secondaries {
 		for k, v := range secondaries[i].ExtraPhones {
 			if out[k] == "" && strings.TrimSpace(v) != "" {

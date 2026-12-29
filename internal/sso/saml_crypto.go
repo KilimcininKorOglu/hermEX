@@ -6,7 +6,7 @@ import (
 	"crypto/cipher"
 	"crypto/rand"
 	"crypto/rsa"
-	"crypto/sha1"
+	"crypto/sha1" // #nosec G505 -- legacy SAML XMLDSig verification accepts xmldsig#sha1 per SAML 2.0 profiles
 	"crypto/sha256"
 	"crypto/sha512"
 	"crypto/x509"

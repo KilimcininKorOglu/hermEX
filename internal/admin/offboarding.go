@@ -421,8 +421,7 @@ func (s *Server) authorizeOffboardingRequest(callerID int64, targetEmail, manage
 }
 
 func (s *Server) writeOffboardingErr(w http.ResponseWriter, err error) {
-	var ve *OffboardingValidationError
-	if errors.As(err, &ve) {
+	if ve, ok := errors.AsType[*OffboardingValidationError](err); ok {
 		http.Error(w, ve.Message, ve.Status)
 		return
 	}

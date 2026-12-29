@@ -565,10 +565,7 @@ func (r Recurrence) expandRScaleMonthly(sink *occurrenceSink, sys calSys, seed c
 	skip := r.effectiveSkip()
 	yr := seed.year
 	months := sys.monthsInYear(yr)
-	idx := findMonthIndex(months, monthSpec{num: seed.month, leap: seed.leapMonth})
-	if idx < 0 {
-		idx = 0
-	}
+	idx := max(findMonthIndex(months, monthSpec{num: seed.month, leap: seed.leapMonth}), 0)
 	for range limit {
 		if r.emitMonthlyRScale(sink, sys, yr, months[idx], targetDay, skip, seriesStart, windowEnd) {
 			return

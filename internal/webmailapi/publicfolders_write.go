@@ -629,8 +629,7 @@ func (s *Server) applyLocalPublicPostUpdate(w http.ResponseWriter, email string,
 }
 
 func (s *Server) writePublicUpdateErr(w http.ResponseWriter, st *objectstore.Store, email string, fid int64, uid uint32, req publicPostReq, err error) {
-	var vce *objectstore.VersionConflictError
-	if errors.As(err, &vce) {
+	if vce, ok := errors.AsType[*objectstore.VersionConflictError](err); ok {
 		detail, msgID, found := s.loadPublicMessageDetail(email, fid, uid)
 		var curAny any
 		if found && msgID >= 0 {

@@ -1,6 +1,7 @@
 package oxtask
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -178,12 +179,6 @@ func TestTaskExtendedRecurrenceRoundTrip(t *testing.T) {
 	tags, err := ManagedTags(r.resolve)
 	mustNoErr(t, err, "ManagedTags")
 	wantTag := mapi.MakeTag(r.ids[mapi.NameTaskDeadOccurrence], mapi.PtBoolean)
-	found := false
-	for _, tg := range tags {
-		if tg == wantTag {
-			found = true
-			break
-		}
-	}
+	found := slices.Contains(tags, wantTag)
 	wantTrue(t, found, "ManagedTags contains NameTaskDeadOccurrence")
 }

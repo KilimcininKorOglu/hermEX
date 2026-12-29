@@ -239,7 +239,7 @@ func assertServiceAccountFlow(t *testing.T, tokURL, saJSON string) {
 
 func urlQueryParse(raw string) (map[string]string, error) {
 	out := map[string]string{}
-	for _, pair := range strings.Split(raw, "&") {
+	for pair := range strings.SplitSeq(raw, "&") {
 		k, v, ok := strings.Cut(pair, "=")
 		if !ok {
 			continue

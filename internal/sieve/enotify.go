@@ -58,8 +58,8 @@ func ValidateNotifyMethodURI(raw string, webhookAllowed bool) (string, bool) {
 func validateMailtoURI(u *url.URL) bool {
 	rcptPart := strings.TrimSpace(u.Opaque)
 	if rcptPart != "" {
-		parts := strings.Split(rcptPart, ",")
-		for _, p := range parts {
+		parts := strings.SplitSeq(rcptPart, ",")
+		for p := range parts {
 			if !validateSieveEmailAddr(strings.TrimSpace(p)) {
 				return false
 			}
@@ -70,7 +70,7 @@ func validateMailtoURI(u *url.URL) bool {
 	if qTo == "" {
 		return false
 	}
-	for _, p := range strings.Split(qTo, ",") {
+	for p := range strings.SplitSeq(qTo, ",") {
 		if !validateSieveEmailAddr(strings.TrimSpace(p)) {
 			return false
 		}

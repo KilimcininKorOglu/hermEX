@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -394,10 +395,8 @@ func pickMaskedDomain(requested string, allowed []string) (string, error) {
 	if req == "" {
 		return allowed[0], nil
 	}
-	for i := range allowed {
-		if allowed[i] == req {
-			return req, nil
-		}
+	if slices.Contains(allowed, req) {
+		return req, nil
 	}
 	return "", ErrMaskedEmailDomainDenied
 }
@@ -426,7 +425,7 @@ func checkMaskedAddressFree(q rowQuerier, addr string) (bool, error) {
 }
 
 func allocateMaskedAddress(q rowQuerier, domain, format, prefix string) (string, error) {
-	for i := 0; i < maxMaskedEmailAttempts; i++ {
+	for range maxMaskedEmailAttempts {
 		local, err := generateMaskedLocal(format, prefix)
 		if err != nil {
 			return "", err
@@ -606,6 +605,7 @@ func (d *SQLDirectory) ListMaskedEmails(domainID int64, state, search string, li
 		args = append(args, like, like, like, like)
 	}
 	args = append(args, limit)
+	// #nosec G202 -- maskedEmailCols and conds are static literals; values are parameterized
 	q := `SELECT ` + maskedEmailCols + ` FROM masked_emails WHERE ` + strings.Join(conds, " AND ") + ` ORDER BY created_at DESC, id DESC LIMIT ?`
 	rows, err := d.db.Query(q, args...)
 	if err != nil {

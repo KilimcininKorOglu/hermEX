@@ -294,8 +294,8 @@ func resolveDefaultTaskListTarget(ctx *methodCtx, st *objectstore.Store, args ma
 		return "", "", false
 	}
 	targetID := raw
-	if strings.HasPrefix(raw, "#") {
-		mapped, ok := ctx.created[strings.TrimPrefix(raw, "#")]
+	if after, ok := strings.CutPrefix(raw, "#"); ok {
+		mapped, ok := ctx.created[after]
 		if !ok {
 			return "", "", false
 		}
@@ -869,8 +869,8 @@ func updateOneTask(ctx *methodCtx, st *objectstore.Store, reqAcct string, isShar
 }
 
 func taskBaseID(rawID string) string {
-	if i := strings.IndexByte(rawID, '#'); i >= 0 {
-		return rawID[:i]
+	if before, _, ok := strings.Cut(rawID, "#"); ok {
+		return before
 	}
 	return rawID
 }

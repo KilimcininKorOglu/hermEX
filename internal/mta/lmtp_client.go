@@ -357,7 +357,7 @@ func (c *lmtpClientConn) finishLMTPBodyReply() error {
 func dotStuffLMTP(raw []byte) []byte {
 	out := make([]byte, 0, len(raw)+16)
 	startOfLine := true
-	for i := 0; i < len(raw); i++ {
+	for i := range raw {
 		ch := raw[i]
 		if startOfLine && ch == '.' {
 			out = append(out, '.')

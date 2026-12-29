@@ -138,11 +138,11 @@ func sortedTokens(folded string) string {
 
 func tokenJaccard(a, b string) float64 {
 	sa := map[string]bool{}
-	for _, tok := range strings.Fields(a) {
+	for tok := range strings.FieldsSeq(a) {
 		sa[tok] = true
 	}
 	sb := map[string]bool{}
-	for _, tok := range strings.Fields(b) {
+	for tok := range strings.FieldsSeq(b) {
 		sb[tok] = true
 	}
 	if len(sa) == 0 || len(sb) == 0 {
@@ -181,10 +181,7 @@ func jaroSimilarity(ra, rb []rune) float64 {
 	if la == 0 || lb == 0 {
 		return 0
 	}
-	matchDist := max(la, lb)/2 - 1
-	if matchDist < 0 {
-		matchDist = 0
-	}
+	matchDist := max(max(la, lb)/2-1, 0)
 	aMatch, bMatch, matches := markJaroMatches(ra, rb, matchDist)
 	if matches == 0 {
 		return 0

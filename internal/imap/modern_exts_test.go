@@ -105,7 +105,7 @@ func TestIMAPListMyRights(t *testing.T) {
 }
 
 func extractUIDValidity(selLines string) string {
-	for _, line := range strings.Split(selLines, "\n") {
+	for line := range strings.SplitSeq(selLines, "\n") {
 		if rest, ok := strings.CutPrefix(line, "* OK [UIDVALIDITY "); ok {
 			if uv, _, found := strings.Cut(rest, "]"); found {
 				return strings.TrimSpace(uv)

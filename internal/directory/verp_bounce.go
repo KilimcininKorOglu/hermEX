@@ -349,10 +349,7 @@ func loadOrCreateVERPStateTx(tx *sql.Tx, sType, sAddr, rcpt string, nowUnix int6
 }
 
 func countVERPHardBouncesTx(tx *sql.Tx, sType, sAddr, rcpt string, windowDays int, resetAt, nowUnix int64) (int, error) {
-	cutoff := nowUnix - int64(windowDays)*86400
-	if resetAt > cutoff {
-		cutoff = resetAt
-	}
+	cutoff := max(resetAt, nowUnix-int64(windowDays)*86400)
 	var count int
 	err := tx.QueryRow(`SELECT COUNT(*) FROM verp_bounce_events
 		WHERE source_type = ? AND source_addr = ? AND recipient = ? AND is_hard = 1 AND created_at > ?`,

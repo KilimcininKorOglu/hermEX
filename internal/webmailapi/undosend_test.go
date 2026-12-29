@@ -1,7 +1,6 @@
 package webmailapi
 
 import (
-	"context"
 	"database/sql"
 	"encoding/base64"
 	"net/http"
@@ -245,7 +244,7 @@ func TestUndoSendPendingCapAndDLPPrecheck(t *testing.T) {
 	env.srv.undoQueue.maxPerUser = 2
 	okBody[undoSendSettingsJSON](t, "enable undo", env.aliceDo(http.MethodPut, "/api/v1/settings/undo-send", `{"delaySeconds":5}`))
 
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		wantStatus(t, "queue "+strconv.Itoa(i), env.aliceDo(http.MethodPost, "/api/v1/mail/send", `{"to":["bob@hermex.test"],"subject":"S","body":"B"}`), http.StatusOK)
 	}
 	wantStatus(t, "cap exceeded", env.aliceDo(http.MethodPost, "/api/v1/mail/send", `{"to":["bob@hermex.test"],"subject":"S","body":"B"}`), http.StatusTooManyRequests)
@@ -340,8 +339,7 @@ func TestUndoSendDurableDBAcrossPods(t *testing.T) {
 
 	// FlushPendingUndo on pod0 preserves future DB rows; worker on pod1 delivers expired row.
 	mustNoErr(t, "flush pod0 preserves db queue", pod0.FlushPendingUndo())
-	workerCtx, workerCancel := context.WithCancel(context.Background())
-	defer workerCancel()
+	workerCtx := t.Context()
 	go pod1.StartUndoSendWorker(workerCtx)
 
 	waitForFolderCount(t, bobDir, mapi.PrivateFIDInbox, 1)

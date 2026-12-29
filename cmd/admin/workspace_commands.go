@@ -69,7 +69,7 @@ func runShowWorkspace(c *cmdContext) {
 func parseWorkspaceMemberSpecs(specs []string) ([]directory.TeamWorkspaceMember, error) {
 	var out []directory.TeamWorkspaceMember
 	for _, raw := range specs {
-		for _, part := range strings.Split(raw, ",") {
+		for part := range strings.SplitSeq(raw, ",") {
 			item := strings.TrimSpace(part)
 			if item == "" {
 				continue

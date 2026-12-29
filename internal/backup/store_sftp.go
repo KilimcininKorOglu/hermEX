@@ -451,10 +451,10 @@ func (c *sftpClient) mkdirAll(dir string) error {
 		return nil
 	}
 	parts := strings.Split(strings.TrimPrefix(clean, "/"), "/")
-	cur := ""
+	var cur strings.Builder
 	for _, seg := range parts {
-		cur += "/" + seg
-		_, _, ok, err := c.stat(cur)
+		cur.WriteString("/" + seg)
+		_, _, ok, err := c.stat(cur.String())
 		if err != nil {
 			return err
 		}
@@ -462,7 +462,7 @@ func (c *sftpClient) mkdirAll(dir string) error {
 			continue
 		}
 		var b []byte
-		b = appendSFTPString(b, cur)
+		b = appendSFTPString(b, cur.String())
 		b = append(b, 0, 0, 0, 0) // empty attrs
 		rtype, rbody, err := c.roundTrip(fxpMkdir, b)
 		if err != nil {

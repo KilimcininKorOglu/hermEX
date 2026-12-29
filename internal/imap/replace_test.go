@@ -150,14 +150,14 @@ func TestIMAPReplaceNetQuotaAllowsSameSizeReplacement(t *testing.T) {
 
 func extractAppendUID(lines []string) uint32 {
 	for _, line := range lines {
-		idx := strings.Index(line, "[APPENDUID ")
-		if idx < 0 {
+		_, after, ok := strings.Cut(line, "[APPENDUID ")
+		if !ok {
 			continue
 		}
-		rest := line[idx+len("[APPENDUID "):]
-		if end := strings.Index(rest, "]"); end >= 0 {
+		rest := after
+		if before, _, ok := strings.Cut(rest, "]"); ok {
 			var uidv, uid uint32
-			if _, err := fmt.Sscanf(rest[:end], "%d %d", &uidv, &uid); err == nil {
+			if _, err := fmt.Sscanf(before, "%d %d", &uidv, &uid); err == nil {
 				return uid
 			}
 		}

@@ -232,8 +232,8 @@ func removeTrackedQueryKeys(u *url.URL) (string, int) {
 			continue
 		}
 		rawKey := p
-		if eq := strings.IndexByte(p, '='); eq >= 0 {
-			rawKey = p[:eq]
+		if before, _, ok := strings.Cut(p, "="); ok {
+			rawKey = before
 		}
 		key, decErr := url.QueryUnescape(rawKey)
 		if decErr != nil {

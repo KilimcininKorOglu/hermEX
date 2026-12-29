@@ -911,7 +911,7 @@ func defaultContainerClass(kind, cls string) string {
 
 func sanitizePathSegments(p string) []string {
 	var out []string
-	for _, seg := range strings.Split(strings.ReplaceAll(p, `\`, `/`), `/`) {
+	for seg := range strings.SplitSeq(strings.ReplaceAll(p, `\`, `/`), `/`) {
 		clean := strings.TrimSpace(seg)
 		if clean == "" || clean == "." || clean == ".." {
 			continue

@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -77,12 +77,7 @@ func AllMetrics() []string {
 
 // ValidMetric reports whether metric is a supported alert rule metric.
 func ValidMetric(metric string) bool {
-	for _, m := range AllMetrics() {
-		if m == metric {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(AllMetrics(), metric)
 }
 
 // ValidOperator reports whether op is one of gt, gte, lt, lte, eq.
@@ -457,7 +452,7 @@ func resolveRuleTargets(ruleTargetIDs []int64, targets map[int64]directory.Alert
 		for id := range targets {
 			ids = append(ids, id)
 		}
-		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+		slices.Sort(ids)
 	}
 	var out []directory.AlertTarget
 	for _, tid := range ids {

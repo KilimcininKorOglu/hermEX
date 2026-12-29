@@ -228,8 +228,8 @@ func applyOneMergeCLIFlagsBool(arg string, batchAll, cross, dryRun *bool) bool {
 		*dryRun = true
 		return true
 	}
-	if strings.HasPrefix(arg, "--cross-folder=") {
-		if v, err := parseOnOffFlag(strings.TrimPrefix(arg, "--cross-folder=")); err == nil && v != nil {
+	if after, ok := strings.CutPrefix(arg, "--cross-folder="); ok {
+		if v, err := parseOnOffFlag(after); err == nil && v != nil {
 			*cross = *v
 		}
 		return true
@@ -241,16 +241,16 @@ func applyOneMergeCLIFlag(arg string, primaryID *int64, secIDs *[]int64, batchAl
 	if applyOneMergeCLIFlagsBool(arg, batchAll, cross, dryRun) {
 		return
 	}
-	if strings.HasPrefix(arg, "--min-confidence=") {
-		if v, err := strconv.ParseFloat(strings.TrimPrefix(arg, "--min-confidence="), 64); err == nil {
+	if after, ok := strings.CutPrefix(arg, "--min-confidence="); ok {
+		if v, err := strconv.ParseFloat(after, 64); err == nil {
 			*minConf = v
 		}
-	} else if strings.HasPrefix(arg, "--primary=") {
-		if v, err := strconv.ParseInt(strings.TrimPrefix(arg, "--primary="), 10, 64); err == nil {
+	} else if after, ok := strings.CutPrefix(arg, "--primary="); ok {
+		if v, err := strconv.ParseInt(after, 10, 64); err == nil {
 			*primaryID = v
 		}
-	} else if strings.HasPrefix(arg, "--secondary=") {
-		*secIDs = parseIDList(strings.TrimPrefix(arg, "--secondary="))
+	} else if after, ok := strings.CutPrefix(arg, "--secondary="); ok {
+		*secIDs = parseIDList(after)
 	}
 }
 

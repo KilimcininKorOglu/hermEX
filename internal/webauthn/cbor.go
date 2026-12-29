@@ -177,7 +177,7 @@ func (d *cborDecoder) readArray(ai byte, depth int) ([]any, error) {
 		return nil, fmt.Errorf("%w: array too large", ErrInvalidCBOR)
 	}
 	out := make([]any, 0, n)
-	for i := uint64(0); i < n; i++ {
+	for range n {
 		item, err := d.readItem(depth + 1)
 		if err != nil {
 			return nil, err
@@ -196,7 +196,7 @@ func (d *cborDecoder) readMap(ai byte, depth int) (map[any]any, error) {
 		return nil, fmt.Errorf("%w: map too large", ErrInvalidCBOR)
 	}
 	out := make(map[any]any, n)
-	for i := uint64(0); i < n; i++ {
+	for range n {
 		k, err := d.readItem(depth + 1)
 		if err != nil {
 			return nil, err

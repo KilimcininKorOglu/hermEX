@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"mime"
 	"net/mail"
 	"strings"
@@ -279,9 +280,7 @@ func (s *session) startOrReuseRecipientTrace(cfg *messageTraceConfig, meta trace
 		}
 	}
 	details := map[string]any{"local_mailbox": localBox}
-	for k, v := range baseDetails {
-		details[k] = v
-	}
+	maps.Copy(details, baseDetails)
 	dir := traceDirection(s.accounts, s.authUser != "", rcpt)
 	return recordStartTraceWithSpan(cfg, directory.MessageTrace{
 		OTelTraceID: s.traceSpan.otelTraceID,

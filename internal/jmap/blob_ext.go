@@ -1,7 +1,7 @@
 package jmap
 
 import (
-	"crypto/sha1"
+	"crypto/sha1" // #nosec G505 -- RFC 9404 Blob/get digest:sha requires SHA-1
 	"crypto/sha256"
 	"encoding/base64"
 	"slices"
@@ -172,6 +172,7 @@ func sliceBlobRange(raw []byte, offsetRaw, lengthRaw any) ([]byte, bool) {
 
 func serializeBlobItem(id string, full []byte, offsetRaw, lengthRaw any, props []string) map[string]any {
 	sub, truncated := sliceBlobRange(full, offsetRaw, lengthRaw)
+	// #nosec G401 -- RFC 9404 Blob/get digest:sha requires SHA-1
 	sha1Sum := sha1.Sum(sub)
 	sha256Sum := sha256.Sum256(sub)
 	isEncProb := !utf8.Valid(sub)

@@ -149,6 +149,7 @@ func (r *Resolver) Reload(path string) error {
 	if fi.IsDir() || fi.Size() > maxMMDBBytes {
 		return errors.New("geoip: invalid mmdb file")
 	}
+	// #nosec G304 -- cleanPath is an operator-configured GeoIP MMDB path validated by stat and size cap
 	data, err := os.ReadFile(cleanPath)
 	if err != nil {
 		return err
@@ -185,6 +186,7 @@ func (r *Resolver) load(path string) (*mmdb, error) {
 	}
 	r.mu.RUnlock()
 
+	// #nosec G304 -- path is the operator-configured GeoIP MMDB path
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -221,6 +223,7 @@ func parseMMDB(data []byte) (*mmdb, error) {
 	if idx < 0 {
 		return nil, errors.New("geoip: mmdb metadata marker not found")
 	}
+	// #nosec G115 -- scanStart, idx, and metaMarker length are non-negative slice offsets
 	metaStart := uint64(scanStart + idx + len(metaMarker))
 	val, _, err := decodeValue(data, metaStart, metaStart, 0)
 	if err != nil {
@@ -250,13 +253,15 @@ func buildMMDB(data []byte, meta map[string]any) (*mmdb, error) {
 		return nil, errors.New("geoip: truncated mmdb search tree")
 	}
 	return &mmdb{
-		data:       data,
-		nodeCount:  uint32(nc),
+		data:      data,
+		nodeCount: uint32(nc),
+		// #nosec G115 -- rs is validated to 24, 28, or 32 above
 		recordSize: uint16(rs),
 		nodeBytes:  nodeBytes,
-		ipVersion:  uint16(iv),
-		treeSize:   treeSize,
-		dataStart:  dataStart,
+		// #nosec G115 -- iv is validated to 4 or 6 above
+		ipVersion: uint16(iv),
+		treeSize:  treeSize,
+		dataStart: dataStart,
 	}, nil
 }
 
@@ -308,7 +313,7 @@ func (db *mmdb) searchBits(addr netip.Addr) []byte {
 func expandBits(raw []byte) []byte {
 	out := make([]byte, len(raw)*8)
 	for i, b := range raw {
-		for j := 0; j < 8; j++ {
+		for j := range 8 {
 			out[i*8+j] = (b >> uint(7-j)) & 1
 		}
 	}
@@ -425,7 +430,7 @@ func decodeUint(buf []byte, pos, size uint64) (uint64, uint64, error) {
 		return 0, pos, errors.New("geoip: invalid uint size")
 	}
 	var out uint64
-	for i := uint64(0); i < size; i++ {
+	for i := range size {
 		out = (out << 8) | uint64(buf[pos+i])
 	}
 	return out, pos + size, nil
@@ -436,7 +441,7 @@ func decodeMap(buf []byte, base, pos, count uint64, depth int) (map[string]any, 
 		return nil, pos, errors.New("geoip: map exceeds entry limit")
 	}
 	m := make(map[string]any, count)
-	for i := uint64(0); i < count; i++ {
+	for range count {
 		kVal, next, err := decodeValue(buf, base, pos, depth)
 		if err != nil {
 			return nil, next, err
@@ -460,7 +465,7 @@ func decodeArray(buf []byte, base, pos, count uint64, depth int) ([]any, uint64,
 		return nil, pos, errors.New("geoip: array exceeds entry limit")
 	}
 	arr := make([]any, 0, count)
-	for i := uint64(0); i < count; i++ {
+	for range count {
 		vVal, next, err := decodeValue(buf, base, pos, depth)
 		if err != nil {
 			return nil, next, err

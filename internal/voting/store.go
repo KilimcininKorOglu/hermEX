@@ -3,6 +3,7 @@ package voting
 import (
 	"encoding/hex"
 	"net/mail"
+	"slices"
 	"strings"
 	"time"
 
@@ -210,8 +211,8 @@ func FindSentVotingMessage(st *objectstore.Store, refIDs []string, convIDHex str
 	}
 	refSet := normalizeIDSet(refIDs)
 	wantConv := strings.ToLower(strings.TrimSpace(convIDHex))
-	for i := len(msgs) - 1; i >= 0; i-- {
-		meta, ok := matchSentVoting(st, msgs[i].ID, refSet, wantConv)
+	for _, msg := range slices.Backward(msgs) {
+		meta, ok := matchSentVoting(st, msg.ID, refSet, wantConv)
 		if ok {
 			return meta, true
 		}

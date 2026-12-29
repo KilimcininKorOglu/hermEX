@@ -165,11 +165,11 @@ func (s *Server) applyUnsubscribeInfo(d *mailDetailJSON, mb *mailboxCtx, raw []b
 }
 
 func extractHeaderBlock(raw []byte) string {
-	if idx := bytes.Index(raw, []byte("\r\n\r\n")); idx >= 0 {
-		return string(raw[:idx])
+	if before, _, ok := bytes.Cut(raw, []byte("\r\n\r\n")); ok {
+		return string(before)
 	}
-	if idx := bytes.Index(raw, []byte("\n\n")); idx >= 0 {
-		return string(raw[:idx])
+	if before, _, ok := bytes.Cut(raw, []byte("\n\n")); ok {
+		return string(before)
 	}
 	return string(raw)
 }

@@ -96,8 +96,6 @@ func (s RelaySettings) IsRRVSEnabled() bool {
 	return s.RRVSEnabled == nil || *s.RRVSEnabled
 }
 
-func boolPtr(v bool) *bool { return &v }
-
 // NormalizeRelaySettings fills unset lane weights, backoffs, and SMTP extension
 // defaults while preserving explicit boolean disables.
 func NormalizeRelaySettings(s RelaySettings) RelaySettings {
@@ -110,7 +108,7 @@ func NormalizeRelaySettings(s RelaySettings) RelaySettings {
 
 func normalizeSMTPInboundFields(s *RelaySettings) {
 	if s.RRVSEnabled == nil {
-		s.RRVSEnabled = boolPtr(true)
+		s.RRVSEnabled = new(true)
 	}
 	s.NoSolicitingKeywords = dedupTrimStrings(s.NoSolicitingKeywords)
 	s.XClientTrustedCIDRs = dedupTrimStrings(s.XClientTrustedCIDRs)
@@ -119,7 +117,7 @@ func normalizeSMTPInboundFields(s *RelaySettings) {
 
 func normalizeSafetyNetFields(s *RelaySettings) {
 	if s.SafetyNetEnabled == nil {
-		s.SafetyNetEnabled = boolPtr(true)
+		s.SafetyNetEnabled = new(true)
 	}
 	if s.SafetyNetRetentionHours == 0 {
 		s.SafetyNetRetentionHours = DefaultSafetyNetRetentionHours
@@ -148,7 +146,7 @@ func normalizeRelayLaneFields(s *RelaySettings) {
 
 func normalizeRelayExtensionFields(s *RelaySettings) {
 	if s.FutureReleaseEnabled == nil {
-		s.FutureReleaseEnabled = boolPtr(true)
+		s.FutureReleaseEnabled = new(true)
 	}
 	if s.FutureReleaseMaxSeconds == 0 {
 		s.FutureReleaseMaxSeconds = DefaultFutureReleaseMaxSeconds
@@ -160,7 +158,7 @@ func normalizeRelayExtensionFields(s *RelaySettings) {
 		s.FutureReleaseSystemQuota = DefaultFutureReleaseSystemQuota
 	}
 	if s.DeliverByEnabled == nil {
-		s.DeliverByEnabled = boolPtr(true)
+		s.DeliverByEnabled = new(true)
 	}
 	if s.DeliverByMinSeconds == 0 {
 		s.DeliverByMinSeconds = DefaultDeliverByMinSeconds
@@ -359,10 +357,10 @@ func (d *SQLDirectory) GetRelaySettings() (RelaySettings, bool, error) {
 	if err != nil {
 		return RelaySettings{}, false, err
 	}
-	s.FutureReleaseEnabled = boolPtr(frEnabled != 0)
-	s.DeliverByEnabled = boolPtr(dbEnabled != 0)
-	s.SafetyNetEnabled = boolPtr(snEnabled != 0)
-	s.RRVSEnabled = boolPtr(rrvsEnabled != 0)
+	s.FutureReleaseEnabled = new(frEnabled != 0)
+	s.DeliverByEnabled = new(dbEnabled != 0)
+	s.SafetyNetEnabled = new(snEnabled != 0)
+	s.RRVSEnabled = new(rrvsEnabled != 0)
 	s.RRVSRejectUnknown = rrvsRejectUnk != 0
 	s.NoSolicitingEnabled = noSolEnabled != 0
 	s.XClientAllowLogin = xcAllowLogin != 0

@@ -110,7 +110,7 @@ func TestSubscriptionsListAndOneClickFlow(t *testing.T) {
 	srv.unsubHTTP = rewriteToTestServerClient(remote.URL)
 
 	base := time.Now().Add(-14 * 24 * time.Hour)
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		raw := strings.Join([]string{
 			"From: Weekly News <news@brand.example>",
 			"Subject: Digest #" + string(rune('1'+i)),

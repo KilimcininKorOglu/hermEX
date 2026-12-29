@@ -3,6 +3,7 @@ package admin
 import (
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -104,9 +105,10 @@ func makeQuery(vals map[string]string) string {
 	if len(parts) == 0 {
 		return ""
 	}
-	out := "?" + parts[0]
+	var out strings.Builder
+	out.WriteString("?" + parts[0])
 	for i := 1; i < len(parts); i++ {
-		out += "&" + parts[i]
+		out.WriteString("&" + parts[i])
 	}
-	return out
+	return out.String()
 }

@@ -234,7 +234,7 @@ func parseAddressList(v string) []emailAddress {
 
 func parseMsgIDList(v string) []string {
 	var out []string
-	for _, f := range strings.Fields(v) {
+	for f := range strings.FieldsSeq(v) {
 		c := strings.Trim(f, "<> ,")
 		if c != "" {
 			out = append(out, c)

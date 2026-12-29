@@ -69,7 +69,7 @@ func TestLoginHistoryRiskDetectionDedupAndDismiss(t *testing.T) {
 	mustNoErr(t, "dedup same /24", err)
 	wantEq(t, "dedup skipped", dupRec, false)
 
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		_, _, fErr := d.RecordLoginEvent(LoginEventInput{
 			Email: "alice@sec.test", Protocol: "imap", AuthMethod: "password",
 			Outcome: LoginOutcomeFailure, ClientIP: "203.0.113.99", AtUnix: now - 60 + int64(i),

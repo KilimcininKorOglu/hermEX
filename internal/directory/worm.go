@@ -744,6 +744,7 @@ func (d *SQLDirectory) ListActiveWORMPolicies() (out []WORMPolicy, err error) {
 
 func (d *SQLDirectory) queryWORMPolicies(where string) (out []WORMPolicy, err error) {
 	rows, err := d.db.Query(
+		// #nosec G202 -- static SQL clause assembly; values are parameterized
 		`SELECT id, name, scope_type, scope_id, target_id, enabled, source_type,
 		        journal_scope, recipient_filter, lock_mode, retention_days, auto_legal_hold,
 		        created_by, created_at, updated_at
@@ -1019,10 +1020,7 @@ func (d *SQLDirectory) MarkWORMQueueRetry(queueID int64, errText string, nowUnix
 	}
 	attempts++
 	status := WORMQueuePending
-	backoff := int64(30) << min(attempts-1, 8)
-	if backoff > 3600 {
-		backoff = 3600
-	}
+	backoff := min(int64(30)<<min(attempts-1, 8), 3600)
 	nextAt := nowUnix + backoff
 	if attempts >= maxAttempts {
 		status = WORMQueueDeadLetter
@@ -1075,6 +1073,7 @@ func (d *SQLDirectory) ListWORMRecords(f WORMRecordFilter) (out []WORMRecord, er
 	}
 	where, args := buildWORMRecordWhere(f)
 	args = append(args, limit, max(f.Offset, 0))
+	// #nosec G202 -- wormRecordCols and where are static literals; values are parameterized
 	rows, err := d.db.Query(`SELECT `+wormRecordCols+` FROM worm_records`+where+` ORDER BY id DESC LIMIT ? OFFSET ?`, args...)
 	if err != nil {
 		return nil, err
@@ -1238,6 +1237,7 @@ func (d *SQLDirectory) HasActiveUserLegalHold(emails []string, nowUnix int64) (b
 	args = append(args, nowUnix)
 	var cnt int
 	err := d.db.QueryRow(
+		// #nosec G202 -- inClause is a list of "?" placeholders
 		`SELECT COUNT(*) FROM litigation_holds lh
 		   JOIN users u ON u.username IN (`+inClause+`)
 		   LEFT JOIN domains d ON d.id = u.domain_id

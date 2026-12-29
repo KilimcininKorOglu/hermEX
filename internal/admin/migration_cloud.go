@@ -894,7 +894,7 @@ func (s *Server) handleUICreateMigrationBatch(w http.ResponseWriter, r *http.Req
 
 func parseBatchMappingsLines(raw string) []directory.MigrationBatchMapping {
 	var out []directory.MigrationBatchMapping
-	for _, line := range strings.Split(raw, "\n") {
+	for line := range strings.SplitSeq(raw, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue

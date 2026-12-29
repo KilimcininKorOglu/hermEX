@@ -227,7 +227,9 @@ func isShadowTableOfAny(name string, vtabs []string) bool {
 
 func copyVirtualTable(db *sql.DB, name string) TableRecovery {
 	tr := TableRecovery{Name: name}
-	res, err := db.Exec(`INSERT INTO main."` + name + `" (rowid, subject, sender, rcpt_to, rcpt_cc, rcpt_bcc, body, categories, att_names, att_text) SELECT rowid, subject, sender, rcpt_to, rcpt_cc, rcpt_bcc, body, categories, att_names, att_text FROM src."` + name + `"`)
+	quoted := quoteIdent(name)
+	// #nosec G202 -- quoted is sanitized via quoteIdent from src.sqlite_master table names
+	res, err := db.Exec(`INSERT INTO main.` + quoted + ` (rowid, subject, sender, rcpt_to, rcpt_cc, rcpt_bcc, body, categories, att_names, att_text) SELECT rowid, subject, sender, rcpt_to, rcpt_cc, rcpt_bcc, body, categories, att_names, att_text FROM src.` + quoted)
 	if err != nil {
 		tr.Unreadable = true
 		return tr
@@ -296,6 +298,7 @@ type rangeCopier func(lo, hi int64) (int, error)
 // table, which has neither and needs no copy.
 func rowidBounds(db *sql.DB, name string) (lo, hi int64, ok bool, err error) {
 	var a, b sql.NullInt64
+	// #nosec G202 -- name is sanitized via quoteIdent from src.sqlite_master
 	err = db.QueryRow(`SELECT MIN(rowid), MAX(rowid) FROM src.`+quoteIdent(name)).Scan(&a, &b)
 	if err != nil {
 		return 0, 0, false, err

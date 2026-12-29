@@ -158,8 +158,8 @@ func (s *Server) handleDeleteSieveExtList(w http.ResponseWriter, r *http.Request
 
 func parseExtListMembersText(raw string) []string {
 	var out []string
-	for _, line := range strings.Split(raw, "\n") {
-		for _, tok := range strings.Split(line, ",") {
+	for line := range strings.SplitSeq(raw, "\n") {
+		for tok := range strings.SplitSeq(line, ",") {
 			if v := strings.TrimSpace(tok); v != "" {
 				out = append(out, v)
 			}

@@ -5849,8 +5849,8 @@ func (f *fakeDir) CreateContactMergeRecord(rec directory.ContactMergeRecord) (in
 
 func (f *fakeDir) ListContactMergeRecords(mailboxEmail string, limit int) ([]directory.ContactMergeRecord, error) {
 	out := []directory.ContactMergeRecord{}
-	for i := len(f.contactMergeRecords) - 1; i >= 0; i-- {
-		r := f.contactMergeRecords[i]
+	for _, r := range slices.Backward(f.contactMergeRecords) {
+
 		if !strings.EqualFold(r.MailboxEmail, mailboxEmail) {
 			continue
 		}
@@ -7318,8 +7318,8 @@ func (f *fakeDir) InsertDNSBLCheckRun(run directory.DNSBLCheckRun) (int64, error
 
 func (f *fakeDir) ListDNSBLCheckRuns(limit int) ([]directory.DNSBLCheckRun, error) {
 	var out []directory.DNSBLCheckRun
-	for i := len(f.dnsblRuns) - 1; i >= 0; i-- {
-		out = append(out, f.dnsblRuns[i])
+	for _, v := range slices.Backward(f.dnsblRuns) {
+		out = append(out, v)
 		if limit > 0 && len(out) >= limit {
 			break
 		}
@@ -7416,8 +7416,8 @@ func (f *fakeDir) InsertDeclarativeConfigRun(run directory.DeclarativeConfigRun)
 
 func (f *fakeDir) ListDeclarativeConfigRuns(limit int) ([]directory.DeclarativeConfigRun, error) {
 	var out []directory.DeclarativeConfigRun
-	for i := len(f.declRuns) - 1; i >= 0; i-- {
-		out = append(out, f.declRuns[i])
+	for _, v := range slices.Backward(f.declRuns) {
+		out = append(out, v)
 		if limit > 0 && len(out) >= limit {
 			break
 		}
@@ -7701,8 +7701,8 @@ func (f *fakeDir) GetPodDrainRun(id int64) (directory.PodDrainRun, bool, error) 
 
 func (f *fakeDir) ListPodDrainRuns(nodeID *int, limit int) ([]directory.PodDrainRun, error) {
 	var out []directory.PodDrainRun
-	for i := len(f.drainRuns) - 1; i >= 0; i-- {
-		r := f.drainRuns[i]
+	for _, r := range slices.Backward(f.drainRuns) {
+
 		if nodeID != nil && r.NodeID != *nodeID {
 			continue
 		}

@@ -20,7 +20,7 @@ func assertEgressPoolValidationRejects(t *testing.T, d *SQLDirectory) {
 	badPools := []EgressIPPool{
 		{Name: "   ", Enabled: true},
 		{Name: "bad\nname", Enabled: true},
-		{Name: "overflow-missing", OverflowPoolID: int64Ptr(99999), Enabled: true},
+		{Name: "overflow-missing", OverflowPoolID: new(int64(99999)), Enabled: true},
 	}
 	for i := range badPools {
 		if id, err := d.CreateEgressIPPool(badPools[i]); err == nil || id != 0 {
@@ -86,7 +86,7 @@ func assertEgressIPValidationAndCRUD(t *testing.T, d *SQLDirectory, p1, p2 int64
 		{PoolID: p1, IP: "198.51.100.10", Weight: 100, WarmupProfile: "extreme", WarmupErrorThresholdPct: 25},
 		{PoolID: p1, IP: "198.51.100.10", Weight: 100, WarmupProfile: WarmupProfileCustom, WarmupScheduleJSON: "[0]", WarmupErrorThresholdPct: 25},
 		{PoolID: p1, IP: "198.51.100.10", Weight: 100, WarmupProfile: WarmupProfileStandard, WarmupErrorThresholdPct: 101},
-		{PoolID: p1, IP: "198.51.100.10", ServerID: intPtr(77), Weight: 100, WarmupProfile: WarmupProfileStandard, WarmupErrorThresholdPct: 25},
+		{PoolID: p1, IP: "198.51.100.10", ServerID: new(77), Weight: 100, WarmupProfile: WarmupProfileStandard, WarmupErrorThresholdPct: 25},
 	}
 	for i := range badIPs {
 		if id, err := d.AddEgressIP(badIPs[i]); err == nil || id != 0 {
@@ -279,6 +279,3 @@ func TestEgressWarmupQuotaAndOutcome(t *testing.T) {
 	mustNoErr(t, "get usage after prune", err)
 	wantEq(t, "usage pruned", len(usageAfter), 0)
 }
-
-func int64Ptr(v int64) *int64 { return &v }
-func intPtr(v int) *int       { return &v }

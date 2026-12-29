@@ -354,7 +354,7 @@ func (m *Manager) fanOutSearch(ctx context.Context, req SearchRequest, targets [
 	workers := min(req.MaxWorkers, len(targets))
 	jobs := make(chan int)
 	var wg sync.WaitGroup
-	for i := 0; i < workers; i++ {
+	for range workers {
 		wg.Go(func() {
 			for idx := range jobs {
 				tgt := targets[idx]

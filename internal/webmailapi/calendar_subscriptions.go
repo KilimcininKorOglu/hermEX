@@ -392,6 +392,7 @@ func fetchCalendarSubscription(ctx context.Context, sub directory.CalendarSubscr
 	if err != nil {
 		return syncErrorUpdate(sub, policy, now, err.Error())
 	}
+	// #nosec G704 -- client uses ssrfguard.GuardedDial and CheckRedirect ssrfguard.ValidateURL
 	resp, err := client.Do(req)
 	if err != nil {
 		return syncErrorUpdate(sub, policy, now, err.Error())
@@ -494,13 +495,7 @@ func syncErrorUpdate(sub directory.CalendarSubscription, policy directory.Calend
 }
 
 func computeNextSubSync(now int64, configuredSec, feedSec int, policy directory.CalendarSharingSettings) int64 {
-	interval := max(configuredSec, feedSec)
-	if interval < policy.SubscriptionMinRefreshSec {
-		interval = policy.SubscriptionMinRefreshSec
-	}
-	if interval > directory.MaxSubRefreshSec {
-		interval = directory.MaxSubRefreshSec
-	}
+	interval := min(max(max(configuredSec, feedSec), policy.SubscriptionMinRefreshSec), directory.MaxSubRefreshSec)
 	jitter := subscriptionJitter(interval)
 	return now + int64(interval) + jitter
 }
@@ -514,6 +509,7 @@ func subscriptionJitter(intervalSec int) int64 {
 	if n, err := rand.Read(buf[:]); err != nil || n != len(buf) {
 		return 0
 	}
+	// #nosec G115 -- span is derived from bounded refresh interval (positive)
 	val := int(binary.LittleEndian.Uint32(buf[:]) % uint32(span*2+1))
 	return int64(val - span)
 }

@@ -820,8 +820,7 @@ func (s *Server) applyCalendarEventSensitivity(st *objectstore.Store, itemID int
 }
 
 func writeEventUpdateError(w http.ResponseWriter, st *objectstore.Store, id int64, in eventJSON, err error) {
-	var vce *objectstore.VersionConflictError
-	if errors.As(err, &vce) {
+	if vce, ok := errors.AsType[*objectstore.VersionConflictError](err); ok {
 		cur, found := loadCurrentEventJSON(st, id)
 		var diffs []conflictFieldDiff
 		if found {

@@ -157,7 +157,7 @@ func TestWebAuthnSecondFactorAndSharedRecoveryCodes(t *testing.T) {
 
 func TestClearUserSecondFactorAndMaxLimit(t *testing.T) {
 	d, user := enrolledUser(t)
-	for i := 0; i < MaxWebAuthnCredentials; i++ {
+	for i := range MaxWebAuthnCredentials {
 		seedWebAuthnCred(t, d, user, i+1)
 	}
 	_, err := d.CreateWebAuthnCredential(user, WebAuthnCredential{
