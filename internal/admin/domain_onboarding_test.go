@@ -207,3 +207,17 @@ func postJSON(t *testing.T, ts *httptest.Server, path, body string) *http.Respon
 	}
 	return resp
 }
+
+func TestPublicOnboardingCSRFCookieAlwaysSecure(t *testing.T) {
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "http://admin.test/admin/ui/register-domain", nil)
+	req.Header.Set("X-Forwarded-Proto", "http")
+	tok := ensurePublicOnboardingCSRF(rec, req)
+	if tok == "" {
+		t.Fatal("expected non-empty CSRF token")
+	}
+	cookies := rec.Result().Cookies()
+	if len(cookies) != 1 || !cookies[0].Secure || !cookies[0].HttpOnly {
+		t.Fatalf("expected single Secure+HttpOnly cookie, got %+v", cookies)
+	}
+}

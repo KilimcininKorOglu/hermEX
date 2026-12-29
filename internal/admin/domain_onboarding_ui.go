@@ -304,13 +304,12 @@ func ensurePublicOnboardingCSRF(w http.ResponseWriter, r *http.Request) string {
 		return ""
 	}
 	tok := hex.EncodeToString(buf)
-	secure := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 	http.SetCookie(w, &http.Cookie{
 		Name:     publicOnboardingCSRFCookie,
 		Value:    tok,
 		Path:     "/admin/ui/register-domain",
 		HttpOnly: true,
-		Secure:   secure,
+		Secure:   true,
 		SameSite: http.SameSiteLaxMode,
 	})
 	return tok
