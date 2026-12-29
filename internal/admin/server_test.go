@@ -493,6 +493,9 @@ type fakeDir struct {
 	avUserPolicies         map[string]string
 	avSettings             directory.AVQuarantineSettings
 	avSettingsSet          bool
+	archivePolicy          directory.ArchivePolicySettings
+	archivePolicySet       bool
+	domainArchivePolicies  map[int64]directory.ArchivePolicySettings
 	phishReports           map[int64]directory.PhishingReport
 	phishPayloads          map[int64][]byte
 	clusterHA              *directory.ClusterHASettings

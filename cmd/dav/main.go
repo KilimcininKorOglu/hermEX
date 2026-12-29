@@ -69,6 +69,7 @@ func main() {
 	applyDAVSizeLimits(logger, dir.GetSizeLimits, srv.SetMaxICal, srv.SetMaxVCard, dav.SetMaxFreeBusyTargets, srv.SetMaxAttachmentBytes, srv.SetMaxAttachmentsPerResource)
 	go runDAVSizeMaintenance(logger, dir.GetSizeLimits, srv.SetMaxICal, srv.SetMaxVCard, dav.SetMaxFreeBusyTargets, srv.SetMaxAttachmentBytes, srv.SetMaxAttachmentsPerResource)
 	mta.EnableScanning(cfg.ClamdAddr, dir, cfg.QuarantinePath, cfg.Hostname, logger)
+	mta.EnableArchivePolicy(dir, cfg.QuarantinePath, cfg.Hostname, logger)
 	addr := orDefault(cfg.DAVAddr, ":8080")
 	// Outbound abuse limiting: this daemon queues external mail through
 	// DeliverAndRelay, so a compromised account must meet the same per-account

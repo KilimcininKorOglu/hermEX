@@ -364,7 +364,16 @@ func (e *MilterEvaluator) EvaluateMilter(pol milter.ServerPolicy, req milter.Ser
 	stages := []milterEvalStage{
 		{enabled: pol.RunAntivirus, run: func(r milter.ServerRequest, h []milter.ServerHeader) ([]milter.ServerHeader, bool, milter.ServerVerdict) {
 			stop, v := e.evalAV(r.Raw, h)
-			return h, stop, v
+			if stop {
+				return h, true, v
+			}
+			aHdr, aStop, aVerdict := evaluateArchiveForMilter(r.MailFrom, r.Recipients, r.Raw)
+			h = append(h, aHdr...)
+			if aStop {
+				aVerdict.AddHeaders = h
+				return h, true, aVerdict
+			}
+			return h, false, milter.ServerVerdict{}
 		}},
 		{enabled: pol.RunAntispam, run: e.evalAntispam},
 		{enabled: pol.RunDLP, run: e.evalDLP},

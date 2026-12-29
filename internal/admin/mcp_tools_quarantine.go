@@ -35,6 +35,33 @@ type mcpDomainAVPolicyIn struct {
 	AVUserPolicy string `json:"av_user_policy" jsonschema:"empty to inherit, request_release, or admin_only"`
 }
 
+type mcpArchivePolicyIn struct {
+	Enabled               bool   `json:"enabled"`
+	EncryptedAction       string `json:"encrypted_action" jsonschema:"allow, warn, quarantine, or reject"`
+	BombAction            string `json:"bomb_action" jsonschema:"allow, warn, quarantine, or reject"`
+	MaxRatio              int    `json:"max_ratio"`
+	MaxUncompressedBytes  int64  `json:"max_uncompressed_bytes"`
+	MaxEntries            int    `json:"max_entries"`
+	MaxDepth              int    `json:"max_depth"`
+	ExemptOfficeEncrypted bool   `json:"exempt_office_encrypted"`
+}
+
+type mcpDomainArchivePolicyIn struct {
+	Domain                string `json:"domain"`
+	Enabled               bool   `json:"enabled"`
+	EncryptedAction       string `json:"encrypted_action" jsonschema:"allow, warn, quarantine, or reject"`
+	BombAction            string `json:"bomb_action" jsonschema:"allow, warn, quarantine, or reject"`
+	MaxRatio              int    `json:"max_ratio"`
+	MaxUncompressedBytes  int64  `json:"max_uncompressed_bytes"`
+	MaxEntries            int    `json:"max_entries"`
+	MaxDepth              int    `json:"max_depth"`
+	ExemptOfficeEncrypted bool   `json:"exempt_office_encrypted"`
+}
+
+type mcpDomainOnlyIn struct {
+	Domain string `json:"domain"`
+}
+
 type mcpListPhishingIn struct {
 	Status string `json:"status,omitempty"`
 	Type   string `json:"type,omitempty"`
@@ -124,6 +151,48 @@ func (s *Server) registerAVQuarantineSettingsTools(srv *mcp.Server, sess mcpSess
 			}
 			return http.MethodPut, "/admin/domains/" + pathEscape(idStr) + "/av-policy",
 				map[string]string{"av_user_policy": in.AVUserPolicy}, nil
+		})
+	apiCallTool(s, srv, sess, tierQuarantineSystemRead, false, "show_archive_policy",
+		"Show global password-protected archive and zip-bomb policy settings",
+		func(_ mcpEmptyIn) (string, string, any, error) {
+			return http.MethodGet, "/admin/av-quarantine/archive-policy", nil, nil
+		})
+	apiCallTool(s, srv, sess, tierSystemWrite, true, "set_archive_policy",
+		"Update global password-protected archive and zip-bomb policy settings",
+		func(in mcpArchivePolicyIn) (string, string, any, error) {
+			return http.MethodPut, "/admin/av-quarantine/archive-policy", in, nil
+		})
+	apiCallTool(s, srv, sess, tierQuarantineSystemRead, false, "show_domain_archive_policy",
+		"Show per-domain archive policy override and effective settings",
+		func(in mcpDomainOnlyIn) (string, string, any, error) {
+			idStr, err := s.resolveDomainID(in.Domain)
+			if err != nil {
+				return "", "", nil, err
+			}
+			return http.MethodGet, "/admin/domains/" + pathEscape(idStr) + "/archive-policy", nil, nil
+		})
+	apiCallTool(s, srv, sess, tierSystemWrite, true, "set_domain_archive_policy",
+		"Set a custom password-protected archive and zip-bomb policy override for one domain",
+		func(in mcpDomainArchivePolicyIn) (string, string, any, error) {
+			idStr, err := s.resolveDomainID(in.Domain)
+			if err != nil {
+				return "", "", nil, err
+			}
+			body := mcpArchivePolicyIn{
+				Enabled: in.Enabled, EncryptedAction: in.EncryptedAction, BombAction: in.BombAction,
+				MaxRatio: in.MaxRatio, MaxUncompressedBytes: in.MaxUncompressedBytes,
+				MaxEntries: in.MaxEntries, MaxDepth: in.MaxDepth, ExemptOfficeEncrypted: in.ExemptOfficeEncrypted,
+			}
+			return http.MethodPut, "/admin/domains/" + pathEscape(idStr) + "/archive-policy", body, nil
+		})
+	apiCallTool(s, srv, sess, tierSystemWrite, true, "reset_domain_archive_policy",
+		"Remove a domain archive policy override so it inherits global defaults",
+		func(in mcpDomainOnlyIn) (string, string, any, error) {
+			idStr, err := s.resolveDomainID(in.Domain)
+			if err != nil {
+				return "", "", nil, err
+			}
+			return http.MethodDelete, "/admin/domains/" + pathEscape(idStr) + "/archive-policy", nil, nil
 		})
 }
 

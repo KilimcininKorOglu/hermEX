@@ -154,11 +154,12 @@ func listContractTables(t *testing.T, db *sql.DB) []string {
 }
 
 var contractSeedSQL = map[string]string{
-	"servers":                `INSERT IGNORE INTO servers (id, name, hostname, enabled, is_default, weight, notes, updated_at) VALUES (0, 'primary', 'localhost', 1, 1, 100, 'Default local pod', UNIX_TIMESTAMP())`,
-	"moderation_settings":    `INSERT IGNORE INTO moderation_settings (id, default_expire_hours, updated_at) VALUES (1, 48, 0)`,
-	"audit_settings":         `INSERT IGNORE INTO audit_settings (id) VALUES (1)`,
-	"mrm_settings":           `INSERT IGNORE INTO mrm_settings (id, enabled, interval_minutes, batch_size, dry_run, updated_at) VALUES (1, 1, 60, 500, 0, 0)`,
-	"av_quarantine_settings": `INSERT IGNORE INTO av_quarantine_settings (id, retain_days, user_av_policy, phishing_reporting_mailbox, phishing_arf_enabled, updated_at) VALUES (1, 30, 'request_release', '', 1, 0)`,
+	"servers":                 `INSERT IGNORE INTO servers (id, name, hostname, enabled, is_default, weight, notes, updated_at) VALUES (0, 'primary', 'localhost', 1, 1, 100, 'Default local pod', UNIX_TIMESTAMP())`,
+	"moderation_settings":     `INSERT IGNORE INTO moderation_settings (id, default_expire_hours, updated_at) VALUES (1, 48, 0)`,
+	"audit_settings":          `INSERT IGNORE INTO audit_settings (id) VALUES (1)`,
+	"mrm_settings":            `INSERT IGNORE INTO mrm_settings (id, enabled, interval_minutes, batch_size, dry_run, updated_at) VALUES (1, 1, 60, 500, 0, 0)`,
+	"av_quarantine_settings":  `INSERT IGNORE INTO av_quarantine_settings (id, retain_days, user_av_policy, phishing_reporting_mailbox, phishing_arf_enabled, updated_at) VALUES (1, 30, 'request_release', '', 1, 0)`,
+	"archive_policy_settings": `INSERT IGNORE INTO archive_policy_settings (id, enabled, encrypted_action, bomb_action, max_ratio, max_uncompressed_bytes, max_entries, max_depth, exempt_office_encrypted, updated_at) VALUES (1, 1, 'warn', 'warn', 100, 104857600, 1000, 3, 0, 0)`,
 }
 
 var contractSchemaOnce sync.Once
@@ -1237,6 +1238,17 @@ func (e *contractEnv) runSystemToolContracts() {
 		"phishing_reporting_mailbox": "secops@contract.test", "phishing_arf_enabled": true,
 	})
 	e.callOK("set_domain_av_policy", map[string]any{"domain": "contract.test", "av_user_policy": "request_release"})
+	e.callOK("show_archive_policy", nil)
+	e.callOK("set_archive_policy", map[string]any{
+		"enabled": true, "encrypted_action": "quarantine", "bomb_action": "reject",
+		"max_ratio": 80, "max_uncompressed_bytes": 52428800, "max_entries": 500, "max_depth": 3, "exempt_office_encrypted": false,
+	})
+	e.callOK("show_domain_archive_policy", map[string]any{"domain": "contract.test"})
+	e.callOK("set_domain_archive_policy", map[string]any{
+		"domain": "contract.test", "enabled": true, "encrypted_action": "warn", "bomb_action": "reject",
+		"max_ratio": 50, "max_uncompressed_bytes": 26214400, "max_entries": 250, "max_depth": 2, "exempt_office_encrypted": true,
+	})
+	e.callOK("reset_domain_archive_policy", map[string]any{"domain": "contract.test"})
 
 	prID, prErr := e.dir.CreatePhishingReport(directory.PhishingReport{
 		ReportType: directory.ReportTypePhishing, Reporter: "alice@contract.test", DomainID: e.dom1ID,

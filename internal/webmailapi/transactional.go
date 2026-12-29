@@ -197,7 +197,7 @@ func (s *Server) executeTransactionalSend(w http.ResponseWriter, store Transacti
 
 func (s *Server) handleTxSendError(w http.ResponseWriter, store TransactionalMailStore, auth directory.TransactionalKeyAuth, prep preparedTxMessage, err error, now time.Time) {
 	_, isDLP := errors.AsType[*mta.DLPBlockedError](err)
-	if !errors.Is(err, mta.ErrVirusBlocked) && !isDLP {
+	if !errors.Is(err, mta.ErrVirusBlocked) && !isDLP && !errors.Is(err, mta.ErrArchiveBlocked) {
 		if rErr := store.RefundTransactionalKeyQuota(auth.ID, len(prep.recipients), now); rErr != nil {
 			logError("tx-quota-refund", rErr, logging.Fields{"key": auth.Prefix})
 		}

@@ -423,6 +423,13 @@ func (f *fakeDir) ensureQuarantineState() {
 		}
 		f.avSettingsSet = true
 	}
+	if !f.archivePolicySet {
+		f.archivePolicy = directory.DefaultArchivePolicySettings()
+		f.archivePolicySet = true
+	}
+	if f.domainArchivePolicies == nil {
+		f.domainArchivePolicies = map[int64]directory.ArchivePolicySettings{}
+	}
 	if f.phishReports == nil {
 		f.phishReports = map[int64]directory.PhishingReport{}
 	}
@@ -536,6 +543,49 @@ func (f *fakeDir) SetAVQuarantineSettings(s directory.AVQuarantineSettings) erro
 	s.UpdatedAt = time.Now().Unix()
 	f.avSettings = s
 	return nil
+}
+
+func (f *fakeDir) GetArchivePolicySettings() (directory.ArchivePolicySettings, error) {
+	f.ensureQuarantineState()
+	return f.archivePolicy, f.readErrs["GetArchivePolicySettings"]
+}
+
+func (f *fakeDir) SetArchivePolicySettings(s directory.ArchivePolicySettings) error {
+	s = directory.NormalizeArchivePolicy(s)
+	if err := directory.ValidateArchivePolicy(s); err != nil {
+		return err
+	}
+	f.ensureQuarantineState()
+	s.UpdatedAt = time.Now().Unix()
+	f.archivePolicy = s
+	return nil
+}
+
+func (f *fakeDir) GetDomainArchivePolicy(domainID int64) (directory.ArchivePolicySettings, bool, error) {
+	f.ensureQuarantineState()
+	if err := f.readErrs["GetDomainArchivePolicy"]; err != nil {
+		return directory.ArchivePolicySettings{}, false, err
+	}
+	p, ok := f.domainArchivePolicies[domainID]
+	return p, ok, nil
+}
+
+func (f *fakeDir) SetDomainArchivePolicy(domainID int64, s directory.ArchivePolicySettings) error {
+	s = directory.NormalizeArchivePolicy(s)
+	if err := directory.ValidateArchivePolicy(s); err != nil {
+		return err
+	}
+	f.ensureQuarantineState()
+	s.UpdatedAt = time.Now().Unix()
+	f.domainArchivePolicies[domainID] = s
+	return nil
+}
+
+func (f *fakeDir) DeleteDomainArchivePolicy(domainID int64) (bool, error) {
+	f.ensureQuarantineState()
+	_, ok := f.domainArchivePolicies[domainID]
+	delete(f.domainArchivePolicies, domainID)
+	return ok, nil
 }
 
 func (f *fakeDir) ListPhishingReports(fl directory.PhishingReportFilter) ([]directory.PhishingReport, error) {

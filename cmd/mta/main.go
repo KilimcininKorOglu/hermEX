@@ -188,6 +188,7 @@ func (d *mtaDaemon) wireDelivery() {
 	// Antivirus: install the package-level scanner from clamd_addr (a no-op when
 	// unset), so delivery scans inbound intake and authenticated submission.
 	mta.EnableScanning(d.cfg.ClamdAddr, d.dir, d.cfg.QuarantinePath, d.cfg.Hostname, d.logger)
+	mta.EnableArchivePolicy(d.dir, d.cfg.QuarantinePath, d.cfg.Hostname, d.logger)
 
 	// Transport rules: evaluate admin-defined flow rules at SMTP intake and
 	// authenticated submission without requiring a restart on rule edits.

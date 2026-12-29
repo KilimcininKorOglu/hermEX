@@ -160,6 +160,38 @@
 </form>
 {{end}}
 </section>
+<section class="card" id="domain-archive-policy-panel">
+{{template "card-head" (dict "Icon" "archive" "Title" "domainDetail.archiveTitle" "Desc" "domainDetail.archiveDesc")}}
+<form hx-put="/admin/ui/domains/{{.Domain.ID}}/archive-policy" hx-target="#user-status" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "domainDetail.archiveMode"}}
+<select name="archive_mode">
+<option value="inherit"{{if not .DomainArchiveOverride}} selected{{end}}>{{t "domainDetail.archiveInherit"}}</option>
+<option value="custom"{{if .DomainArchiveOverride}} selected{{end}}>{{t "domainDetail.archiveCustom"}}</option>
+</select></label>
+<label class="check"><input type="checkbox" name="enabled"{{if .DomainArchivePolicy.Enabled}} checked{{end}}> {{t "archivePolicy.enabled"}}</label>
+<label>{{t "archivePolicy.encryptedAction"}}
+<select name="encrypted_action">
+<option value="allow"{{if eq .DomainArchivePolicy.EncryptedAction "allow"}} selected{{end}}>{{t "archivePolicy.actionAllow"}}</option>
+<option value="warn"{{if eq .DomainArchivePolicy.EncryptedAction "warn"}} selected{{end}}>{{t "archivePolicy.actionWarn"}}</option>
+<option value="quarantine"{{if eq .DomainArchivePolicy.EncryptedAction "quarantine"}} selected{{end}}>{{t "archivePolicy.actionQuarantine"}}</option>
+<option value="reject"{{if eq .DomainArchivePolicy.EncryptedAction "reject"}} selected{{end}}>{{t "archivePolicy.actionReject"}}</option>
+</select></label>
+<label>{{t "archivePolicy.bombAction"}}
+<select name="bomb_action">
+<option value="allow"{{if eq .DomainArchivePolicy.BombAction "allow"}} selected{{end}}>{{t "archivePolicy.actionAllow"}}</option>
+<option value="warn"{{if eq .DomainArchivePolicy.BombAction "warn"}} selected{{end}}>{{t "archivePolicy.actionWarn"}}</option>
+<option value="quarantine"{{if eq .DomainArchivePolicy.BombAction "quarantine"}} selected{{end}}>{{t "archivePolicy.actionQuarantine"}}</option>
+<option value="reject"{{if eq .DomainArchivePolicy.BombAction "reject"}} selected{{end}}>{{t "archivePolicy.actionReject"}}</option>
+</select></label>
+<label>{{t "archivePolicy.maxRatio"}} <input type="number" name="max_ratio" min="2" max="10000" value="{{.DomainArchivePolicy.MaxRatio}}" required></label>
+<label>{{t "archivePolicy.maxMiB"}} <input type="number" name="max_uncompressed_mib" min="1" max="2048" value="{{.DomainArchiveMaxMiB}}" required></label>
+<label>{{t "archivePolicy.maxEntries"}} <input type="number" name="max_entries" min="1" max="100000" value="{{.DomainArchivePolicy.MaxEntries}}" required></label>
+<label>{{t "archivePolicy.maxDepth"}} <input type="number" name="max_depth" min="1" max="16" value="{{.DomainArchivePolicy.MaxDepth}}" required></label>
+<label class="check"><input type="checkbox" name="exempt_office_encrypted"{{if .DomainArchivePolicy.ExemptOfficeEncrypted}} checked{{end}}> {{t "archivePolicy.exemptOffice"}}</label>
+<button type="submit">{{t "domainDetail.saveArchive"}}</button>
+</form>
+</section>
 </div>
 
 <section class="card">

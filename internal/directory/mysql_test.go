@@ -198,7 +198,7 @@ var cleanTableNames = []string{
 	"dkim_rotation_policies", "dkim_rotation_defaults", "dkim_keys", "tls_certs", "acme_dns_providers", "smtp_gateways",
 	"conn_limit_settings", "dmarc_report_records", "dmarc_reports",
 	"tlsrpt_report_policies", "tlsrpt_reports", "dmarc_failure_reports",
-	"mail_report_settings", "dmarc_report_settings", "tlsrpt_report_settings", "av_quarantine_payloads", "av_quarantine",
+	"mail_report_settings", "dmarc_report_settings", "tlsrpt_report_settings", "domain_archive_policies", "archive_policy_settings", "av_quarantine_payloads", "av_quarantine",
 	"health_targets", "password_policy_settings", "calendar_sharing_settings",
 	"moderation_payloads", "moderation_queue", "transport_rules", "moderation_settings",
 	"journal_rules", "litigation_holds",

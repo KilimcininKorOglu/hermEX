@@ -57,6 +57,7 @@ func main() {
 	// unset), so an APPEND cannot park malware in a mailbox unscanned. Every other
 	// daemon that stores client-supplied content already does this.
 	mta.EnableScanning(cfg.ClamdAddr, dir, cfg.QuarantinePath, cfg.Hostname, logger)
+	mta.EnableArchivePolicy(dir, cfg.QuarantinePath, cfg.Hostname, logger)
 	router := cluster.NewRouter(cfg.NodeIDValue(), cfg.ClusterEdgeOnly, dir, dir, logger)
 	health.SetDrainStateProvider(router.LocalDrainState)
 	router.SetDomainLookup(dir)

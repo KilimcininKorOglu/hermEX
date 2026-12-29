@@ -195,7 +195,7 @@ func (s *Server) handleUIDomainDetail(w http.ResponseWriter, r *http.Request) {
 		data["HasSelectedServer"] = serverListHasID(servers, dd.Homeserver)
 	}
 	s.addDomainMembers(data, failed, id, dd.Name)
-	s.addDomainMailHandling(data, failed, dd.Name)
+	s.addDomainMailHandling(data, failed, id, dd.Name)
 	s.addDomainPolicies(data, failed, dd)
 	canned, cannedErr := s.dir.ListDomainCannedResponses(id)
 	data["CannedResponses"] = canned
@@ -261,7 +261,7 @@ func (s *Server) addDomainMembers(data map[string]any, failed readFailures, id i
 
 // addDomainMailHandling fills the detail page's mail handling forms, hiding each one
 // whose stored value could not be read.
-func (s *Server) addDomainMailHandling(data map[string]any, failed readFailures, domain string) {
+func (s *Server) addDomainMailHandling(data map[string]any, failed readFailures, domainID int64, domain string) {
 	threshold, err := s.dir.GetDomainSpamThreshold(domain)
 	if s.noteRead(failed, "spam", "what.spamThreshold", err) {
 		data["SpamThreshold"] = threshold
@@ -273,6 +273,19 @@ func (s *Server) addDomainMailHandling(data map[string]any, failed readFailures,
 	avPol, polErr := s.dir.GetDomainAVUserPolicy(domain)
 	if polErr == nil {
 		data["AVUserPolicy"] = avPol
+	}
+	if domainID > 0 {
+		archOv, hasOv, ovErr := s.dir.GetDomainArchivePolicy(domainID)
+		if ovErr == nil {
+			if !hasOv {
+				if gl, gErr := s.dir.GetArchivePolicySettings(); gErr == nil {
+					archOv = gl
+				}
+			}
+			data["DomainArchiveOverride"] = hasOv
+			data["DomainArchivePolicy"] = archOv
+			data["DomainArchiveMaxMiB"] = max(archOv.MaxUncompressedBytes/(1024*1024), 1)
+		}
 	}
 	host, err := s.dir.SplitRelayHost(domain)
 	if s.noteRead(failed, "split", "what.splitHost", err) {

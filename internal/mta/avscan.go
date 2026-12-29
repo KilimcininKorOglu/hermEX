@@ -132,6 +132,9 @@ func EnableScanning(clamdAddr string, dir avDirectory, quarPath func(int64) stri
 // not deliver it; an unreachable clamd fails open (returns false). It exposes the
 // fetchmail leg of scanMessage to cmd/fetchmail.
 func ScanFetched(accounts directory.Accounts, mailbox string, raw []byte, when time.Time) bool {
+	if dec, _, err := EvaluateArchivePolicy(accounts, avFetchmail, "", []string{mailbox}, raw, "", when); dec == avHandled || err != nil {
+		return true
+	}
 	return scanMessage(accounts, avFetchmail, "", []string{mailbox}, raw, when) == avHandled
 }
 
@@ -157,6 +160,9 @@ func ScanStored(accounts directory.Accounts, owner, label string, raw []byte, wh
 // scanStored is ScanStored's decision-returning form, so the tests can tell "not
 // scanned" from "clean".
 func scanStored(accounts directory.Accounts, owner, label string, raw []byte, when time.Time) avDecision {
+	if dec, _, err := EvaluateArchivePolicy(accounts, avStored, owner, []string{owner}, raw, label, when); dec == avHandled || err != nil {
+		return avHandled
+	}
 	return scanMessageLabelled(accounts, avStored, owner, []string{owner}, raw, when, label)
 }
 

@@ -48,7 +48,11 @@ func buildQuarantineNotice(rec directory.QuarantineRecord, to, hostname string, 
 	var b []byte
 	b = appendReplyField(b, "From", "hermEX Antivirus <postmaster@"+hostname+">")
 	b = appendReplyField(b, "To", to)
-	b = appendReplyField(b, "Subject", mime.QEncoding.Encode("utf-8", "Karantina bildirimi: virüs tespit edildi"))
+	subj := "Karantina bildirimi: virüs tespit edildi"
+	if strings.HasPrefix(rec.VirusName, "Archive.") {
+		subj = "Karantina bildirimi: arşiv politikası ihlali"
+	}
+	b = appendReplyField(b, "Subject", mime.QEncoding.Encode("utf-8", subj))
 	b = appendReplyField(b, "Date", when.UTC().Format(dateLayout))
 	b = appendReplyField(b, "Message-ID", "<"+newToken()+"@"+hostname+">")
 	b = appendReplyField(b, "Auto-Submitted", "auto-generated")
@@ -66,9 +70,13 @@ func quarantineNoticeText(rec directory.QuarantineRecord) string {
 		subject = "(konusuz)"
 	}
 	virus := oneLine(rec.VirusName)
-	cause := virus + " virüsü"
+	kindLabel := "virüsü"
+	if strings.HasPrefix(virus, "Archive.") {
+		kindLabel = "arşiv politikası ihlali"
+	}
+	cause := virus + " " + kindLabel
 	if f := oneLine(rec.InfectedFile); f != "" {
-		cause = "'" + f + "' dosyasındaki " + virus + " virüsü"
+		cause = "'" + f + "' dosyasındaki " + virus + " " + kindLabel
 	}
 	lead := fmt.Sprintf("%s adresinden gelen '%s' konulu mail, %s sebebiyle teslim edilmeyip karantinaya alındı.\r\n\r\n",
 		oneLine(rec.MailFrom), subject, cause)

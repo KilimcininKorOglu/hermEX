@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"hermex/internal/antibec"
+	"hermex/internal/antivirus"
 	"hermex/internal/directory"
 	"hermex/internal/dlp"
 	"hermex/internal/journal"
@@ -135,6 +136,50 @@ func (s *simState) runCentralSignatureStep() {
 		"banner_count":      len(prev.Banners),
 	}
 	s.resp.Steps = append(s.resp.Steps, step)
+}
+
+func (s *simState) runArchivePolicyStep() {
+	step := StepResult{Stage: "archive_policy", Status: "ok"}
+	dom := firstRecipientDomain(s.msg.Recipients)
+	if s.resp.Direction == "outbound" {
+		dom = addrDomain(s.msg.Sender)
+	}
+	pol, _, err := s.deps.Dir.EffectiveDomainArchivePolicy(dom)
+	if err != nil {
+		step.Status = "warn"
+		step.Warnings = append(step.Warnings, "could not load archive policy")
+		s.resp.Steps = append(s.resp.Steps, step)
+		return
+	}
+	if !pol.Enabled {
+		step.Summary = "archive policy disabled"
+		s.resp.Steps = append(s.resp.Steps, step)
+		return
+	}
+	avPol := antivirus.ArchivePolicy{
+		Enabled: pol.Enabled, EncryptedAction: pol.EncryptedAction, BombAction: pol.BombAction,
+		MaxRatio: pol.MaxRatio, MaxUncompressedBytes: pol.MaxUncompressedBytes,
+		MaxEntries: pol.MaxEntries, MaxDepth: pol.MaxDepth, ExemptOfficeEncrypted: pol.ExemptOfficeEncrypted,
+	}
+	res := antivirus.InspectMessageArchives(s.msg.Raw, avPol)
+	switch res.Action {
+	case antivirus.ArchiveActionReject:
+		step.Status = "block"
+	case antivirus.ArchiveActionQuarantine, antivirus.ArchiveActionWarn:
+		step.Status = "warn"
+	}
+	step.Summary = fmt.Sprintf("findings=%d action=%s", len(res.Findings), res.Action)
+	step.Details = map[string]any{"action": res.Action, "findings": res.Findings}
+	s.resp.Steps = append(s.resp.Steps, step)
+}
+
+func firstRecipientDomain(rcpts []string) string {
+	for i := range rcpts {
+		if d := addrDomain(rcpts[i]); d != "" {
+			return d
+		}
+	}
+	return ""
 }
 
 func (s *simState) runAntiBECStep() {

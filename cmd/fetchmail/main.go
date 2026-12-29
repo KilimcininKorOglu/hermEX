@@ -83,6 +83,7 @@ func main() {
 	// Antivirus: install the package-level scanner from clamd_addr (a no-op when
 	// unset), so fetched mail is scanned before it reaches a mailbox.
 	mta.EnableScanning(cfg.ClamdAddr, dir, cfg.QuarantinePath, cfg.Hostname, logger)
+	mta.EnableArchivePolicy(dir, cfg.QuarantinePath, cfg.Hostname, logger)
 	mta.EnableTransportRules(dir, cfg.ModerationPath, cfg.Hostname, logger)
 	mta.EnableCentralSignatures(dir, logger)
 	mta.EnableJournaling(dir, cfg.Hostname, logger)

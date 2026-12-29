@@ -892,12 +892,12 @@ func (s *session) Data(r io.Reader) error {
 	if handled, trapErr := s.handleSpamTrapData(raw, received); handled {
 		return trapErr
 	}
-	avDec, avInfo := s.avVerdictWithStatus(raw, received)
-	switch avDec {
-	case avTempFail:
-		return &smtp.TempError{Message: "4.7.1 virus scanner temporarily unavailable, retry later"}
-	case avHandled:
-		return nil // quarantined: 250 to the sender, nothing filed or relayed
+	if s.authUser == "" {
+		raw = StripUntrustedArchiveHeaders(raw)
+	}
+	avInfo, handled, gateErr := s.scanSessionAVAndArchive(&raw, received)
+	if handled {
+		return gateErr
 	}
 	if s.onlyVERPBounces() {
 		s.processVERPBounces(raw, received)
@@ -1930,9 +1930,10 @@ func deliverAndRelayWithOptions(accounts directory.Accounts, spool *relay.Spool,
 	defer endSub()
 	raw = observability.StripMessageTraceHeaders(raw)
 	traceIDs := traceSubmissionStartWithSpan(accounts, from, recipients, raw, "", received, subSpan)
-	if avDec, virusInfo := scanMessageLabelledWithTrace(accounts, avSubmission, from, recipients, raw, received, "", traceIDs); avDec == avHandled && virusInfo.Tested {
-		refundOrgDailySend(accounts, from, extConsumed, received)
-		return deliverResult{}, ErrVirusBlocked
+	var scanErr error
+	raw, scanErr = checkSubmissionAVAndArchive(accounts, from, recipients, raw, extConsumed, received, traceIDs)
+	if scanErr != nil {
+		return deliverResult{}, scanErr
 	}
 	// A distribution-list recipient expands to its members before delivery; a list
 	// whose posting privilege refuses this sender is reported as undeliverable.

@@ -104,6 +104,25 @@
     "deleted": "Karantina iletisi silindi.",
     "deleteFailed": "Karantina iletisi silinemedi."
   },
+  "archivePolicy": {
+    "title": "Parola korumalı arşiv ve zip-bomb politikası",
+    "desc": "ClamAV'dan bağımsız olarak .zip, .7z, .rar, .tar, .gz, .bz2, .zst ve Office zip kapsayıcılarını denetleyin.",
+    "enabled": "Arşiv denetimini etkinleştir",
+    "encryptedAction": "Parola korumalı arşiv eylemi",
+    "bombAction": "Zip-bomb / sınır aşımı eylemi",
+    "actionAllow": "İzin ver",
+    "actionWarn": "Uyar (header ekle)",
+    "actionQuarantine": "Karantinaya al",
+    "actionReject": "Reddet (550)",
+    "maxRatio": "En fazla sıkıştırma oranı",
+    "maxMiB": "En fazla açılmış boyut (MiB)",
+    "maxEntries": "İleti başına en fazla giriş sayısı",
+    "maxDepth": "En fazla iç içe derinlik",
+    "exemptOffice": "Şifreli Office belgelerini hariç tut (.docx/.xlsx/.pptx/.odt)",
+    "save": "Arşiv politikasını kaydet",
+    "saved": "Arşiv politikası kaydedildi.",
+    "failed": "Arşiv politikası kaydedilemedi."
+  },
   "phishingReports": {
     "title": "Phishing ve Suistimal Bildirimleri",
     "desc": "Kullanıcıların bildirdiği phishing, spam ve hatalı tespit inceleme kuyruğu.",

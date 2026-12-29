@@ -280,8 +280,8 @@ func TestMCPFineGrainedSeparationOfDuties(t *testing.T) {
 		{
 			name:        "QuarantineOperator",
 			perms:       []directory.Permission{{Name: directory.PermQuarantineOperator}},
-			wantVisible: []string{"list_av_quarantine", "show_av_quarantine", "download_av_quarantine", "release_quarantine", "delete_av_quarantine", "deny_av_quarantine_request", "show_av_quarantine_settings", "list_phishing_reports", "show_phishing_report", "decide_phishing_report", "delete_phishing_report", "list_user_quarantine", "user_quarantine_action", "spam_history", "run_zap", "list_zap_jobs", "show_zap_job", "rollback_zap_job", "show_zap_settings", "trigger_zap_clamav_scan", "show_antibec_policy", "list_antibec_events", "test_antibec"},
-			wantHidden:  []string{"set_antispam", "set_av_quarantine_settings", "set_domain_av_policy", "mailq", "list_audit_events", "list_backup_targets", "list_held_items", "set_zap_settings", "set_antibec_policy", "create_antibec_vip"},
+			wantVisible: []string{"list_av_quarantine", "show_av_quarantine", "download_av_quarantine", "release_quarantine", "delete_av_quarantine", "deny_av_quarantine_request", "show_av_quarantine_settings", "show_archive_policy", "show_domain_archive_policy", "list_phishing_reports", "show_phishing_report", "decide_phishing_report", "delete_phishing_report", "list_user_quarantine", "user_quarantine_action", "spam_history", "run_zap", "list_zap_jobs", "show_zap_job", "rollback_zap_job", "show_zap_settings", "trigger_zap_clamav_scan", "show_antibec_policy", "list_antibec_events", "test_antibec"},
+			wantHidden:  []string{"set_antispam", "set_av_quarantine_settings", "set_domain_av_policy", "set_archive_policy", "set_domain_archive_policy", "reset_domain_archive_policy", "mailq", "list_audit_events", "list_backup_targets", "list_held_items", "set_zap_settings", "set_antibec_policy", "create_antibec_vip"},
 		},
 		{
 			name:        "BackupOperator",

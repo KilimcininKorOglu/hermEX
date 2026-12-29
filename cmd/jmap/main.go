@@ -46,6 +46,7 @@ func main() {
 	mta.SetDefaultLogger(logger)
 
 	mta.EnableScanning(cfg.ClamdAddr, dir, cfg.QuarantinePath, cfg.Hostname, logger)
+	mta.EnableArchivePolicy(dir, cfg.QuarantinePath, cfg.Hostname, logger)
 	mta.EnableTransportRules(dir, cfg.ModerationPath, cfg.Hostname, logger)
 	mta.EnableCentralSignatures(dir, logger)
 	mta.EnableJournaling(dir, cfg.Hostname, logger)

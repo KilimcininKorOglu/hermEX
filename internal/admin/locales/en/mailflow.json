@@ -104,6 +104,25 @@
     "deleted": "Quarantined message deleted.",
     "deleteFailed": "Could not delete quarantined message."
   },
+  "archivePolicy": {
+    "title": "Encrypted archive & zip-bomb policy",
+    "desc": "Inspect .zip, .7z, .rar, .tar, .gz, .bz2, .zst, and Office zip containers independently of ClamAV.",
+    "enabled": "Enable archive inspection",
+    "encryptedAction": "Password-protected archive action",
+    "bombAction": "Zip-bomb / limit breach action",
+    "actionAllow": "Allow",
+    "actionWarn": "Warn (add header)",
+    "actionQuarantine": "Quarantine",
+    "actionReject": "Reject (550)",
+    "maxRatio": "Max compression ratio",
+    "maxMiB": "Max decompressed size (MiB)",
+    "maxEntries": "Max entries per message",
+    "maxDepth": "Max nesting depth",
+    "exemptOffice": "Exempt encrypted Office documents (.docx/.xlsx/.pptx/.odt)",
+    "save": "Save archive policy",
+    "saved": "Archive policy saved.",
+    "failed": "Could not save archive policy."
+  },
   "phishingReports": {
     "title": "Phishing & Abuse Reports",
     "desc": "User-reported phishing, spam, and false-positive submissions awaiting security triage.",

@@ -97,17 +97,23 @@ func (s *Server) renderAVQuarantinePage(w http.ResponseWriter, r *http.Request, 
 	if cfgErr != nil && errMsg == "" {
 		errMsg = s.notice("avQuarantine.unread", cfgErr)
 	}
+	archPolicy, archErr := s.dir.GetArchivePolicySettings()
+	if archErr != nil && errMsg == "" {
+		errMsg = s.notice("avQuarantine.unread", archErr)
+	}
 	s.render(w, r, "avquarantine.html", map[string]any{
-		"Nav":          "avquarantine",
-		"Items":        buildAVQuarantineViews(r, recs),
-		"StatusFilter": statusFilter,
-		"RequestsOnly": reqOnly,
-		"CanOperate":   s.canOperateQuarantine(cl.UserID),
-		"IsSysAdmin":   s.isSystemAdmin(cl.UserID),
-		"Settings":     settings,
-		"CSRF":         csrfCookieValue(r),
-		"Notice":       notice,
-		"Error":        errMsg,
+		"Nav":           "avquarantine",
+		"Items":         buildAVQuarantineViews(r, recs),
+		"StatusFilter":  statusFilter,
+		"RequestsOnly":  reqOnly,
+		"CanOperate":    s.canOperateQuarantine(cl.UserID),
+		"IsSysAdmin":    s.isSystemAdmin(cl.UserID),
+		"Settings":      settings,
+		"ArchivePolicy": archPolicy,
+		"ArchiveMaxMiB": max(archPolicy.MaxUncompressedBytes/(1024*1024), 1),
+		"CSRF":          csrfCookieValue(r),
+		"Notice":        notice,
+		"Error":         errMsg,
 	})
 }
 

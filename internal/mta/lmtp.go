@@ -157,6 +157,9 @@ func (s *session) prepareLMTPMessage(raw []byte, received time.Time, emit func(e
 		s.emitAllLMTPEntries(emit, trapErr)
 		return scoring{}, sieve.VirusInfo{}, true
 	}
+	if s.authUser == "" {
+		raw = StripUntrustedArchiveHeaders(raw)
+	}
 	avDec, avInfo := s.avVerdictWithStatus(raw, received)
 	if avDec == avTempFail {
 		s.emitAllLMTPEntries(emit, &smtp.TempError{Message: "4.7.1 virus scanner temporarily unavailable, retry later"})
@@ -164,6 +167,10 @@ func (s *session) prepareLMTPMessage(raw []byte, received time.Time, emit func(e
 	}
 	if avDec == avHandled {
 		s.emitAllLMTPEntries(emit, nil)
+		return scoring{}, avInfo, true
+	}
+	if handled, archErr := s.applySessionArchivePolicy(&raw, received); handled {
+		s.emitAllLMTPEntries(emit, archErr)
 		return scoring{}, avInfo, true
 	}
 	if s.onlyVERPBounces() {

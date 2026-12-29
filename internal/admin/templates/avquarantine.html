@@ -22,6 +22,33 @@
 <button type="submit">{{t "avQuarantine.saveSettings"}}</button>
 </form>
 </section>
+<section class="card" id="archive-policy-panel">
+{{template "card-head" (dict "Icon" "archive" "Title" "archivePolicy.title" "Desc" "archivePolicy.desc")}}
+<form class="form-grid" method="post" action="/admin/ui/avquarantine/archive-policy">
+<input type="hidden" name="_csrf" value="{{.CSRF}}">
+<label class="check"><input type="checkbox" name="enabled"{{if .ArchivePolicy.Enabled}} checked{{end}}> {{t "archivePolicy.enabled"}}</label>
+<label>{{t "archivePolicy.encryptedAction"}}
+<select name="encrypted_action">
+<option value="allow"{{if eq .ArchivePolicy.EncryptedAction "allow"}} selected{{end}}>{{t "archivePolicy.actionAllow"}}</option>
+<option value="warn"{{if eq .ArchivePolicy.EncryptedAction "warn"}} selected{{end}}>{{t "archivePolicy.actionWarn"}}</option>
+<option value="quarantine"{{if eq .ArchivePolicy.EncryptedAction "quarantine"}} selected{{end}}>{{t "archivePolicy.actionQuarantine"}}</option>
+<option value="reject"{{if eq .ArchivePolicy.EncryptedAction "reject"}} selected{{end}}>{{t "archivePolicy.actionReject"}}</option>
+</select></label>
+<label>{{t "archivePolicy.bombAction"}}
+<select name="bomb_action">
+<option value="allow"{{if eq .ArchivePolicy.BombAction "allow"}} selected{{end}}>{{t "archivePolicy.actionAllow"}}</option>
+<option value="warn"{{if eq .ArchivePolicy.BombAction "warn"}} selected{{end}}>{{t "archivePolicy.actionWarn"}}</option>
+<option value="quarantine"{{if eq .ArchivePolicy.BombAction "quarantine"}} selected{{end}}>{{t "archivePolicy.actionQuarantine"}}</option>
+<option value="reject"{{if eq .ArchivePolicy.BombAction "reject"}} selected{{end}}>{{t "archivePolicy.actionReject"}}</option>
+</select></label>
+<label>{{t "archivePolicy.maxRatio"}} <input type="number" name="max_ratio" min="2" max="10000" value="{{.ArchivePolicy.MaxRatio}}" required></label>
+<label>{{t "archivePolicy.maxMiB"}} <input type="number" name="max_uncompressed_mib" min="1" max="2048" value="{{.ArchiveMaxMiB}}" required></label>
+<label>{{t "archivePolicy.maxEntries"}} <input type="number" name="max_entries" min="1" max="100000" value="{{.ArchivePolicy.MaxEntries}}" required></label>
+<label>{{t "archivePolicy.maxDepth"}} <input type="number" name="max_depth" min="1" max="16" value="{{.ArchivePolicy.MaxDepth}}" required></label>
+<label class="check"><input type="checkbox" name="exempt_office_encrypted"{{if .ArchivePolicy.ExemptOfficeEncrypted}} checked{{end}}> {{t "archivePolicy.exemptOffice"}}</label>
+<button type="submit">{{t "archivePolicy.save"}}</button>
+</form>
+</section>
 {{end}}
 <section class="card">
 <div class="filter-bar">
