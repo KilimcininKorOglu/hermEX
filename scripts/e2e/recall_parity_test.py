@@ -11,6 +11,7 @@ import sys
 import urllib.error
 import urllib.request
 import uuid
+import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape as xml_escape
 
 NS_SOAP = "http://schemas.xmlsoap.org/soap/envelope/"
@@ -61,21 +62,22 @@ def find_items(base_url: str, user: str, password: str, folder: str, insecure: b
     st, out = soap_post(base_url, user, password, body, insecure)
     if st != 200:
         return []
-    blocks = re.findall(r"<t:Message\b.*?</t:Message>", out, re.S)
+    root = ET.fromstring(out)
     items: list[tuple[str, str]] = []
-    for blk in blocks:
-        m_id = re.search(r'<t:ItemId Id="([^"]+)"', blk)
-        m_sub = re.search(r"<t:Subject>(.*?)</t:Subject>", blk, re.S)
-        if m_id:
-            items.append((m_id.group(1), m_sub.group(1) if m_sub else ""))
+    for elem in root.iter(f"{{{NS_T}}}Message"):
+        id_el = elem.find(f"{{{NS_T}}}ItemId")
+        sub_el = elem.find(f"{{{NS_T}}}Subject")
+        if id_el is not None and id_el.attrib.get("Id"):
+            items.append((id_el.attrib["Id"], (sub_el.text or "") if sub_el is not None else ""))
     return items
 
 
 def get_internet_msg_id(base_url: str, user: str, password: str, item_id: str, insecure: bool) -> str:
     body = (
         f"<m:GetItem>"
-        f'<m:ItemShape><t:BaseShape>AllProperties</t:BaseShape>'
-        f'<t:AdditionalProperties><t:FieldURI FieldURI="message:InternetMessageId"/></t:AdditionalProperties>'
+        f'<m:ItemShape><t:BaseShape>IdOnly</t:BaseShape>'
+        f"<t:IncludeMimeContent>true</t:IncludeMimeContent>"
+        f'<t:AdditionalProperties><t:ExtendedFieldURI PropertyTag="0x1035" PropertyType="String"/></t:AdditionalProperties>'
         f"</m:ItemShape>"
         f'<m:ItemIds><t:ItemId Id="{xml_escape(item_id)}"/></m:ItemIds>'
         f"</m:GetItem>"
@@ -83,10 +85,17 @@ def get_internet_msg_id(base_url: str, user: str, password: str, item_id: str, i
     st, out = soap_post(base_url, user, password, body, insecure)
     if st != 200:
         return ""
-    m = re.search(r"<t:InternetMessageId>(.*?)</t:InternetMessageId>", out, re.S)
-    if not m:
-        return ""
-    return m.group(1).replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&").strip()
+    root = ET.fromstring(out)
+    val_el = root.find(f".//{{{NS_T}}}ExtendedProperty/{{{NS_T}}}Value")
+    if val_el is not None and (val_el.text or "").strip():
+        return val_el.text.strip()
+    mime_el = root.find(f".//{{{NS_T}}}MimeContent")
+    if mime_el is not None and mime_el.text:
+        raw = base64.b64decode(mime_el.text).decode("utf-8", errors="replace")
+        m = re.search(r"^Message-ID:\s*(.+)$", raw, re.I | re.M)
+        if m:
+            return m.group(1).strip()
+    return ""
 
 
 def delete_item(base_url: str, user: str, password: str, item_id: str, insecure: bool) -> None:
