@@ -136,27 +136,32 @@ def test_admin_api_roundtrip(
     record("invalid_max_ratio_rejected", st_bad == 400, f"status={st_bad}")
 
     st_doms, body_doms = http_call(opener, "GET", f"{admin_url}/admin/domains")
+    dom_id = 0
     if st_doms == 200:
-        dom_id = 0
         for row in json.loads(body_doms):
-            if str(row.get("name", "")).lower() == domain.lower():
-                dom_id = int(row.get("id", 0))
+            dname = str(row.get("Name", row.get("name", "")))
+            if dname.lower() == domain.lower():
+                dom_id = int(row.get("ID", row.get("id", 0)))
                 break
-        if dom_id > 0:
-            custom = dict(orig)
-            custom["encrypted_action"] = "reject"
-            custom["bomb_action"] = "reject"
-            custom["enabled"] = True
-            st_put, _ = http_call(
-                opener, "PUT", f"{admin_url}/admin/domains/{dom_id}/archive-policy",
-                headers=api_hdrs, data=json.dumps(custom).encode("utf-8"),
-            )
-            record("domain_override_put", st_put == 200, f"status={st_put}")
-            st_del, _ = http_call(
-                opener, "DELETE", f"{admin_url}/admin/domains/{dom_id}/archive-policy",
-                headers=api_hdrs,
-            )
-            record("domain_override_reset", st_del == 200, f"status={st_del}")
+    record("domain_override_lookup", dom_id > 0, f"status={st_doms} dom_id={dom_id}")
+    if dom_id > 0:
+        custom = dict(orig)
+        custom["encrypted_action"] = "reject"
+        custom["bomb_action"] = "reject"
+        custom["enabled"] = True
+        st_put, _ = http_call(
+            opener, "PUT", f"{admin_url}/admin/domains/{dom_id}/archive-policy",
+            headers=api_hdrs, data=json.dumps(custom).encode("utf-8"),
+        )
+        record("domain_override_put", st_put == 200, f"status={st_put}")
+        st_dget, body_dget = http_call(opener, "GET", f"{admin_url}/admin/domains/{dom_id}/archive-policy")
+        dget_ok = st_dget == 200 and json.loads(body_dget).get("has_override") is True
+        record("domain_override_get", dget_ok, f"status={st_dget}")
+        st_del, _ = http_call(
+            opener, "DELETE", f"{admin_url}/admin/domains/{dom_id}/archive-policy",
+            headers=api_hdrs,
+        )
+        record("domain_override_reset", st_del == 200, f"status={st_del}")
     return orig
 
 
