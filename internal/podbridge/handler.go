@@ -228,7 +228,7 @@ func (h *Handler) validStorePath(raw string) (string, bool) {
 	clean := filepath.Clean(trimmed)
 	roots := h.allowedRoots()
 	if len(roots) == 0 {
-		return h.rewriteStorePath(clean), true
+		return "", false
 	}
 	for _, root := range roots {
 		rel, err := filepath.Rel(root, clean)

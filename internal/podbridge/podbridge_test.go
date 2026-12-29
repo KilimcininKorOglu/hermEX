@@ -628,3 +628,10 @@ func TestRoomKioskRemoteRPC(t *testing.T) {
 		t.Fatalf("unexpected RestoreOutcome: %+v", restResp.RestoreOutcome)
 	}
 }
+
+func TestValidStorePathFailsClosedWithoutAllowedRoots(t *testing.T) {
+	h := &Handler{cfg: HandlerConfig{NodeID: 1}}
+	if got, ok := h.validStorePath("/tmp/escape"); ok || got != "" {
+		t.Fatalf("validStorePath allowed %q without configured roots", got)
+	}
+}
