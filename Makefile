@@ -206,6 +206,7 @@ GOLANGCI_LINT_VERSION ?= v2.14.0
 GOVULNCHECK_VERSION ?= v1.8.0
 GOVULNCHECK_FLAGS ?=
 GOSEC_FLAGS ?=
+MODERNIZE_FLAGS ?=
 
 ## go-version: print the active Go toolchain version and the go.mod floor
 go-version:
@@ -235,7 +236,7 @@ lint-modernize: require-golangci-lint
 
 ## modernize: run the upstream modernize analyzer over PKG via go run
 modernize:
-	go run golang.org/x/tools/go/analysis/passes/modernize/cmd/modernize@latest $(PKG)
+	go run golang.org/x/tools/go/analysis/passes/modernize/cmd/modernize@latest $(MODERNIZE_FLAGS) $(PKG)
 
 # Report the missing tool and how to get it, rather than a bare "command not
 # found" from the recipe. .golangci.yml declares version: "2", so v2 is required.
@@ -282,7 +283,7 @@ audit-go-floor:
 
 ## audit-gosec: run gosec static security analysis over PKG
 audit-gosec: require-gosec
-	gosec $(GOSEC_FLAGS) $(PKG)
+	gosec -exclude-dir=internal/webmail/node_modules -exclude-dir=website/node_modules -exclude-dir=docker-data $(GOSEC_FLAGS) $(PKG)
 
 audit-npm:
 	cd internal/webmail && npm audit
