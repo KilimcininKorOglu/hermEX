@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"log"
 	"strconv"
@@ -148,11 +149,7 @@ func runCLIRescanDNSBL(c *cmdContext) {
 		}
 		log.Fatalf("hermex-admin: run-dnsbl-sweep: unknown option %q", arg)
 	}
-	secret := c.cfg.AdminSecret
-	if len(secret) < 16 {
-		secret = "cli-internal-dnsbl-secret"
-	}
-	srv := admin.NewServer(c.dir, c.cfg, []byte(secret))
+	srv := admin.NewServer(c.dir, c.cfg, cliAdminFallbackSecret(c.cfg.AdminSecret, "run-dnsbl-sweep"))
 	srv.SetNodeID(c.cfg.NodeIDValue())
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -368,4 +365,15 @@ func parseDNSBLIDList(raw string) ([]int64, error) {
 		out = append(out, id)
 	}
 	return out, nil
+}
+
+func cliAdminFallbackSecret(configured, cmd string) []byte {
+	if len(configured) >= 16 {
+		return []byte(configured)
+	}
+	secret := make([]byte, 32)
+	if _, err := rand.Read(secret); err != nil {
+		log.Fatalf("hermex-admin: %s: %v", cmd, err)
+	}
+	return secret
 }

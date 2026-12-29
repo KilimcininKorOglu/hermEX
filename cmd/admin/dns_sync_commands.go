@@ -97,11 +97,7 @@ func writeDNSSyncJSON(cmd string, v any) {
 }
 
 func newDNSSyncAdminServer(c *cmdContext) *admin.Server {
-	secret := c.cfg.AdminSecret
-	if secret == "" {
-		secret = "cli-internal-dns-sync"
-	}
-	srv := admin.NewServer(c.dir, c.cfg, []byte(secret))
+	srv := admin.NewServer(c.dir, c.cfg, cliAdminFallbackSecret(c.cfg.AdminSecret, "dns-sync"))
 	srv.SetNodeID(c.cfg.NodeIDValue())
 	return srv
 }
