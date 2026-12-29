@@ -30,6 +30,20 @@ type mcpRevokeAllAccessIn struct {
 	Email string `json:"email"`
 }
 
+type mcpGeoIPUpdateIn struct {
+	Enabled          *bool   `json:"enabled,omitempty"`
+	SourceMode       *string `json:"source_mode,omitempty" jsonschema:"maxmind or custom_url"`
+	EditionID        *string `json:"edition_id,omitempty"`
+	AccountID        *string `json:"account_id,omitempty"`
+	LicenseKey       *string `json:"license_key,omitempty"`
+	ClearLicenseKey  bool    `json:"clear_license_key,omitempty"`
+	CustomURL        *string `json:"custom_url,omitempty"`
+	ChecksumURL      *string `json:"checksum_url,omitempty"`
+	ExpectedSHA256   *string `json:"expected_sha256,omitempty"`
+	AllowInternalURL *bool   `json:"allow_internal_url,omitempty"`
+	IntervalHours    *int    `json:"interval_hours,omitempty"`
+}
+
 func (s *Server) registerSecurityCenterMCPTools(srv *mcp.Server, sess mcpSession) {
 	apiCallTool(s, srv, sess, tierSystemRead, false, "show_security_center_settings",
 		"Show global security center, GeoIP, login history, and alert policy settings",
@@ -69,5 +83,20 @@ func (s *Server) registerSecurityCenterMCPTools(srv *mcp.Server, sess mcpSession
 		"Send pending new-device/suspicious login alert emails and prune aged login history",
 		func(mcpEmptyIn) (string, string, any, error) {
 			return http.MethodPost, "/admin/security-center/sweep", map[string]any{}, nil
+		})
+	apiCallTool(s, srv, sess, tierSystemRead, false, "show_geoip_update",
+		"Show automatic GeoIP MMDB update settings and per-pod update status",
+		func(mcpEmptyIn) (string, string, any, error) {
+			return http.MethodGet, "/admin/security-center/geoip", nil, nil
+		})
+	apiCallTool(s, srv, sess, tierSystemWrite, true, "set_geoip_update",
+		"Configure automatic GeoIP MMDB updates (MaxMind license key or custom URL with mandatory SHA-256 verification)",
+		func(in mcpGeoIPUpdateIn) (string, string, any, error) {
+			return http.MethodPut, "/admin/security-center/geoip", in, nil
+		})
+	apiCallTool(s, srv, sess, tierSystemWrite, true, "run_geoip_update",
+		"Trigger an immediate SHA-256-verified GeoIP MMDB download and atomic reload on this pod",
+		func(mcpEmptyIn) (string, string, any, error) {
+			return http.MethodPost, "/admin/security-center/geoip/update", map[string]any{}, nil
 		})
 }

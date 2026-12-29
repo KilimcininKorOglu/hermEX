@@ -26,6 +26,18 @@ func (s *Server) securityCenterPageData(r *http.Request, cl claims, notice panel
 		}
 		data["Settings"] = cfg
 	}
+	if st, ok := s.geoipStore(); ok {
+		gCfg, gFound, gErr := st.GetGeoIPUpdateSettings()
+		if gErr == nil {
+			if !gFound {
+				gCfg = directory.DefaultGeoIPUpdateSettings()
+			}
+			data["GeoIPSettings"] = gCfg
+		}
+		if gList, lErr := st.ListGeoIPUpdateStatuses(); lErr == nil {
+			data["GeoIPStatuses"] = gList
+		}
+	}
 	st, ok := s.secCenterStore()
 	if !ok {
 		return data

@@ -972,18 +972,20 @@ type ctxKey struct{}
 
 // Server answers the admin API. Build one with NewServer.
 type Server struct {
-	dir        Directory
-	paths      Paths
-	secret     []byte
-	logs       LogReader
-	syncer     LDAPSyncer
-	store      MailboxStore
-	limiter    *authlimit.Limiter // failed-login throttle keyed by admin login
-	pub        *publicfolder.Service
-	mailq      MailQueue
-	safetyNet  SafetyNetStore
-	snReplayer SafetyNetReplayer
-	resolver   dnsResolver
+	dir          Directory
+	paths        Paths
+	secret       []byte
+	logs         LogReader
+	syncer       LDAPSyncer
+	store        MailboxStore
+	limiter      *authlimit.Limiter // failed-login throttle keyed by admin login
+	pub          *publicfolder.Service
+	mailq        MailQueue
+	safetyNet    SafetyNetStore
+	snReplayer   SafetyNetReplayer
+	resolver     dnsResolver
+	geoipNodeID  int
+	geoipDataDir string
 
 	// digestSigning records whether a digest signing secret is configured. The
 	// quarantine digest cannot send a single summary without one, so the panel has

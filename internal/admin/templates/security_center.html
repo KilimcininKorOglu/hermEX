@@ -38,6 +38,50 @@
 </form>
 {{end}}
 </section>
+
+<section class="card" id="geoip-update-panel">
+{{template "card-head" (dict "Icon" "globe" "Title" "secCenter.geoipAutoTitle" "Desc" "secCenter.geoipAutoDesc")}}
+<form class="form-grid" hx-post="/admin/ui/security-center/geoip" hx-target="#security-center-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<div class="checks full">
+<label class="check"><input type="checkbox" name="geoip_enabled" value="1"{{if .GeoIPSettings.Enabled}} checked{{end}}> {{t "secCenter.geoipEnabled"}}</label>
+<label class="check"><input type="checkbox" name="geoip_allow_internal_url" value="1"{{if .GeoIPSettings.AllowInternalURL}} checked{{end}}> {{t "secCenter.geoipAllowInternal"}}</label>
+</div>
+<label>{{t "secCenter.geoipSourceMode"}}
+<select name="geoip_source_mode">
+<option value="maxmind"{{if eq .GeoIPSettings.SourceMode "maxmind"}} selected{{end}}>MaxMind</option>
+<option value="custom_url"{{if eq .GeoIPSettings.SourceMode "custom_url"}} selected{{end}}>{{t "secCenter.geoipCustomMode"}}</option>
+</select></label>
+<label>{{t "secCenter.geoipEdition"}}
+<select name="geoip_edition_id">
+<option value="GeoLite2-City"{{if eq .GeoIPSettings.EditionID "GeoLite2-City"}} selected{{end}}>GeoLite2-City</option>
+<option value="GeoLite2-Country"{{if eq .GeoIPSettings.EditionID "GeoLite2-Country"}} selected{{end}}>GeoLite2-Country</option>
+<option value="GeoIP2-City"{{if eq .GeoIPSettings.EditionID "GeoIP2-City"}} selected{{end}}>GeoIP2-City</option>
+<option value="GeoIP2-Country"{{if eq .GeoIPSettings.EditionID "GeoIP2-Country"}} selected{{end}}>GeoIP2-Country</option>
+<option value="GeoLite2-ASN"{{if eq .GeoIPSettings.EditionID "GeoLite2-ASN"}} selected{{end}}>GeoLite2-ASN</option>
+</select></label>
+<label>{{t "secCenter.geoipAccountID"}} <input type="text" name="geoip_account_id" value="{{.GeoIPSettings.AccountID}}" autocomplete="off"></label>
+<label>{{t "secCenter.geoipLicenseKey"}} <input type="password" name="geoip_license_key" placeholder="{{if .GeoIPSettings.HasLicenseKey}}(configured){{end}}" autocomplete="new-password"></label>
+<label class="check full"><input type="checkbox" name="geoip_clear_license_key" value="1"> {{t "secCenter.geoipClearKey"}}</label>
+<label class="full">{{t "secCenter.geoipCustomURL"}} <input type="url" name="geoip_custom_url" value="{{.GeoIPSettings.CustomURL}}" placeholder="https://mirror.example.com/GeoLite2-City.tar.gz"></label>
+<label class="full">{{t "secCenter.geoipChecksumURL"}} <input type="url" name="geoip_checksum_url" value="{{.GeoIPSettings.ChecksumURL}}" placeholder="https://mirror.example.com/GeoLite2-City.tar.gz.sha256"></label>
+<label class="full">{{t "secCenter.geoipExpectedSHA"}} <input type="text" name="geoip_expected_sha256" value="{{.GeoIPSettings.ExpectedSHA256}}" maxlength="64"></label>
+<label>{{t "secCenter.geoipIntervalHours"}} <input type="number" name="geoip_interval_hours" value="{{.GeoIPSettings.IntervalHours}}" min="1" max="720"></label>
+<div class="full"><button type="submit">{{t "secCenter.geoipSave"}}</button></div>
+</form>
+<hr class="sep">
+<form class="inline" hx-post="/admin/ui/security-center/geoip/update" hx-target="#security-center-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<button type="submit" class="secondary">{{t "secCenter.geoipRunNow"}}</button>
+</form>
+{{if .GeoIPStatuses}}
+<div class="table-wrap"><table class="grid">
+<thead><tr><th>{{t "secCenter.geoipColNode"}}</th><th>{{t "secCenter.geoipColPath"}}</th><th>{{t "secCenter.geoipColSHA"}}</th><th>{{t "secCenter.geoipColSize"}}</th><th>{{t "secCenter.geoipColError"}}</th></tr></thead>
+<tbody>
+{{range .GeoIPStatuses}}
+<tr><td>Pod #{{.NodeID}}</td><td><code>{{.TargetPath}}</code></td><td><code>{{.LastSHA256}}</code></td><td>{{.LastSizeBytes}}</td><td>{{if .LastError}}<code>{{.LastError}}</code>{{else}}-{{end}}</td></tr>
+{{end}}
+</tbody></table></div>
+{{end}}
+</section>
 {{end}}
 
 <section class="card">

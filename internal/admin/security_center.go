@@ -59,12 +59,17 @@ func (s *Server) recordAdminLogin(r *http.Request, login, authMethod, outcome st
 func (s *Server) registerSecurityCenterRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /admin/security-center/settings", s.protect(s.requireSystemRead(s.handleGetSecurityCenterSettings)))
 	mux.Handle("PUT /admin/security-center/settings", s.protect(s.requireSystem(s.handleSetSecurityCenterSettings)))
+	mux.Handle("GET /admin/security-center/geoip", s.protect(s.requireSystemRead(s.handleGetGeoIPUpdate)))
+	mux.Handle("PUT /admin/security-center/geoip", s.protect(s.requireSystem(s.handleSetGeoIPUpdate)))
+	mux.Handle("POST /admin/security-center/geoip/update", s.protect(s.requireSystem(s.handleRunGeoIPUpdate)))
 	mux.Handle("GET /admin/security-center/login-history", s.protect(s.requireSystemRead(s.handleAdminListLoginHistory)))
 	mux.Handle("POST /admin/security-center/sweep", s.protect(s.requireSystem(s.handleRunLoginAlertsSweep)))
 	mux.Handle("POST /admin/users/{email}/revoke-all-access", s.protect(s.requireUserScope(s.handleAdminRevokeAllAccess)))
 
 	mux.HandleFunc("GET /admin/ui/security-center", s.handleUISecurityCenter)
 	mux.HandleFunc("POST /admin/ui/security-center/settings", s.handleUISaveSecurityCenterSettings)
+	mux.HandleFunc("POST /admin/ui/security-center/geoip", s.handleUISaveGeoIPUpdate)
+	mux.HandleFunc("POST /admin/ui/security-center/geoip/update", s.handleUIRunGeoIPUpdate)
 	mux.HandleFunc("POST /admin/ui/security-center/sweep", s.handleUISweepSecurityCenter)
 }
 

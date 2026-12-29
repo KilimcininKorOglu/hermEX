@@ -5,10 +5,12 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"database/sql"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -3448,6 +3450,67 @@ func (e *contractEnv) runSecurityCenterToolContracts() {
 	e.callOK("revoke_all_user_access", map[string]any{"email": "alice@contract.test"})
 	e.callOK("run_login_alert_sweep", nil)
 	callMustFail(e.t, e.sess, "set_security_center_settings", map[string]any{"suspicious_fail_threshold": 999})
+	e.runGeoIPContract()
+}
+
+func (e *contractEnv) runGeoIPContract() {
+	e.t.Helper()
+	mmdbData := buildMinimalContractMMDB()
+	sum := sha256.Sum256(mmdbData)
+	sumHex := hex.EncodeToString(sum[:])
+	geoSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if _, err := w.Write(mmdbData); err != nil {
+			e.t.Errorf("geoip mock write: %v", err)
+		}
+	}))
+	defer geoSrv.Close()
+
+	e.srv.SetGeoIPUpdateConfig(0, e.t.TempDir())
+	e.callOK("show_geoip_update", nil)
+	callMustFail(e.t, e.sess, "set_geoip_update", map[string]any{
+		"enabled":         true,
+		"source_mode":     "custom_url",
+		"custom_url":      "https://example.com/GeoLite2-City.tar.gz",
+		"checksum_url":    "",
+		"expected_sha256": "",
+	})
+	e.callOK("set_geoip_update", map[string]any{
+		"enabled":            true,
+		"source_mode":        "custom_url",
+		"custom_url":         geoSrv.URL + "/geo.mmdb",
+		"expected_sha256":    sumHex,
+		"allow_internal_url": true,
+		"interval_hours":     24,
+	})
+	e.callOK("run_geoip_update", nil)
+	e.callOK("set_geoip_update", map[string]any{
+		"enabled":            false,
+		"source_mode":        "maxmind",
+		"custom_url":         "",
+		"checksum_url":       "",
+		"expected_sha256":    "",
+		"allow_internal_url": false,
+		"interval_hours":     168,
+	})
+	e.callOK("set_security_center_settings", map[string]any{"geoip_mmdb_path": ""})
+}
+
+func buildMinimalContractMMDB() []byte {
+	var buf []byte
+	buf = append(buf, 0, 0, 1, 0, 0, 1)
+	buf = append(buf, make([]byte, 16)...)
+	buf = append(buf, "\xab\xcd\xefMaxMind.com"...)
+	buf = append(buf, 0xe3) // map size 3
+	buf = append(buf, 0x4a)
+	buf = append(buf, "node_count"...)
+	buf = append(buf, 0xc4, 0, 0, 0, 1)
+	buf = append(buf, 0x4b)
+	buf = append(buf, "record_size"...)
+	buf = append(buf, 0xa2, 0, 24)
+	buf = append(buf, 0x4a)
+	buf = append(buf, "ip_version"...)
+	buf = append(buf, 0xa2, 0, 4)
+	return buf
 }
 
 func (e *contractEnv) runTransactionalToolContracts() {

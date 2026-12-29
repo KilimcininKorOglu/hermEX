@@ -122,6 +122,50 @@ func parseAddr(raw string) (netip.Addr, bool) {
 	return addr.Unmap(), true
 }
 
+// ValidateMMDB verifies that data holds a readable MaxMind DB header and metadata.
+func ValidateMMDB(data []byte) error {
+	if len(data) == 0 || len(data) > maxMMDBBytes {
+		return errors.New("geoip: invalid mmdb payload size")
+	}
+	_, err := parseMMDB(data)
+	return err
+}
+
+// Reload parses path from disk and atomically replaces the cached MMDB handle.
+func Reload(path string) error {
+	return defaultResolver.Reload(path)
+}
+
+// Reload parses path from disk and atomically replaces the resolver's cached MMDB handle.
+func (r *Resolver) Reload(path string) error {
+	cleanPath := strings.TrimSpace(path)
+	if cleanPath == "" {
+		return errors.New("geoip: empty mmdb path")
+	}
+	fi, err := os.Stat(cleanPath)
+	if err != nil {
+		return err
+	}
+	if fi.IsDir() || fi.Size() > maxMMDBBytes {
+		return errors.New("geoip: invalid mmdb file")
+	}
+	data, err := os.ReadFile(cleanPath)
+	if err != nil {
+		return err
+	}
+	db, err := parseMMDB(data)
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	r.path = cleanPath
+	r.modUnix = fi.ModTime().UnixNano()
+	r.size = fi.Size()
+	r.db = db
+	r.mu.Unlock()
+	return nil
+}
+
 func (r *Resolver) load(path string) (*mmdb, error) {
 	fi, err := os.Stat(path)
 	if err != nil {

@@ -722,6 +722,8 @@ func runServe(c *cmdContext) {
 	go runExpiringGrantsWorker(ctx, srv, dir, logger)
 	go runJITGrantsWorker(ctx, srv, dir, logger)
 	go runLoginAlertWorker(ctx, srv, dir, logger)
+	srv.SetGeoIPUpdateConfig(cfg.NodeIDValue(), cfg.DataDir)
+	go runGeoIPUpdaterWorker(ctx, srv, logger)
 	go runTransactionalPruneWorker(ctx, dir, logger)
 	go runSPFFlattenerWorker(ctx, srv, dir, logger)
 	go runDNSSyncWorker(ctx, srv, dir, logger)
