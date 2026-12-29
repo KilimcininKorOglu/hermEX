@@ -67,7 +67,7 @@ HERMEX_TEST_MYSQL_DSN ?= root:hermexstack@tcp(127.0.0.1:8142)/hermex_test?charse
 # benchmark in PKG.
 BENCH ?= .
 
-.PHONY: all build spa package test test-host test-race bench vet fmt fmt-check gate gate-host lint lint-modernize require-golangci-lint audit-deps audit-go audit-npm require-govulncheck tidy up down ps logs images rebuild clean help compose-check dump-db dump-mail provision-mailboxes restore-db version release docs-dev docs-build docs-version
+.PHONY: all build spa package test test-host test-race bench vet fmt fmt-check gate gate-host go-version lint lint-ci lint-gocyclo lint-modernize modernize require-golangci-lint require-gocyclo audit-deps audit-go audit-go-floor audit-gosec audit-npm require-govulncheck require-gosec tidy up down ps logs images rebuild clean help compose-check dump-db dump-mail provision-mailboxes restore-db version release docs-dev docs-build docs-version
 
 all: build
 
@@ -201,6 +201,17 @@ gate-host:
 	go vet $(SHARD_PKGS)
 	go test $(TEST_TAG_FLAG) -count=1 $(RUNFLAG) $(SHARD_PKGS)
 
+# Match CI-pinned scanner versions in .github/workflows/ci.yml.
+GOLANGCI_LINT_VERSION ?= v2.14.0
+GOVULNCHECK_VERSION ?= v1.8.0
+GOVULNCHECK_FLAGS ?=
+GOSEC_FLAGS ?=
+
+## go-version: print the active Go toolchain version and the go.mod floor
+go-version:
+	@go version
+	@awk '/^(go|toolchain) /{print "go.mod:", $$0}' go.mod
+
 ## lint: golangci-lint over PKG, on the HOST (deliberately not part of gate)
 # Lint stays out of `gate` on purpose, since a lint sweep is its own reviewed
 # commit rather than a delivery blocker, and .golangci.yml lifts the report caps
@@ -208,11 +219,23 @@ gate-host:
 lint: require-golangci-lint
 	golangci-lint run $(PKG)
 
+## lint-ci: run the CI-pinned golangci-lint version over PKG via go run
+lint-ci:
+	go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION) run $(PKG)
+
+## lint-gocyclo: fail when any Go function exceeds cyclomatic complexity 10
+lint-gocyclo: require-gocyclo
+	gocyclo -over 10 -ignore '(^|/)(vendor|internal/webmail/node_modules|website/node_modules|docker-data)/' .
+
 ## lint-modernize: only the modernize analyzer over PKG (same host rules as lint)
 # modernize findings are HINT severity and invisible to `go vet`, so a gate-clean
 # tree can still carry them; this target is the authoritative list.
 lint-modernize: require-golangci-lint
 	golangci-lint run --default=none --enable=modernize $(PKG)
+
+## modernize: run the upstream modernize analyzer over PKG via go run
+modernize:
+	go run golang.org/x/tools/go/analysis/passes/modernize/cmd/modernize@latest $(PKG)
 
 # Report the missing tool and how to get it, rather than a bare "command not
 # found" from the recipe. .golangci.yml declares version: "2", so v2 is required.
@@ -220,6 +243,12 @@ require-golangci-lint:
 	@command -v golangci-lint >/dev/null || { \
 		echo "golangci-lint is not on PATH"; \
 		echo "install: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest"; \
+		exit 2; }
+
+require-gocyclo:
+	@command -v gocyclo >/dev/null || { \
+		echo "gocyclo is not on PATH"; \
+		echo "install: go install github.com/fzipp/gocyclo/cmd/gocyclo@latest"; \
 		exit 2; }
 
 ## audit-deps: check both dependency trees against published advisories (HOST)
@@ -238,7 +267,22 @@ require-golangci-lint:
 audit-deps: audit-go audit-npm
 
 audit-go: require-govulncheck
-	govulncheck ./internal/... ./cmd/...
+	govulncheck $(GOVULNCHECK_FLAGS) $(PKG)
+
+## audit-go-floor: run CI-pinned govulncheck with the go.mod floor toolchain
+audit-go-floor:
+	@floor="$$(awk '/^go /{print $$2; exit}' go.mod)"; \
+	case "$$floor" in *.*.*) ;; *) floor="$$floor.0" ;; esac; \
+	bin="go$$floor"; \
+	command -v "$$bin" >/dev/null || { \
+		echo "$$bin is not on PATH"; \
+		echo "install: go install golang.org/dl/$$bin@latest && $$bin download"; \
+		exit 2; }; \
+	GOTOOLCHAIN=local "$$bin" run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) $(GOVULNCHECK_FLAGS) $(PKG)
+
+## audit-gosec: run gosec static security analysis over PKG
+audit-gosec: require-gosec
+	gosec $(GOSEC_FLAGS) $(PKG)
 
 audit-npm:
 	cd internal/webmail && npm audit
@@ -248,6 +292,12 @@ require-govulncheck:
 	@command -v govulncheck >/dev/null || { \
 		echo "govulncheck is not on PATH"; \
 		echo "install: go install golang.org/x/vuln/cmd/govulncheck@latest"; \
+		exit 2; }
+
+require-gosec:
+	@command -v gosec >/dev/null || { \
+		echo "gosec is not on PATH"; \
+		echo "install: go install github.com/securego/gosec/v2/cmd/gosec@latest"; \
 		exit 2; }
 
 ## tidy: sync go.mod/go.sum on the host toolchain (uses the shared host module cache)
