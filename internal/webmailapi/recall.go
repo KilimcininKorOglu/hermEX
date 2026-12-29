@@ -1,21 +1,15 @@
 package webmailapi
 
 import (
-	"context"
 	"net/http"
 	"strings"
 
-	"hermex/internal/directory"
 	"hermex/internal/logging"
 	"hermex/internal/mapi"
-	"hermex/internal/objectstore"
-	"hermex/internal/podbridge"
+	"hermex/internal/mta"
 )
 
-type recallResult struct {
-	Recipient string `json:"recipient"`
-	Status    string `json:"status"` // recalled | read | unavailable
-}
+type recallResult = mta.RecallResult
 
 // handleRecall retracts a message the caller sent. For each local recipient the
 // caller's copy is deleted from their inbox if still unread (status "recalled"),
@@ -52,115 +46,26 @@ func (s *Server) handleRecall(w http.ResponseWriter, r *http.Request) {
 	}
 	messageID := propStr(msg.Props, mapi.PrInternetMessageID)
 	recips := recipientAddrs(msg.Recipients)
-	results := make([]recallResult, 0, len(recips))
-	recalled := 0
-	if messageID != "" {
-		for _, addr := range recips {
-			status := s.recallFromRecipient(addr, messageID, sender)
-			if status == "recalled" {
-				recalled++
-			}
-			results = append(results, recallResult{Recipient: addr, Status: status})
-		}
-	}
+	results, recalled := mta.ExecuteRecall(s.accounts, sender, messageID, recips, s.recallOptions())
 	writeJSON(w, http.StatusOK, map[string]any{"recalled": recalled, "total": len(recips), "results": results})
 }
 
-// recallFromRecipient removes a local recipient's unread copy of the message and
-// reports the outcome. The copy is matched by internet message id in the recipient's
-// inbox AND confirmed to carry the original sender before deletion, so a recall can
-// never delete an unrelated message that happens to share a message id.
+func (s *Server) recallOptions() mta.RecallOptions {
+	return mta.RecallOptions{
+		Bridge:    s.Bridge,
+		HoldCheck: s.isHoldActive,
+		LogError: func(stage, addr string, lErr error) {
+			logError("recall-"+stage, lErr, logging.Fields{"recipient": addr})
+		},
+	}
+}
+
 func (s *Server) recallFromRecipient(addr, messageID, sender string) string {
-	path, ok := s.accounts.Resolve(addr)
-	if !ok {
-		return "unavailable" // external or unknown recipient: out of our reach
-	}
-	// A recipient in another organization is outside the sender's reach, as a
-	// recall in Exchange works inside the organization only.
-	reach, err := directory.MayReach(s.accounts, sender, addr)
-	if err != nil {
-		logError("recall-reach", err, logging.Fields{"recipient": addr})
-	}
-	if err != nil || !reach {
+	results, count := mta.ExecuteRecall(s.accounts, sender, messageID, []string{addr}, s.recallOptions())
+	if count == 0 && len(results) == 0 {
 		return "unavailable"
 	}
-	if nodeID, remote := s.remoteUserNode(addr); remote {
-		status, rErr := s.Bridge.RecallMessage(context.Background(), nodeID, podbridge.RecallReq{
-			Target: addr, MessageID: messageID, Sender: sender,
-		})
-		if rErr != nil {
-			logError("recall-remote", rErr, logging.Fields{"recipient": addr, "node_id": nodeID})
-			return "unavailable"
-		}
-		return status
-	}
-	return s.localRecallFromRecipient(path, addr, messageID, sender)
-}
-
-func (s *Server) localRecallFromRecipient(path, addr, messageID, sender string) string {
-	rst, ok := openOtherMailbox(path, "recall-open", addr)
-	if !ok {
-		return "unavailable"
-	}
-	defer closeStore(rst)
-	objs, err := rst.ListFolderObjects(mapi.PrivateFIDInbox)
-	if err != nil {
-		logError("recall-list", err, logging.Fields{"recipient": addr})
-		return "unavailable"
-	}
-	for _, o := range objs {
-		if !isRecallTarget(rst, o.ID, messageID, sender) {
-			continue
-		}
-		held, hErr := s.isHoldActive(addr, rst.Dir())
-		if hErr != nil {
-			logError("recall-hold-check", hErr, logging.Fields{"recipient": addr, "id": o.ID})
-			return "unavailable"
-		}
-		return recallCopy(rst, o.ID, held)
-	}
-	return "unavailable"
-}
-
-// isRecallTarget reports whether one stored object is the copy being recalled:
-// it carries the original message id AND, as defence in depth, was written by
-// the original author.
-func isRecallTarget(rst *objectstore.Store, id int64, messageID, sender string) bool {
-	props, err := rst.GetMessageProperties(id, mapi.PrInternetMessageID,
-		mapi.PrSentRepresentingSmtpAddress, mapi.PrSenderSmtpAddress,
-		mapi.PrSentRepresentingEmailAddress, mapi.PrSenderEmailAddress)
-	if err != nil {
-		logError("recall-match", err, logging.Fields{"store": rst.Dir(), "id": id})
-		return false
-	}
-	if !strings.EqualFold(propStr(props, mapi.PrInternetMessageID), messageID) {
-		return false
-	}
-	return strings.EqualFold(senderOf(props), sender)
-}
-
-// recallCopy removes an unread copy: soft-deleting to Recoverable Items when
-// preserve is set (litigation hold active), or hard-deleting otherwise.
-func recallCopy(rst *objectstore.Store, id int64, preserve bool) string {
-	read, err := rst.GetMessageReadState(id)
-	if err != nil {
-		logError("recall-read-state", err, logging.Fields{"store": rst.Dir(), "id": id})
-		return "unavailable"
-	}
-	if read {
-		return "read" // already seen: too late to recall
-	}
-	var delErr error
-	if preserve {
-		delErr = rst.SoftDeleteObject(id)
-	} else {
-		delErr = rst.DeleteObject(id)
-	}
-	if delErr != nil {
-		logError("recall-delete", delErr, logging.Fields{"store": rst.Dir(), "id": id})
-		return "unavailable"
-	}
-	return "recalled"
+	return results[0].Status
 }
 
 // recipientAddrs returns the distinct SMTP recipient addresses of a message.

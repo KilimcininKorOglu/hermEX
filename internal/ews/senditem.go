@@ -104,6 +104,9 @@ func (s *Server) sendOne(cache *storeCache, sess *session, itemID string, save b
 	if code := checkSendAccess(st, sess, id, isOwn, save, saveFID); code != "" {
 		return itemError(code)
 	}
+	if rm, handled := s.trySendItemRecall(st, sess, id); handled {
+		return rm
+	}
 	d, code := s.renderDraft(st, sess, id)
 	if code != "" {
 		return itemError(code)

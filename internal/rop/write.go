@@ -894,6 +894,9 @@ func (s *Session) ropSubmitMessage(p *ext.Pull, out *ext.Push, handles []uint32,
 		return true
 	}
 	nm := obj.newMsg
+	if s.tryHandleRecallSubmit(out, obj.store, nm, representing, sender, ropSubmitMessage, hindex, false) {
+		return true
+	}
 	raw, keepOwnCopy, meta, err := s.deliverComposedWithMeta(obj.store, nm, representing, sender)
 	if err != nil {
 		writeErr(out, ropSubmitMessage, hindex, noRecipientOrError(err))

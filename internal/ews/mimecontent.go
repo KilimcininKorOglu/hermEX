@@ -179,6 +179,11 @@ func (s *Server) createMessageFromMime(st *objectstore.Store, sess *session, m c
 	if save && folderCode != "" {
 		return itemError(folderCode)
 	}
+	if send {
+		if rm, handled := s.tryMimeRecall(st, sess, m, ext, raw, mimeFrom, mimeRecips); handled {
+			return rm
+		}
+	}
 	keepCopy, sendCode := s.relayMimeIfRequested(sess, m, mimeRecips, raw, send, save)
 	if sendCode != "" {
 		return itemError(sendCode)

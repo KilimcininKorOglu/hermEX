@@ -291,6 +291,9 @@ func (s *Server) persistOrSendCreatedItem(st *objectstore.Store, sess *session, 
 	}
 	var meta votingMeta
 	if send {
+		if rm, handled := s.tryCreateItemRecall(st, m, msg, representing); handled {
+			return rm
+		}
 		code, keepOwnCopy, voteMeta := s.sendCreatedItemWithVoting(st, sess, m, msg)
 		if code != "" {
 			return itemError(code)
@@ -334,6 +337,9 @@ func (s *Server) buildCreatedMessage(m createMessage, representing, sender strin
 		MessageID: newMessageID(s.hostname),
 		Sent:      time.Now(),
 	})
+	if m.ItemClass != "" {
+		out.Props.Set(mapi.PrMessageClass, m.ItemClass)
+	}
 	for i := range ext {
 		out.Props.Set(ext[i].Tag, ext[i].Value)
 	}

@@ -80,6 +80,7 @@ ALL_SUITES = (
     "team_ooo",
     "kanban_board",
     "doctor",
+    "recall_parity",
 )
 
 ADMIN_REQUIRED_SUITES = frozenset({
@@ -148,6 +149,7 @@ BASE_USER_SUITES = {
     "oab": "oab_test.py",
     "jmap": "jmap_test.py",
     "webmail": "webmail_test.py",
+    "recall_parity": "recall_parity_test.py",
 }
 
 

@@ -238,54 +238,11 @@ func (h *Handler) handleRecall(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) recallFromOpenStore(st *objectstore.Store, req RecallReq) string {
-	objs, err := st.ListFolderObjects(int64(mapi.PrivateFIDInbox))
-	if err != nil {
-		return "unavailable"
-	}
-	for _, o := range objs {
-		if !matchRecallObject(st, o.ID, req.MessageID, req.Sender) {
-			continue
-		}
-		preserve := h.isRecipientUnderHold(req.Target, st.Dir())
-		return recallStoreObject(st, o.ID, preserve)
-	}
-	return "unavailable"
-}
-
-func matchRecallObject(st *objectstore.Store, id int64, msgID, sender string) bool {
-	props, err := st.GetMessageProperties(id, mapi.PrInternetMessageID,
-		mapi.PrSentRepresentingSmtpAddress, mapi.PrSenderSmtpAddress,
-		mapi.PrSentRepresentingEmailAddress, mapi.PrSenderEmailAddress)
-	if err != nil {
-		return false
-	}
-	if !strings.EqualFold(recallPropStr(props, mapi.PrInternetMessageID), msgID) {
-		return false
-	}
-	return strings.EqualFold(recallSenderOf(props), sender)
-}
-
-func recallPropStr(props mapi.PropertyValues, tag mapi.PropTag) string {
-	for _, p := range props {
-		if p.Tag == tag {
-			if s, ok := p.Value.(string); ok {
-				return s
-			}
-		}
-	}
-	return ""
-}
-
-func recallSenderOf(props mapi.PropertyValues) string {
-	for _, tag := range []mapi.PropTag{
-		mapi.PrSentRepresentingSmtpAddress, mapi.PrSenderSmtpAddress,
-		mapi.PrSentRepresentingEmailAddress, mapi.PrSenderEmailAddress,
-	} {
-		if v := recallPropStr(props, tag); v != "" {
-			return v
-		}
-	}
-	return ""
+	return objectstore.RecallFromInbox(st, req.MessageID, req.Sender, objectstore.RecallHooks{
+		HoldCheck: func() (bool, error) {
+			return h.isRecipientUnderHold(req.Target, st.Dir()), nil
+		},
+	})
 }
 
 func (h *Handler) isRecipientUnderHold(addr, dir string) bool {
@@ -303,26 +260,6 @@ func (h *Handler) isRecipientUnderHold(addr, dir string) bool {
 		}
 	}
 	return false
-}
-
-func recallStoreObject(st *objectstore.Store, id int64, preserve bool) string {
-	read, err := st.GetMessageReadState(id)
-	if err != nil {
-		return "unavailable"
-	}
-	if read {
-		return "read"
-	}
-	if preserve {
-		if err := st.SoftDeleteObject(id); err != nil {
-			return "unavailable"
-		}
-		return "recalled"
-	}
-	if err := st.DeleteObject(id); err != nil {
-		return "unavailable"
-	}
-	return "recalled"
 }
 
 func (h *Handler) handleQuarantineRelease(w http.ResponseWriter, r *http.Request) {
