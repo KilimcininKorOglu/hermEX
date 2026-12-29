@@ -4,6 +4,59 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.6] - 2026-12-29
+
+### Added
+- **Identity, Auth, and Access Control:**
+  - Added full-stack OAuth2/OIDC and SAML 2.0 SSO, built-in OAuth2/OIDC authorization server, consent UI, and SASL `OAUTHBEARER`/`XOAUTH2` and HTTP Bearer authentication across protocols.
+  - Added WebAuthn/FIDO2 passkeys with Admin Panel self-enrollment and multi-RP-ID scoping.
+  - Added SCIM 2.0 provisioning server (RFC 7643/7644), read-only LDAPv3/LDAPS GAL export server, paged LDAP/AD sync, and GAL user hiding.
+  - Added fine-grained separation-of-duties RBAC roles, conditional access policies, four-eyes dual-control admin approvals, just-in-time (JIT) privileged access, automated employee offboarding wizard, and self-service security center with login history.
+  - Added scoped transactional mail API keys and SMTP submission keys, built-in IP defense and SMTP/Auth tarpitting, and self-service alias requests with approval flow.
+  - Added personal user-scoped MCP server (`/mcp/user`) with cluster pod forwarding and Streamable HTTP admin MCP server with RBAC token management.
+- **Compliance, Mail Security, and Mail Flow:**
+  - Added transport rules with HTML disclaimers and moderation queues, DLP rule engine and incident logging, MS-XJRNL journaling, litigation holds, multi-mailbox eDiscovery search and legal export, MRM retention policies, and In-Place Online Archive.
+  - Added enterprise sensitivity labels with auto-labeling engine, IRM rights management enforcement with dynamic watermarking, S3 Object Lock and RFC 3161 WORM compliance archive, external sender banners and Anti-BEC protection, Zero-Hour Auto Purge (ZAP), phishing simulation campaigns, and automated executive security briefs.
+  - Added AV quarantine management actions, user quarantine portal, RFC 5965 Report Phishing ARF flow, encrypted archive and zip-bomb policy (`.zip`, `.7z`, `.rar`, `.tar`, `.gz`, `.bz2`, `.zst`), and automated MaxMind GeoIP `.mmdb` updater with SHA-256 verification.
+  - Added SMTP spam traps with automatic Bayes training and SIEM alerts, commercial reputation API keys (Spamhaus DQS, AbuseIPDB, VirusTotal), wildcard subdomain and regex recipient routing matrix, inbound mail-to-API webhook routing, and interactive dry-run mail flow simulator.
+  - Added DMARC `ruf` forensics, SPF flattener, DMARC policy simulator, RFC 8460 TLS-RPT live toggle parity and `no-policy-found` STARTTLS recording, VERP bounce hygiene and auto-muting, and expiring forwards/temporary delegate grants.
+- **Exchange and Open Protocols:**
+  - Added Offline Address Book (OAB v4 / `/oab/`), Autodiscover v2 `MapiHttp`, Autodiscover delegated/shared mailbox auto-mapping, full MS-OXWMT `GetMailTips` with compose banner, Address Book Policies (ABP), Hierarchical Address Book (HAB), and cross-org Free/Busy federation.
+  - Completed EWS Contact CRUD/Sync/MimeContent, Inbox Rules predicates/exceptions/actions, cross-format `ConvertId`, `UpdateItem`, `FindItem`, `ItemAttachment`, availability, streaming/push events, delegate flags, and SOAP operations.
+  - Completed MAPI/ROP Public Folder session, categorized `SortTable`, missing ROPs and row notifications, RPC/HTTP NTLMSSP signing/sealing, `NspiModProps`/`NspiGetTemplateInfo`, all 10 NSPI restrictions, unified `oxcfg` FAI (`WorkHours`, `Autocomplete`, signatures), Outlook `.msg` (MS-OXMSG) import/export, and MAPI `SearchFolder`/`QuickSteps`/category sync.
+  - Completed ActiveSync (EAS) 16.0/16.1 `GetAttachment`, `ItemOperations Move`, GAL `Find`, `FilterType`, drafts, `ApprovedApplicationList`/`UnapprovedInROMApplicationList`, calendar attachments/forward, tasks/notes recurrence, `ResolveRecipients` cert parity, SMS sync, and MDM device inventory export.
+  - Added Sieve/ManageSieve (RFC 5228/5804) daemon with `body`, `regex`, `vacation-seconds`, `duplicate`, `include`, `spamtest`/`virustest`, `imapsieve`, `enotify`, `extlists`, `foreverypart`/`mime`, `mailboxid`, `fcc`, and bidirectional Sieve/Exchange inbox rule converter.
+  - Added JMAP (RFC 8620/8621/9661/9219) service with push worker, `queryChanges`, shared accounts, WebSocket (RFC 8887), MDN (RFC 9007), Blob (RFC 9404), Contacts (RFC 9610), Calendars, Principals/Sharing (RFC 9670), and Task sync.
+  - Added IMAP Other Users namespace, `\Archive`, `IMAP4rev2`, `UTF8=ACCEPT`, `OBJECTID`, `SAVEDATE`, `PREVIEW`, `STATUS=SIZE`, `APPENDLIMIT`, `PARTIAL`, `NOTIFY`, `MULTISEARCH`, `REPLACE`, `UIDONLY`, `INPROGRESS`, `LIST-MYRIGHTS`, `LITERAL-`, `MESSAGELIMIT`, `CONVERT`, and `LANGUAGE`/`I18NLEVEL=2`.
+  - Added SMTP `REQUIRETLS`, `MT-PRIORITY` priority relay lanes, `FUTURERELEASE` (RFC 4865), `DELIVERBY` (RFC 2852), `LIMITS` (RFC 9422), `RRVS` (RFC 7293), `NO-SOLICITING` (RFC 3865), `XCLIENT`, `greet_pause`, `PROXY` protocol, RFC 2033 LMTP server, Sendmail/Postfix Milter v6 bridge, partner and Direct Send SMTP connectors, and outbound egress IP pools with warmup.
+  - Added RFC 8463 dual RSA and Ed25519 DKIM signing, scheduled DKIM key rotation, ACME DNS-01 wildcard TLS, BIMI VMC verification, DANE TLSA, `X25519MLKEM768` hybrid TLS, Deliverability Observatory, S/MIME 4.0 and ACME/EST/SCEP lifecycle with gateway encryption, OpenPGP key management, PGP/MIME, WKD, Autocrypt v1.1, and read-only HKP keyserver.
+  - Added CalDAV ACL write, `calendar-availability` (RFC 7953), managed attachments (RFC 8607), `calendar-proxy`, `RSCALE` (RFC 7529), `VTIMEZONE` normalization, partial series conflict reporting, and multi-protocol `IPM.DistList` contact group sync.
+  - Added 20 built-in country public holiday packs (2024-2035) with custom `.ics` import/export, domain defaults, user overrides, and read-only virtual CalDAV collections (`/dav/calendars/<user>/holidays-<code>/`).
+- **Operations, Clustering, Observability, and Migration:**
+  - Added multi-node cluster support with `servers` registry, domain homeserver inheritance, MariaDB shared state and relay spool, transparent HTTP/TCP/MTA proxying, signed internal pod bridge, live pod-to-pod mailbox move, Expand-and-Contract schema migrations, health-aware routing, DAG store replication, and graceful pod drain.
+  - Added MariaDB `system_logs` central logging (replacing MongoDB), hash-chained admin and mailbox audit trails, real-time SIEM streaming (Syslog/CEF/LEEF/Splunk HEC), signed event-driven webhooks with DLQ, Prometheus `/metrics`, OpenTelemetry tracing with `traceparent` propagation across SMTP/relay/podbridge, and `hermex-admin doctor` system diagnostics.
+  - Added scheduled remote S3/SFTP/local backups with encryption, GFS retention, automated restore drills, item-level restore, managed DNS record sync and drift remediation, DNSBL reputation monitor with auto-pause, declarative GitOps config export/diff/apply, multi-tenant org seat/resource quotas, self-service domain onboarding with DNS TXT verification, public `/status` page, storage analytics/chargeback, and quota warning alerts.
+  - Added IMAP sync with `XOAUTH2`, M365/EWS/Google Workspace cloud migration, pure-Go PST and streaming RFC 4155 MBOXRD codecs, bulk CSV import, bulk vCard/CSV contact export/import, and SQLite FTS5 full-text search with KQL parity and backfill tools.
+- **Webmail and Collaboration:**
+  - Added installable PWA with app-shell offline caching, configurable 5-30s Undo Send with durable queue and draft recovery, snooze, extended canned responses (defaults, placeholders, attachments, team sharing), smart dark-mode email renderer with WCAG 2.2 AA accessibility, signed `.mobileconfig` profiles with setup wizard, and multi-org white-label themes with per-language system email templates.
+  - Added RFC 8058 one-click newsletter manager, remote image proxy and tracking pixel blocker, disposable masked email aliases, central GAL signature templates, campaign banners, mail merge, sandboxed document preview and attachment gallery, recurring scheduled emails, `schema.org` summary cards, visual rule builder with dry-run preview, shortcut profiles with sender cleanup macros, RSS/Atom feed folders, Team OOO overlay board with leave approvals, follow-up mini kanban board, meeting polls, room kiosk display with catering, Exchange voting buttons, team workspace bundles, contact deduplication, optimistic locking with item versioning, multi-protocol `IPM.Outlook.Recall` parity, and `PidTagOfficeLocation` (`office`) profile field.
+  - Added mobile push bridge (APNs, FCM HTTP v1, UnifiedPush), public folder write/subfolder/move/ACL parity, mail-enabled public folders, and mail-level calendar scheduling assistant with `.ics` import, subscriptions, and public share links.
+- **Docs and E2E:**
+  - Added bilingual EN/TR Docusaurus v3 documentation site and permanent live E2E suites across all protocols and platform features.
+
+### Changed
+- Restricted `install.sh` to lifecycle operations (`install`, `update`, `rollback`) with standalone `hermex-admin` CLI.
+- Moved Go development toolchain execution to the host and sped up Docker builds, packaging, CI shards, and dev gate runs.
+- Standardized Admin Panel template layouts, tables, and icons.
+- Refactored OAuth2 parsers, admin tests, and mail/antispam code to use modern Go iterators and slice/string helpers.
+
+### Fixed
+- Resolved `errcheck` findings across Go packages and unchecked buffer writes in quarantine, DSN, MDN, JMAP, MRM, archive, objectstore, and `oxcical` code paths.
+- Fixed IMAP `FETCH`/`FLAGS` refresh on seen updates, JMAP `Email/queryChanges` sorting, CalDAV `ScopedMailboxLister` lookup, EWS `FindItem` slice paging, ROP `SortTable` viewID refresh, and ActiveSync `X-MS-PolicyKey` header handling.
+- Fixed SMTP `Peek(16)` TLS deadlock with OAuth2 enabled, `migrate` advisory lock scoping by database, `webmailapi` auth ordering before export validation, `mta` safety net initialization ordering, and gateway `Host`, `X-Forwarded-For`, and strict sandbox CSP header preservation.
+- Fixed admin `high_contrast` cookie persistence, negative audit ID nil dereference, workspace UI auth/domain scope, empty list JSON serialization (`[]`), `FormatSenderName` empty-name fallback, `user-mcp` pod forwarding, and localized security alerts and webmail date formatters.
+- Fixed legacy `webmail2` health target duplicate cleanup, `0147_mailtips` migration idempotency, `0180` test cleanup SQL, CLI archive exports using atomic writes, and npm audit vulnerabilities in webmail.
+
 ## [0.4.5] - 2026-11-30
 
 ### Added
