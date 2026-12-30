@@ -324,7 +324,7 @@ func (c *ediscPSTWriter) writeEntry(fld *ediscPSTFolder, loaded EDiscoveryLoaded
 		nib: c.nib,
 	}
 	props := c.remapWithLookup(loaded.Msg.Props, loaded.NamedProp)
-	ensureRequiredMsgProps(&props)
+	ensureRequiredMsgProps(&props, loaded.Msg)
 	var subs []slEntry
 	if len(loaded.Msg.Recipients) > 0 {
 		subs = append(subs, buildRecipSubnodeWith(helper, loaded.Msg.Recipients, loaded.NamedProp))

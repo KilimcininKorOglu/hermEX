@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"io"
+	"math"
 	"strings"
 	"time"
 
@@ -127,7 +128,7 @@ func hasReadFlag(props mapi.PropertyValues) bool {
 
 func (c *exportContext) writeMessageNode(msgNID, folderNID uint32, msg *oxcmail.Message) {
 	props := c.remapPropsToPST(msg.Props)
-	ensureRequiredMsgProps(&props)
+	ensureRequiredMsgProps(&props, msg)
 	var subs []slEntry
 	if len(msg.Recipients) > 0 {
 		subs = append(subs, c.buildRecipSubnode(msg.Recipients))
@@ -140,7 +141,7 @@ func (c *exportContext) writeMessageNode(msgNID, folderNID uint32, msg *oxcmail.
 	c.nw.addNode(nbtEntry{nid: msgNID, bidData: bidData, bidSub: bidSub, nidParent: folderNID})
 }
 
-func ensureRequiredMsgProps(props *mapi.PropertyValues) {
+func ensureRequiredMsgProps(props *mapi.PropertyValues, msg *oxcmail.Message) {
 	if !props.Has(mapi.PrMessageClass) {
 		props.Set(mapi.PrMessageClass, "IPM.Note")
 	}
@@ -148,7 +149,7 @@ func ensureRequiredMsgProps(props *mapi.PropertyValues) {
 		props.Set(mapi.PrMessageFlags, int32(1))
 	}
 	if !props.Has(mapi.PrMessageSize) {
-		props.Set(mapi.PrMessageSize, int32(256))
+		props.Set(mapi.PrMessageSize, estimatePSTMessageSize(msg))
 	}
 	if !props.Has(mapi.PrMsgStatus) {
 		props.Set(mapi.PrMsgStatus, int32(0))
@@ -166,6 +167,36 @@ func ensureRequiredMsgProps(props *mapi.PropertyValues) {
 			props.Set(mapi.PrSearchKey, sk)
 		}
 	}
+}
+
+func estimatePSTMessageSize(msg *oxcmail.Message) int32 {
+	var total int64
+	if msg != nil {
+		total += int64(len(readStringPropAny(msg.Props, mapi.PrBody)))
+		total += binaryPropLen(msg.Props, mapi.PrHTML)
+		total += binaryPropLen(msg.Props, mapi.PrRTFCompressed)
+		for _, att := range msg.Attachments {
+			total += binaryPropLen(att.Props, mapi.PrAttachDataBin)
+		}
+	}
+	if total < 256 {
+		return 256
+	}
+	if total > math.MaxInt32 {
+		return math.MaxInt32
+	}
+	return int32(total)
+}
+
+func binaryPropLen(props mapi.PropertyValues, tag mapi.PropTag) int64 {
+	raw, ok := props.Get(tag)
+	if !ok {
+		return 0
+	}
+	if b, okB := raw.([]byte); okB {
+		return int64(len(b))
+	}
+	return 0
 }
 
 func (c *exportContext) buildRecipSubnode(recips []mapi.PropertyValues) slEntry {

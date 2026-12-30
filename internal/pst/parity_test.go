@@ -55,3 +55,32 @@ func TestBuildParitySnapshotRejectsCorruptPST(t *testing.T) {
 		t.Fatal("expected corrupt PST bytes to return an error")
 	}
 }
+
+func TestExportMailboxSetsRealMessageSize(t *testing.T) {
+	// Source: [MS-OXPROPS] PrMessageSize must reflect exported message content rather than a hardcoded 256-byte placeholder.
+	st, err := objectstore.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if cErr := st.Close(); cErr != nil {
+			t.Logf("close store: %v", cErr)
+		}
+	})
+	body := bytes.Repeat([]byte("Size check line.\r\n"), 150)
+	raw := append([]byte("Message-ID: <pst-sz-1@example.test>\r\nFrom: alice@example.test\r\nSubject: Size Check\r\nDate: Wed, 01 Jan 2025 12:00:00 +0000\r\nContent-Type: text/plain\r\n\r\n"), body...)
+	if _, err := st.AppendMessage(int64(mapi.PrivateFIDInbox), raw, time.Unix(1735732800, 0).UTC(), 0); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if _, err := ExportMailbox(st, &buf); err != nil {
+		t.Fatalf("ExportMailbox: %v", err)
+	}
+	snap, err := BuildParitySnapshot(bytes.NewReader(buf.Bytes()), int64(buf.Len()), true)
+	if err != nil {
+		t.Fatalf("BuildParitySnapshot: %v", err)
+	}
+	if len(snap.Messages) != 1 || snap.Messages[0].Size < int64(len(body)) {
+		t.Fatalf("expected exported PST message size >= %d, got %+v", len(body), snap.Messages)
+	}
+}
