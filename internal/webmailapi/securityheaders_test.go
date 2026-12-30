@@ -19,7 +19,8 @@ func TestSecurityHeaders(t *testing.T) {
 
 	want := map[string]string{
 		"X-Frame-Options":         "DENY",
-		"Content-Security-Policy": "frame-ancestors 'none'",
+		"Reporting-Endpoints":     `hermex-csp="/_reports/csp"`,
+		"Content-Security-Policy": "frame-ancestors 'none'; report-to hermex-csp",
 		"X-Content-Type-Options":  "nosniff",
 	}
 	// An unauthenticated API call, an unknown API route, a refused login with

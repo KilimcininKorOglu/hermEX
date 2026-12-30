@@ -25,6 +25,8 @@ type DomainDNSOptions struct {
 	DMARCPolicy         *directory.DomainDMARCPolicy
 	SPFFlattener        *directory.DomainSPFFlattener
 	WildcardSubdomainMX bool
+	HTTPSRecordEnabled  bool
+	HTTPSRecordValue    string
 }
 
 type publicTLSCertReader interface {
@@ -220,6 +222,19 @@ func appendOptionalFeatureDNS(recs []PrescribedRecord, domain, hostname string, 
 	}
 	if opts.DANEEnabled {
 		recs = append(recs, prescribeDANERecords(hostname, opts.TLSAValue)...)
+	}
+	return appendOptionalTailDNS(recs, domain, hostname, opts)
+}
+
+func appendOptionalTailDNS(recs []PrescribedRecord, domain, hostname string, opts DomainDNSOptions) []PrescribedRecord {
+	if opts.HTTPSRecordEnabled && strings.TrimSpace(opts.HTTPSRecordValue) != "" {
+		recs = append(recs, PrescribedRecord{
+			Label: "HTTPS / ECH",
+			Name:  strings.TrimSuffix(strings.TrimSpace(hostname), "."),
+			Type:  "HTTPS",
+			Value: strings.TrimSpace(opts.HTTPSRecordValue),
+			Note:  "Advertises HTTP/3 (ALPN h3,h2) and/or RFC 9849 TLS ECH config list for direct encrypted handshakes (RFC 9460 type 65).",
+		})
 	}
 	if len(opts.EgressIPs) > 0 {
 		recs = append(recs, prescribeEgressRecords(opts.EgressIPs)...)

@@ -568,6 +568,7 @@ services:
       - ./docker-data/pebble:/pebble:ro
     ports:
       - "8149:8080"
+      - "8149:8080/udp"
     networks:
       # In acme mode pebble validates TLS-ALPN-01 by connecting to each managed name
       # on the gateway, so the dev test domain resolves to this container.

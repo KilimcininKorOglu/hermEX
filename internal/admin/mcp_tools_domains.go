@@ -598,6 +598,7 @@ func (s *Server) mcpDNSRecords(sess mcpSession, in mcpDomainIn) (*mcp.CallToolRe
 	if !found {
 		sts = directory.MTASTSSettings{}
 	}
+	httpsRec, hasHTTPS := ComputeServerHTTPSRecord(s.dir, s.paths.ServerHostname())
 	opts := DomainDNSOptions{
 		MTASTSEnabled:       dd.MTASTSEnabled,
 		WKDEnabled:          dd.WKDEnabled,
@@ -611,6 +612,8 @@ func (s *Server) mcpDNSRecords(sess mcpSession, in mcpDomainIn) (*mcp.CallToolRe
 		DMARCPolicy:         s.domainDMARCPolicyOptByName(dd.Name),
 		SPFFlattener:        s.domainSPFFlattenerOptByName(dd.Name),
 		WildcardSubdomainMX: s.wildcardSubdomainMXEnabled(dd.Name),
+		HTTPSRecordEnabled:  hasHTTPS,
+		HTTPSRecordValue:    httpsRec,
 	}
 	recs := PrescribeDomainDNSWithOptions(dd.Name, s.paths.ServerHostname(), dkimName, dkimVal, sts, opts)
 	return jsonResult(recs)
@@ -638,6 +641,7 @@ func (s *Server) mcpCheckDNS(ctx context.Context, sess mcpSession, in mcpDomainI
 	}
 	qctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	httpsRec, hasHTTPS := ComputeServerHTTPSRecord(s.dir, s.paths.ServerHostname())
 	opts := DomainCheckOptions{
 		MTASTSEnabled:       s.mtaSTSEnabled(),
 		WKDEnabled:          dd.WKDEnabled,
@@ -650,6 +654,8 @@ func (s *Server) mcpCheckDNS(ctx context.Context, sess mcpSession, in mcpDomainI
 		ACMEChallengeTarget: s.acmeChallengeTargetForDomain(dd.Name),
 		ExtraDKIMKeys:       s.extraDKIMKeys(dd.Name),
 		WildcardSubdomainMX: s.wildcardSubdomainMXEnabled(dd.Name),
+		HTTPSRecordEnabled:  hasHTTPS,
+		ExpectedHTTPS:       httpsRec,
 	}
 	return jsonResult(checkDomainDNSWithOptions(qctx, s.resolver, dd.Name, s.paths.ServerHostname(), selector, opts))
 }

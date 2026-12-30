@@ -137,7 +137,12 @@ func TestStrictSandboxCSPValidation(t *testing.T) {
 	if !ok || got != "frame-ancestors 'none'; sandbox; default-src 'none'; style-src 'unsafe-inline'" {
 		t.Fatalf("StrictSandboxCSP(valid) = (%q, %t)", got, ok)
 	}
+	okReportH := http.Header{"Content-Security-Policy": {"sandbox; default-src 'none'; style-src 'unsafe-inline'; report-to hermex-csp"}}
+	if gotR, okR := StrictSandboxCSP(okReportH); !okR || gotR != "frame-ancestors 'none'; sandbox; default-src 'none'; style-src 'unsafe-inline'; report-to hermex-csp" {
+		t.Fatalf("StrictSandboxCSP(report-to) = (%q, %t)", gotR, okR)
+	}
 	badCases := []http.Header{
+		{"Content-Security-Policy": {"sandbox; default-src 'none'; report-to evil"}},
 		{"Content-Security-Policy": {"sandbox; default-src 'none'; frame-ancestors *"}},
 		{"Content-Security-Policy": {"sandbox; default-src 'none'; script-src 'unsafe-inline'"}},
 		{"Content-Security-Policy": {"frame-ancestors 'none'"}},

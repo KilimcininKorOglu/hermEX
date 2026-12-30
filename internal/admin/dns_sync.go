@@ -415,6 +415,7 @@ func (s *Server) buildDesiredDNSRecords(dd directory.DomainDetail) ([]dnssync.De
 	if !found {
 		sts = directory.MTASTSSettings{}
 	}
+	httpsRec, hasHTTPS := ComputeServerHTTPSRecord(s.dir, s.paths.ServerHostname())
 	opts := DomainDNSOptions{
 		MTASTSEnabled:       dd.MTASTSEnabled,
 		WKDEnabled:          dd.WKDEnabled,
@@ -428,6 +429,8 @@ func (s *Server) buildDesiredDNSRecords(dd directory.DomainDetail) ([]dnssync.De
 		DMARCPolicy:         s.domainDMARCPolicyOptByName(dd.Name),
 		SPFFlattener:        s.domainSPFFlattenerOptByName(dd.Name),
 		WildcardSubdomainMX: s.wildcardSubdomainMXEnabled(dd.Name),
+		HTTPSRecordEnabled:  hasHTTPS,
+		HTTPSRecordValue:    httpsRec,
 	}
 	prescribed := PrescribeDomainDNSWithOptions(dd.Name, s.paths.ServerHostname(), dkimName, dkimVal, sts, opts)
 	out := make([]dnssync.DesiredRecord, 0, len(prescribed))

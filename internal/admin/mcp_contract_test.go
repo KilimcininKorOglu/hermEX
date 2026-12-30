@@ -1550,6 +1550,15 @@ func (e *contractEnv) runTLSModeAndBIMIRootContracts() {
 	})
 	e.callOK("show_tls_settings", nil)
 	e.callOK("reconcile_tls_acme", nil)
+	e.callOK("show_transport_security", nil)
+	e.callOK("set_transport_security", map[string]any{"http3_enabled": true, "ech_enabled": true, "ech_public_name": "mail.contract.test", "csp_report_enabled": true, "nel_enabled": true})
+	echRaw := e.callOK("rotate_ech_key", map[string]any{"public_name": "mail.contract.test"})
+	echID := unmarshalJSONID(e.t, echRaw, "rotate_ech_key")
+	e.callOK("list_ech_keys", nil)
+	e.callOK("delete_ech_key", map[string]any{"id": echID})
+	e.callOK("list_browser_reports", map[string]any{"kind": "csp", "limit": 10})
+	e.callOK("summarize_browser_reports", map[string]any{"hours": 24})
+	e.callOK("prune_browser_reports", map[string]any{"days": 30})
 
 	provRaw := e.callOK("create_acme_dns_provider", map[string]any{
 		"name":            "contract-cf",

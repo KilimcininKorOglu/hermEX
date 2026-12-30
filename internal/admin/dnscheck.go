@@ -14,7 +14,13 @@ import (
 	"hermex/internal/directory"
 	"hermex/internal/dkimrotate"
 	"hermex/internal/dmarctools"
+	"hermex/internal/tlsech"
 )
+
+// HTTPSLookup optionally resolves RFC 9460 HTTPS (type 65) DNS records.
+type HTTPSLookup interface {
+	LookupHTTPS(ctx context.Context, name string) ([]string, error)
+}
 
 // TLSALookup optionally resolves TLSA records with DNSSEC Authenticated Data state.
 type TLSALookup interface {
@@ -39,6 +45,8 @@ type DomainCheckOptions struct {
 	ACMEChallengeTarget string
 	ExtraDKIMKeys       []directory.DKIMKeyInfo
 	WildcardSubdomainMX bool
+	HTTPSRecordEnabled  bool
+	ExpectedHTTPS       string
 }
 
 // DNSResolver is the lookup surface the DNS health check needs; *net.Resolver
@@ -108,6 +116,7 @@ func checkDomainDNSWithOptions(ctx context.Context, r dnsResolver, domain, hostn
 	c.checkHKP(opts.HKPEnabled)
 	c.checkLDAPSRV(opts.LDAPSRVEnabled)
 	c.checkDANE(hostname, opts.ExpectedTLSA, opts.DANEEnabled)
+	c.checkHTTPSRecord(hostname, opts.ExpectedHTTPS, opts.HTTPSRecordEnabled)
 	c.checkEgress(opts.EgressIPs, opts.DNSBLStatuses)
 	c.checkACMEDNS01(opts.ACMEChallengeTarget)
 	c.checkWildcardMX(opts.WildcardSubdomainMX)
@@ -606,7 +615,70 @@ func (s *Server) handleUIDomainDNS(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, "dns-report", checkDomainDNSWithOptions(ctx, s.resolver, dd.Name, s.paths.ServerHostname(), selector, opts))
 }
 
+func (c *dnsChecker) checkHTTPSRecord(hostname, expected string, enabled bool) {
+	if !enabled {
+		return
+	}
+	targetHost := strings.TrimSuffix(strings.TrimSpace(hostname), ".")
+	if targetHost == "" {
+		targetHost = c.domain
+	}
+	records, err := c.lookupHTTPS(targetHost)
+	if err != nil {
+		c.failed("HTTPS / ECH", targetHost, err)
+		return
+	}
+	if len(records) == 0 {
+		c.add("HTTPS / ECH", false, "no HTTPS (type 65) record at "+targetHost)
+		return
+	}
+	wantALPN, wantECH, _ := tlsech.ParseHTTPSRecord(expected)
+	for i := range records {
+		gotALPN, gotECH, ok := tlsech.ParseHTTPSRecord(records[i])
+		if !ok {
+			continue
+		}
+		if matchesHTTPSExpectation(gotALPN, gotECH, wantALPN, wantECH) {
+			c.add("HTTPS / ECH", true, "verified: "+records[i])
+			return
+		}
+	}
+	c.add("HTTPS / ECH", false, "HTTPS record mismatch (found "+strings.Join(records, "; ")+")")
+}
+
+func (c *dnsChecker) lookupHTTPS(qname string) ([]string, error) {
+	if hl, ok := c.r.(HTTPSLookup); ok {
+		return hl.LookupHTTPS(c.ctx, qname)
+	}
+	if c.r == net.DefaultResolver {
+		return tlsech.LookupHTTPSStatus(c.ctx, "", qname)
+	}
+	return nil, nil
+}
+
+func matchesHTTPSExpectation(gotALPN []string, gotECH string, wantALPN []string, wantECH string) bool {
+	if wantECH != "" && gotECH != wantECH {
+		return false
+	}
+	for i := range wantALPN {
+		if !slicesContainsFold(gotALPN, wantALPN[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func slicesContainsFold(vals []string, want string) bool {
+	for i := range vals {
+		if strings.EqualFold(strings.TrimSpace(vals[i]), strings.TrimSpace(want)) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) buildDomainCheckOpts(dd directory.DomainDetail) DomainCheckOptions {
+	httpsRec, hasHTTPS := ComputeServerHTTPSRecord(s.dir, s.paths.ServerHostname())
 	return DomainCheckOptions{
 		MTASTSEnabled:       s.mtaSTSEnabled(),
 		WKDEnabled:          dd.WKDEnabled,
@@ -619,6 +691,8 @@ func (s *Server) buildDomainCheckOpts(dd directory.DomainDetail) DomainCheckOpti
 		ACMEChallengeTarget: s.acmeChallengeTargetForDomain(dd.Name),
 		ExtraDKIMKeys:       s.extraDKIMKeys(dd.Name),
 		WildcardSubdomainMX: s.wildcardSubdomainMXEnabled(dd.Name),
+		HTTPSRecordEnabled:  hasHTTPS,
+		ExpectedHTTPS:       httpsRec,
 	}
 }
 

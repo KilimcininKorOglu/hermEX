@@ -314,12 +314,15 @@ func writeDNSRecordsWithCert(w io.Writer, d mailSetupDir, domain, hostname, tlsC
 		sts = directory.MTASTSSettings{}
 	}
 	var recs []admin.PrescribedRecord
+	httpsRec, hasHTTPS := admin.ComputeServerHTTPSRecord(d, hostname)
 	if alias != nil {
 		opts := admin.DomainDNSOptions{
 			TLSAValue:           admin.ComputeServerTLSA(d, hostname, tlsCertFile),
 			EgressIPs:           resolveCLIDomainEgressIPs(d, alias.TargetDomain),
 			ACMEChallengeTarget: resolveCLIACMEChallengeTarget(d, alias.AliasDomain),
 			ExtraDKIMKeys:       resolveCLIDKIMKeys(d, alias.AliasDomain),
+			HTTPSRecordEnabled:  hasHTTPS,
+			HTTPSRecordValue:    httpsRec,
 		}
 		recs = admin.PrescribeDomainAliasDNS(*alias, hostname, name, value, sts, opts)
 	} else {
@@ -337,6 +340,8 @@ func writeDNSRecordsWithCert(w io.Writer, d mailSetupDir, domain, hostname, tlsC
 			DMARCPolicy:         resolveCLIDMARCPolicy(d, domain),
 			SPFFlattener:        resolveCLISPFFlattener(d, domain),
 			WildcardSubdomainMX: resolveCLIWildcardSubdomainMX(d, domain),
+			HTTPSRecordEnabled:  hasHTTPS,
+			HTTPSRecordValue:    httpsRec,
 		}
 		recs = admin.PrescribeDomainDNSWithOptions(domain, hostname, name, value, sts, opts)
 	}

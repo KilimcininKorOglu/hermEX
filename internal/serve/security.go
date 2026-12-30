@@ -96,5 +96,5 @@ func isSafeSandboxCSP(raw string) bool {
 }
 
 func isAllowedSandboxDirective(dir string) bool {
-	return dir == "style-src 'unsafe-inline'" || dir == "frame-ancestors 'none'"
+	return dir == "style-src 'unsafe-inline'" || dir == "frame-ancestors 'none'" || dir == "report-to hermex-csp"
 }

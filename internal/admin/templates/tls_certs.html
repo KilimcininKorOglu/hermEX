@@ -162,4 +162,67 @@
 <button type="submit">{{t "tls.bimiRootAdd"}}</button>
 </form>
 </section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "shield-check" "Title" "tls.transportTitle" "Desc" "tls.transportDesc")}}
+{{if .TransportError}}<p class="error">{{t .TransportError}}</p>{{end}}
+<form class="form-grid" hx-post="/admin/ui/tls/transport" hx-target="#tls-certs-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label class="check"><input type="checkbox" name="http3_enabled" {{if .Transport.HTTP3Enabled}}checked{{end}}> {{t "tls.http3Enabled"}}</label>
+<label class="check"><input type="checkbox" name="ech_enabled" {{if .Transport.ECHEnabled}}checked{{end}}> {{t "tls.echEnabled"}}</label>
+<label>{{t "tls.echPublicName"}} <input type="text" name="ech_public_name" value="{{.Transport.ECHPublicName}}" placeholder="mail.example.com"></label>
+<label class="check"><input type="checkbox" name="csp_report_enabled" {{if .Transport.CSPReportEnabled}}checked{{end}}> {{t "tls.cspReportEnabled"}}</label>
+<label class="check"><input type="checkbox" name="nel_enabled" {{if .Transport.NELEnabled}}checked{{end}}> {{t "tls.nelEnabled"}}</label>
+<label>{{t "tls.nelMaxAge"}} <input type="number" name="nel_max_age" value="{{.Transport.NELMaxAge}}" min="60" max="2592000"></label>
+<label>{{t "tls.nelSuccessFraction"}} <input type="number" name="nel_success_fraction" value="{{.Transport.NELSuccessFraction}}" min="0" max="1" step="0.01"></label>
+<label>{{t "tls.nelFailureFraction"}} <input type="number" name="nel_failure_fraction" value="{{.Transport.NELFailureFraction}}" min="0" max="1" step="0.01"></label>
+<label>{{t "tls.reportRetentionDays"}} <input type="number" name="report_retention_days" value="{{.Transport.ReportRetentionDays}}" min="1" max="365"></label>
+<button type="submit">{{t "tls.saveTransport"}}</button>
+</form>
+{{if .HTTPSRecord}}<p class="hint">{{t "tls.httpsRecordHint"}} <code>{{.HTTPSRecord}}</code></p>{{end}}
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "lock" "Title" "tls.echKeysTitle" "Desc" "tls.echKeysDesc")}}
+<table class="grid">
+<thead><tr><th>{{t "tls.echConfigID"}}</th><th>{{t "tls.echPublicName"}}</th><th>{{t "tls.echStatus"}}</th><th>{{t "tls.echConfigList"}}</th><th></th></tr></thead>
+<tbody>
+{{range .ECHKeys}}<tr>
+<td><code>{{.ConfigID}}</code></td>
+<td><code>{{.PublicName}}</code></td>
+<td><span class="badge">{{.Status}}</span></td>
+<td><code>{{.ConfigListB64}}</code></td>
+<td class="actions"><form class="inline" hx-post="/admin/ui/tls/ech/{{.ID}}/delete" hx-target="#tls-certs-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="danger">{{t "tls.delete"}}</button>
+</form></td>
+</tr>
+{{else}}<tr><td colspan="5" class="empty{{if .ECHKeysError}} failed{{end}}">{{if .ECHKeysError}}{{t .ECHKeysError}}{{else}}{{t "tls.echNone"}}{{end}}</td></tr>
+{{end}}
+</tbody>
+</table>
+<form class="form-grid" hx-post="/admin/ui/tls/ech/rotate" hx-target="#tls-certs-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "tls.echPublicName"}} <input type="text" name="public_name" value="{{.Transport.ECHPublicName}}" placeholder="mail.example.com"></label>
+<button type="submit">{{t "tls.echRotate"}}</button>
+</form>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "shield-check" "Title" "tls.reportsTitle" "Desc" "tls.reportsDesc")}}
+{{if .BrowserReportSummary}}<p class="hint">{{t "tls.reportsSummaryLabel"}}: <code>{{.BrowserReportSummary.Total}}</code> (CSP: <code>{{.BrowserReportSummary.CSPCount}}</code>, NEL: <code>{{.BrowserReportSummary.NELCount}}</code>)</p>{{end}}
+<table class="grid">
+<thead><tr><th>{{t "tls.reportKind"}}</th><th>{{t "tls.reportHost"}}</th><th>{{t "tls.reportDetail"}}</th><th>{{t "tls.reportClient"}}</th></tr></thead>
+<tbody>
+{{range .BrowserReports}}<tr>
+<td><span class="badge">{{.Kind}}</span></td>
+<td><code>{{.Host}}</code></td>
+<td>{{if eq .Kind "csp"}}<code>{{.EffectiveDirective}}</code> {{.BlockedURI}}{{else}}<code>{{.NELType}}</code> ({{.StatusCode}}){{end}}</td>
+<td><code>{{.ClientPrefix}}</code></td>
+</tr>
+{{else}}<tr><td colspan="4" class="empty{{if .BrowserReportsError}} failed{{end}}">{{if .BrowserReportsError}}{{t .BrowserReportsError}}{{else}}{{t "tls.reportsNone"}}{{end}}</td></tr>
+{{end}}
+</tbody>
+</table>
+<form class="inline" hx-post="/admin/ui/tls/browser-reports/prune" hx-target="#tls-certs-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<button type="submit" class="danger">{{t "tls.reportsPrune"}}</button>
+</form>
+</section>
 </div>{{end}}

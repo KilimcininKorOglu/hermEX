@@ -85,6 +85,12 @@ func main() {
 		go maintain()
 	}
 
+	// Dynamic HTTP/3 (QUIC), TLS ECH key rotation, and CSP/NEL reporting wrapper.
+	h3Mgr := newHTTP3Manager(addr, nil, tlsSrc, logger)
+	tsCtrl := newTransportSecurityController(dir, tlsSrc, h3Mgr, cfg.Hostname, cfg.AdminHostname, addr, logger)
+	h = tsCtrl.wrapHandler(h)
+	h3Mgr.handler = h
+
 	// Per-client HTTP request limiter at the front door, keyed on the peer address
 	// (the gateway is the outermost hop, so no X-Forwarded-For is trusted here except
 	// signed inter-pod cluster hops).
@@ -112,7 +118,7 @@ func main() {
 	defer stop()
 	obsClose := observability.StartDaemon(ctx, "gateway", dir, logger)
 	log.Printf("hermex-gateway listening on %s", addr)
-	comps := buildGatewayComponents(cfg, logger, tlsSrc, hs, router, httpLimiter, ppOpt)
+	comps := buildGatewayComponents(cfg, logger, tlsSrc, hs, h3Mgr, tsCtrl, router, httpLimiter, ppOpt)
 	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, logClose, db.Close, func() error { obsClose(); return nil }); err != nil {
 		log.Fatalf("hermex-gateway: %v", err)
 	}
@@ -123,6 +129,8 @@ func buildGatewayComponents(
 	logger *logging.Logger,
 	tlsSrc serve.TLSSource,
 	hs lifecycle.Component,
+	h3Mgr *http3Manager,
+	tsCtrl *transportSecurityController,
 	router *cluster.Router,
 	httpLimiter *httplimit.Limiter,
 	ppOpt serve.Option,
@@ -131,7 +139,7 @@ func buildGatewayComponents(
 	if p, ok := tlsSrc.(*tlscert.Provider); ok && p.TLSEnabled() {
 		checks = append(checks, tlscert.ExpiryCheck(p))
 	}
-	comps := append([]lifecycle.Component{hs, lifecycle.Loop(router.RunMaintenance)},
+	comps := append([]lifecycle.Component{hs, h3Mgr, lifecycle.Loop(tsCtrl.Run), lifecycle.Loop(router.RunMaintenance)},
 		health.Components(cfg.HealthAddrFor("gateway"), "gateway", checks...)...)
 	if cfg.GatewayHTTPAddr != "" {
 		// Plain-HTTP listener that only redirects to https, so a bare name or an

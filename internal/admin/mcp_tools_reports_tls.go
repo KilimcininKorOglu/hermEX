@@ -13,6 +13,7 @@ import (
 
 func (s *Server) registerReportsAndTLSTools(srv *mcp.Server, sess mcpSession) {
 	s.registerTLSMCPTools(srv, sess)
+	s.registerTransportSecurityMCPTools(srv, sess)
 	s.registerReportAndHealthMCPTools(srv, sess)
 }
 

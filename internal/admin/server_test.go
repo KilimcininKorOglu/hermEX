@@ -252,6 +252,10 @@ type fakeDir struct {
 	auditEvents              []directory.AuditEvent
 	auditSettings            directory.AuditSettings
 	auditSettingsFound       bool
+	transportSettings        *directory.TransportSecuritySettings
+	echKeys                  []directory.ECHKey
+	echSeq                   int64
+	browserReports           []directory.BrowserSecurityReport
 	branding                 directory.DomainBranding
 	brandingSet              bool
 	brandingDraft            directory.DomainBranding
@@ -2257,6 +2261,116 @@ func (f *fakeDir) GetTLSSettings() (directory.TLSSettings, bool, error) {
 func (f *fakeDir) SetTLSSettings(s directory.TLSSettings) error {
 	f.tlsSettings = &s
 	return nil
+}
+func (f *fakeDir) GetTransportSecuritySettings() (directory.TransportSecuritySettings, bool, error) {
+	if f.transportSettings == nil {
+		return directory.DefaultTransportSecuritySettings(), false, nil
+	}
+	return *f.transportSettings, true, nil
+}
+func (f *fakeDir) SetTransportSecuritySettings(s directory.TransportSecuritySettings) error {
+	if err := directory.ValidateTransportSecuritySettings(&s); err != nil {
+		return err
+	}
+	cp := s
+	f.transportSettings = &cp
+	return nil
+}
+func (f *fakeDir) ListECHKeys() ([]directory.ECHKeySummary, error) {
+	out := make([]directory.ECHKeySummary, 0, len(f.echKeys))
+	for i := range f.echKeys {
+		k := f.echKeys[i]
+		out = append(out, directory.ECHKeySummary{
+			ID: k.ID, ConfigID: k.ConfigID, PublicName: k.PublicName, KEMID: k.KEMID,
+			ConfigListB64: k.ConfigListB64, Status: k.Status, SendAsRetry: k.SendAsRetry,
+			CreatedAt: k.CreatedAt, RotatedAt: k.RotatedAt,
+		})
+	}
+	return out, nil
+}
+func (f *fakeDir) ListActiveECHKeys() ([]directory.ECHKey, error) {
+	out := make([]directory.ECHKey, 0, len(f.echKeys))
+	for i := range f.echKeys {
+		if f.echKeys[i].Status == "active" || f.echKeys[i].Status == "retiring" {
+			out = append(out, f.echKeys[i])
+		}
+	}
+	return out, nil
+}
+func (f *fakeDir) RotateECHKey(k directory.ECHKey) (int64, error) {
+	for i := range f.echKeys {
+		if f.echKeys[i].Status == "active" {
+			f.echKeys[i].Status = "retiring"
+			f.echKeys[i].SendAsRetry = false
+		}
+	}
+	f.echSeq++
+	k.ID = f.echSeq
+	k.Status = "active"
+	k.SendAsRetry = true
+	f.echKeys = append([]directory.ECHKey{k}, f.echKeys...)
+	return k.ID, nil
+}
+func (f *fakeDir) DeleteECHKey(id int64) (bool, error) {
+	for i := range f.echKeys {
+		if f.echKeys[i].ID == id {
+			f.echKeys = append(f.echKeys[:i], f.echKeys[i+1:]...)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+func (f *fakeDir) RecordBrowserSecurityReport(r directory.BrowserSecurityReport) error {
+	f.browserReports = append(f.browserReports, r)
+	return nil
+}
+func (f *fakeDir) ListBrowserSecurityReports(filter directory.BrowserSecurityReportFilter) ([]directory.BrowserSecurityReport, error) {
+	out := make([]directory.BrowserSecurityReport, 0, len(f.browserReports))
+	for i := len(f.browserReports) - 1; i >= 0; i-- {
+		r := f.browserReports[i]
+		if filter.Kind != "" && r.Kind != filter.Kind {
+			continue
+		}
+		if filter.Host != "" && r.Host != filter.Host {
+			continue
+		}
+		out = append(out, r)
+		if filter.Limit > 0 && len(out) >= filter.Limit {
+			break
+		}
+	}
+	return out, nil
+}
+func (f *fakeDir) PruneBrowserSecurityReports(cutoffMs int64) (int64, error) {
+	var kept []directory.BrowserSecurityReport
+	var del int64
+	for i := range f.browserReports {
+		if f.browserReports[i].CreatedAt < cutoffMs {
+			del++
+			continue
+		}
+		kept = append(kept, f.browserReports[i])
+	}
+	f.browserReports = kept
+	return del, nil
+}
+func (f *fakeDir) SummarizeBrowserSecurityReports(sinceMs int64) (directory.BrowserSecurityReportSummary, error) {
+	sum := directory.BrowserSecurityReportSummary{ByHost: map[string]int64{}, SinceMs: sinceMs}
+	for i := range f.browserReports {
+		r := f.browserReports[i]
+		if r.CreatedAt < sinceMs {
+			continue
+		}
+		sum.Total++
+		switch r.Kind {
+		case "csp":
+			sum.CSPCount++
+		case "nel":
+			sum.NELCount++
+		}
+		sum.ByHost[r.Host]++
+	}
+	return sum, nil
 }
 func (f *fakeDir) TriggerACMEReconcile() (int64, error) {
 	if err := f.readErrs["TriggerACMEReconcile"]; err != nil {

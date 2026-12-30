@@ -184,7 +184,8 @@ func (s *Server) handlePublicStatusPage(w http.ResponseWriter, r *http.Request) 
 		http.NotFound(w, r)
 		return
 	}
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'")
+	w.Header().Set("Reporting-Endpoints", `hermex-csp="/_reports/csp"`)
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; report-to hermex-csp")
 	s.render(w, r, "status_public.html", map[string]any{
 		"Snap":            snap,
 		"Lang":            requestLang(r),

@@ -715,7 +715,8 @@ func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Frame-Options", "DENY")
-		h.Set("Content-Security-Policy", "frame-ancestors 'none'")
+		h.Set("Reporting-Endpoints", `hermex-csp="/_reports/csp"`)
+		h.Set("Content-Security-Policy", "frame-ancestors 'none'; report-to hermex-csp")
 		h.Set("X-Content-Type-Options", "nosniff")
 		next.ServeHTTP(w, r)
 	})

@@ -101,6 +101,7 @@ func (s *Server) tlsCertsPageData(r *http.Request, notice panelNotice) map[strin
 		data["MTASTSEnabled"], data["MTASTSMode"], data["MTASTSMaxAge"] = sts.Enabled, sts.Mode, sts.MaxAge
 	}
 	s.addBIMIRootCAViews(data)
+	s.addTransportSecurityData(data)
 	return data
 }
 

@@ -52,8 +52,9 @@ type Provider struct {
 	fileCert    *tls.Certificate // config-file fallback, parsed once; nil if none
 	snap        atomic.Pointer[snapshot]
 	pqcDisabled atomic.Bool // false = hybrid X25519MLKEM768 enabled (default)
-	ver         int64       // last store version seen by refresh (only touched by refresh)
-	cnt         int64       // last store row count seen by refresh
+	echKeys     atomic.Pointer[[]tls.EncryptedClientHelloKey]
+	ver         int64 // last store version seen by refresh (only touched by refresh)
+	cnt         int64 // last store row count seen by refresh
 	// lastExpiryNotice throttles the expiry warning; only the RunMaintenance
 	// goroutine reads or writes it, the same goroutine that owns ver and cnt.
 	lastExpiryNotice time.Time
@@ -105,6 +106,18 @@ func (p *Provider) PQCEnabled() bool {
 	return !p.pqcDisabled.Load()
 }
 
+// SetECHKeys atomically replaces the dynamic RFC 9849 ECH keys served on new
+// TLS 1.3 handshakes without restarting the listener.
+func (p *Provider) SetECHKeys(keys []tls.EncryptedClientHelloKey) {
+	if len(keys) == 0 {
+		p.echKeys.Store(nil)
+		return
+	}
+	cp := make([]tls.EncryptedClientHelloKey, len(keys))
+	copy(cp, keys)
+	p.echKeys.Store(&cp)
+}
+
 // TLSConfig returns a tls.Config whose GetCertificate resolves per handshake, so a
 // certificate replaced in the store is served without rebuilding the listener.
 func (p *Provider) TLSConfig() (*tls.Config, error) {
@@ -115,13 +128,20 @@ func (p *Provider) TLSConfig() (*tls.Config, error) {
 		SessionTicketsDisabled: false,
 	}
 	base.GetConfigForClient = func(*tls.ClientHelloInfo) (*tls.Config, error) {
-		if p.pqcDisabled.Load() {
-			classic := base.Clone()
-			classic.GetConfigForClient = nil
-			classic.CurvePreferences = config.ClassicCurvePreferences()
-			return classic, nil
+		pqcOff := p.pqcDisabled.Load()
+		echPtr := p.echKeys.Load()
+		if !pqcOff && (echPtr == nil || len(*echPtr) == 0) {
+			return base, nil
 		}
-		return base, nil
+		cloned := base.Clone()
+		cloned.GetConfigForClient = nil
+		if pqcOff {
+			cloned.CurvePreferences = config.ClassicCurvePreferences()
+		}
+		if echPtr != nil && len(*echPtr) > 0 {
+			cloned.EncryptedClientHelloKeys = *echPtr
+		}
+		return cloned, nil
 	}
 	return base, nil
 }

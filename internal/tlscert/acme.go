@@ -47,6 +47,7 @@ type ACMEProvider struct {
 	trustedPool *x509.CertPool
 	fileCert    *tls.Certificate // config-file fallback served until ACME obtains a name; nil if none
 	pqcDisabled atomic.Bool      // false = hybrid X25519MLKEM768 enabled (default)
+	echKeys     atomic.Pointer[[]tls.EncryptedClientHelloKey]
 	logger      *logging.Logger
 }
 
@@ -213,6 +214,18 @@ func (p *ACMEProvider) PQCEnabled() bool {
 // operator has chosen acme mode, and its job is to terminate TLS.
 func (p *ACMEProvider) TLSEnabled() bool { return true }
 
+// SetECHKeys atomically replaces the dynamic RFC 9849 ECH keys served on new
+// TLS 1.3 handshakes without restarting the listener.
+func (p *ACMEProvider) SetECHKeys(keys []tls.EncryptedClientHelloKey) {
+	if len(keys) == 0 {
+		p.echKeys.Store(nil)
+		return
+	}
+	cp := make([]tls.EncryptedClientHelloKey, len(keys))
+	copy(cp, keys)
+	p.echKeys.Store(&cp)
+}
+
 // TLSConfig returns a tls.Config whose GetCertificate resolves per handshake from
 // CertMagic's managed cache (or falls back to the config-file cert).
 func (p *ACMEProvider) TLSConfig() (*tls.Config, error) {
@@ -228,13 +241,20 @@ func (p *ACMEProvider) TLSConfig() (*tls.Config, error) {
 	tc.CurvePreferences = config.DefaultCurvePreferences()
 	tc.NextProtos = append([]string{"h2", "http/1.1"}, tc.NextProtos...)
 	tc.GetConfigForClient = func(*tls.ClientHelloInfo) (*tls.Config, error) {
-		if p.pqcDisabled.Load() {
-			classic := tc.Clone()
-			classic.GetConfigForClient = nil
-			classic.CurvePreferences = config.ClassicCurvePreferences()
-			return classic, nil
+		pqcOff := p.pqcDisabled.Load()
+		echPtr := p.echKeys.Load()
+		if !pqcOff && (echPtr == nil || len(*echPtr) == 0) {
+			return tc, nil
 		}
-		return tc, nil
+		cloned := tc.Clone()
+		cloned.GetConfigForClient = nil
+		if pqcOff {
+			cloned.CurvePreferences = config.ClassicCurvePreferences()
+		}
+		if echPtr != nil && len(*echPtr) > 0 {
+			cloned.EncryptedClientHelloKeys = *echPtr
+		}
+		return cloned, nil
 	}
 	return tc, nil
 }

@@ -119,6 +119,8 @@ func (w *strictCSPResponseWriter) Unwrap() http.ResponseWriter {
 
 func sanitizeProxiedSecurityHeaders(h http.Header) {
 	h.Del(internalStrictCSPHeader)
+	h.Del("Reporting-Endpoints")
+	h.Del("NEL")
 	strict, hasStrict := serve.StrictSandboxCSP(h)
 	serve.StripSecurityHeaders(h)
 	if hasStrict {

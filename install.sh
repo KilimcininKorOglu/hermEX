@@ -522,14 +522,16 @@ open_firewall() {
 		local s
 		for s in "${services[@]}"; do firewall-cmd -q --permanent --add-service="$s"; done
 		firewall-cmd -q --permanent --add-port=4190/tcp
+		firewall-cmd -q --permanent --add-port=443/udp
 		firewall-cmd -q --reload
-		log "firewalld: opened ${services[*]} and 4190/tcp"
+		log "firewalld: opened ${services[*]}, 4190/tcp and 443/udp"
 	elif command -v ufw >/dev/null && ufw status | grep -q '^Status: active'; then
 		local p
 		for p in "${ports[@]}"; do ufw allow "${p}/tcp" >/dev/null; done
-		log "ufw: opened ${ports[*]}/tcp"
+		ufw allow 443/udp >/dev/null
+		log "ufw: opened ${ports[*]}/tcp and 443/udp"
 	else
-		log "no active firewalld or ufw; open TCP ${ports[*]} on your firewall"
+		log "no active firewalld or ufw; open TCP ${ports[*]} and UDP 443 on your firewall"
 	fi
 }
 
@@ -539,6 +541,15 @@ ensure_sieve_firewall_port() {
 		firewall-cmd -q --reload
 	elif command -v ufw >/dev/null && ufw status | grep -q '^Status: active'; then
 		ufw allow 4190/tcp >/dev/null
+	fi
+}
+
+ensure_http3_firewall_port() {
+	if systemctl is-active --quiet firewalld; then
+		firewall-cmd -q --permanent --add-port=443/udp
+		firewall-cmd -q --reload
+	elif command -v ufw >/dev/null && ufw status | grep -q '^Status: active'; then
+		ufw allow 443/udp >/dev/null
 	fi
 }
 
@@ -834,6 +845,7 @@ if changed:
 	chmod 0750 "$STATE/backup"
 	write_units
 	ensure_sieve_firewall_port
+	ensure_http3_firewall_port
 	ensure_ldap_firewall_ports
 	# An install made before the journal was kept on disk gets it on its next update.
 	persistent_journal

@@ -943,6 +943,7 @@ func runCheckDNS(c *cmdContext) {
 	stsEnabled, wkdEnabled, hkpEnabled, daneEnabled, ldapSRVEnabled, egressDom := resolveCheckDNSFlagsAndEgress(c.dir, domain, alias)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	httpsRec, hasHTTPS := admin.ComputeServerHTTPSRecord(c.dir, c.cfg.Hostname)
 	opts := admin.DomainCheckOptions{
 		MTASTSEnabled:       stsEnabled,
 		WKDEnabled:          wkdEnabled,
@@ -954,6 +955,8 @@ func runCheckDNS(c *cmdContext) {
 		ACMEChallengeTarget: resolveCLIACMEChallengeTarget(c.dir, domain),
 		ExtraDKIMKeys:       resolveCLIDKIMKeys(c.dir, domain),
 		WildcardSubdomainMX: resolveCLIWildcardSubdomainMX(c.dir, domain),
+		HTTPSRecordEnabled:  hasHTTPS,
+		ExpectedHTTPS:       httpsRec,
 	}
 	rep := admin.CheckDomainDNSWithOptions(ctx, net.DefaultResolver, domain, c.cfg.Hostname, selector, opts)
 	outf("DNS check for %s:\n", domain)

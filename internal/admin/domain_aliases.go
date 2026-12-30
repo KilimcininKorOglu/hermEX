@@ -238,6 +238,7 @@ func (s *Server) buildAliasDNSRecords(alias directory.DomainAlias) ([]Prescribed
 	if !found {
 		sts = directory.MTASTSSettings{}
 	}
+	httpsRec, hasHTTPS := ComputeServerHTTPSRecord(s.dir, s.paths.ServerHostname())
 	opts := DomainDNSOptions{
 		MTASTSEnabled:       alias.MTASTSEnabled,
 		WKDEnabled:          alias.WKDEnabled,
@@ -246,6 +247,8 @@ func (s *Server) buildAliasDNSRecords(alias directory.DomainAlias) ([]Prescribed
 		EgressIPs:           s.domainEgressIPs(alias.TargetDomain),
 		ACMEChallengeTarget: s.acmeChallengeTargetForDomain(alias.AliasDomain),
 		ExtraDKIMKeys:       s.extraDKIMKeys(alias.AliasDomain),
+		HTTPSRecordEnabled:  hasHTTPS,
+		HTTPSRecordValue:    httpsRec,
 	}
 	return PrescribeDomainAliasDNS(alias, s.paths.ServerHostname(), dkimName, dkimVal, sts, opts), nil
 }
@@ -257,6 +260,7 @@ func (s *Server) runAliasDNSCheck(ctx context.Context, alias directory.DomainAli
 	}
 	qctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	httpsRec, hasHTTPS := ComputeServerHTTPSRecord(s.dir, s.paths.ServerHostname())
 	opts := DomainCheckOptions{
 		MTASTSEnabled:       s.mtaSTSEnabled() && alias.MTASTSEnabled,
 		WKDEnabled:          alias.WKDEnabled,
@@ -265,6 +269,8 @@ func (s *Server) runAliasDNSCheck(ctx context.Context, alias directory.DomainAli
 		EgressIPs:           s.domainEgressIPs(alias.TargetDomain),
 		ACMEChallengeTarget: s.acmeChallengeTargetForDomain(alias.AliasDomain),
 		ExtraDKIMKeys:       s.extraDKIMKeys(alias.AliasDomain),
+		HTTPSRecordEnabled:  hasHTTPS,
+		ExpectedHTTPS:       httpsRec,
 	}
 	return checkDomainDNSWithOptions(qctx, s.resolver, alias.AliasDomain, s.paths.ServerHostname(), selector, opts), nil
 }

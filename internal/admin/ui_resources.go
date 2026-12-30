@@ -348,6 +348,7 @@ func (s *Server) addDomainDNSRecords(data map[string]any, domain string, domainS
 		if ks, ok := data["DKIMKeys"].([]directory.DKIMKeyInfo); ok {
 			extraKeys = ks
 		}
+		httpsRec, hasHTTPS := ComputeServerHTTPSRecord(s.dir, s.paths.ServerHostname())
 		opts := DomainDNSOptions{
 			MTASTSEnabled:       domainSTSEnabled,
 			WKDEnabled:          domainWKDEnabled,
@@ -361,6 +362,8 @@ func (s *Server) addDomainDNSRecords(data map[string]any, domain string, domainS
 			DMARCPolicy:         s.domainDMARCPolicyOptByName(domain),
 			SPFFlattener:        s.domainSPFFlattenerOptByName(domain),
 			WildcardSubdomainMX: s.wildcardSubdomainMXEnabled(domain),
+			HTTPSRecordEnabled:  hasHTTPS,
+			HTTPSRecordValue:    httpsRec,
 		}
 		data["DNSRecords"] = PrescribeDomainDNSWithOptions(domain, s.paths.ServerHostname(), dkimName, dkimValue, sts, opts)
 	}
