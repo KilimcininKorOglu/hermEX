@@ -172,6 +172,7 @@ func ensureRequiredMsgProps(props *mapi.PropertyValues, msg *oxcmail.Message) {
 func estimatePSTMessageSize(msg *oxcmail.Message) int32 {
 	var total int64
 	if msg != nil {
+		total += estimatePSTHeaderBytes(msg)
 		total += int64(len(readStringPropAny(msg.Props, mapi.PrBody)))
 		total += binaryPropLen(msg.Props, mapi.PrHTML)
 		total += binaryPropLen(msg.Props, mapi.PrRTFCompressed)
@@ -186,6 +187,25 @@ func estimatePSTMessageSize(msg *oxcmail.Message) int32 {
 		return math.MaxInt32
 	}
 	return int32(total)
+}
+
+func estimatePSTHeaderBytes(msg *oxcmail.Message) int64 {
+	// Baseline RFC 5322 / MIME framing headers (MIME-Version, Date, Importance, Sensitivity, Thread-Index, Content-Type).
+	total := int64(256)
+	for _, tag := range []mapi.PropTag{
+		mapi.PrSubject,
+		mapi.PrInternetMessageID,
+		mapi.PrSenderEmailAddress,
+		mapi.PrSentRepresentingEmailAddress,
+		mapi.PrDisplayTo,
+		mapi.PrDisplayCc,
+	} {
+		total += int64(len(readStringPropAny(msg.Props, tag)))
+	}
+	for _, r := range msg.Recipients {
+		total += int64(len(readStringPropAny(r, mapi.PrEmailAddress)) + len(readStringPropAny(r, mapi.PrDisplayName)))
+	}
+	return total
 }
 
 func binaryPropLen(props mapi.PropertyValues, tag mapi.PropTag) int64 {
