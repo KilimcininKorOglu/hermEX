@@ -13,9 +13,16 @@ from http.cookiejar import CookieJar
 from typing import Any
 
 
-def build_opener() -> urllib.request.OpenerDirector:
+def build_opener() -> tuple[urllib.request.OpenerDirector, CookieJar]:
     jar = CookieJar()
-    return urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+    return urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar)), jar
+
+
+def cookie_val(jar: CookieJar, name: str) -> str:
+    for c in jar:
+        if c.name == name:
+            return str(c.value)
+    return ""
 
 
 def req_json(
@@ -51,16 +58,18 @@ def main() -> int:
     domain_id = int(os.environ.get("HERMEX_DOMAIN_ID", "1"))
     domain_name = os.environ.get("HERMEX_DOMAIN", "hermesdns.com")
 
-    opener = build_opener()
+    opener, jar = build_opener()
     status, login = req_json(
         opener,
         "POST",
         f"{admin_url}/admin/login",
-        {"username": admin_user, "password": admin_pass},
+        {"login": admin_user, "password": admin_pass},
     )
     if status != 200:
         raise RuntimeError(f"admin login failed: {status} {login}")
-    csrf = str(login.get("csrf", ""))
+    csrf = cookie_val(jar, "hermex_admin_csrf")
+    if not csrf:
+        raise RuntimeError("missing hermex_admin_csrf cookie after login")
 
     # 1. Verify UI editor page loads with CSP-safe preview assets.
     ui_url = f"{admin_url}/admin/ui/branding/editor?scope=domain&id={domain_id}"
@@ -71,7 +80,8 @@ def main() -> int:
 
     # 2. Capture initial public branding.
     pub_url = f"{web_url}/api/v1/branding?domain={urllib.parse.quote(domain_name)}"
-    _, initial_pub = req_json(build_opener(), "GET", pub_url)
+    pub_op, _ = build_opener()
+    _, initial_pub = req_json(pub_op, "GET", pub_url)
     orig_app_name = str(initial_pub.get("app_name", ""))
 
     # 3. Reject unsafe CSS token.
@@ -107,7 +117,8 @@ def main() -> int:
     if st_draft != 200 or not draft_state.get("has_draft"):
         raise RuntimeError(f"draft save failed: {st_draft} {draft_state}")
 
-    _, before_pub = req_json(build_opener(), "GET", pub_url)
+    before_op, _ = build_opener()
+    _, before_pub = req_json(before_op, "GET", pub_url)
     if before_pub.get("app_name") == marker:
         raise RuntimeError("draft leaked into public /api/v1/branding")
 
@@ -121,7 +132,8 @@ def main() -> int:
     if st_pub != 200:
         raise RuntimeError(f"publish failed: {st_pub}")
 
-    _, after_pub = req_json(build_opener(), "GET", pub_url)
+    after_op, _ = build_opener()
+    _, after_pub = req_json(after_op, "GET", pub_url)
     if after_pub.get("app_name") != marker or after_pub.get("login_layout") != "centered":
         raise RuntimeError(f"published theme missing from public branding: {after_pub}")
 
@@ -136,7 +148,8 @@ def main() -> int:
     if rb_state.get("previous", {}).get("app_name") != marker:
         raise RuntimeError(f"rollback did not preserve previous snapshot: {rb_state}")
 
-    _, restored_pub = req_json(build_opener(), "GET", pub_url)
+    restored_op, _ = build_opener()
+    _, restored_pub = req_json(restored_op, "GET", pub_url)
     if orig_app_name and restored_pub.get("app_name") != orig_app_name:
         raise RuntimeError(f"rollback mismatch: got {restored_pub.get('app_name')}, want {orig_app_name}")
 
