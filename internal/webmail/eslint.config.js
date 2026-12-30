@@ -2,7 +2,7 @@ import js from '@eslint/js'
 import globals from 'globals'
 import tsParser from '@typescript-eslint/parser'
 import tsPlugin from '@typescript-eslint/eslint-plugin'
-import react from 'eslint-plugin-react'
+import reactX from 'eslint-plugin-react-x'
 import reactHooks from 'eslint-plugin-react-hooks'
 import reactRefresh from 'eslint-plugin-react-refresh'
 import { defineConfig, globalIgnores } from 'eslint/config'
@@ -28,13 +28,10 @@ export default defineConfig([
     },
     plugins: {
       '@typescript-eslint': tsPlugin,
-      react,
+      'react-x': reactX,
       'react-hooks': reactHooks,
       'react-refresh': reactRefresh,
     },
-    // Without this, eslint-plugin-react prints a "React version not specified"
-    // warning on every run, which hides a real one.
-    settings: { react: { version: 'detect' } },
     rules: {
       // TypeScript itself resolves identifiers (JSX runtime, lib types like
       // RequestInit), so the lexical no-undef rule only produces false positives.
@@ -57,9 +54,9 @@ export default defineConfig([
       // A component declared inside another component is a new component type on
       // every render, so React unmounts and remounts its whole subtree for any
       // state change. That loses the scroll position, the focus and any open
-      // menu. Only this one rule of eslint-plugin-react is enabled, because the
-      // recommended preset would flag many pre-existing patterns.
-      'react/no-unstable-nested-components': ['error', { allowAsProps: true }],
+      // menu. Only this one rule of eslint-plugin-react-x is enabled, because
+      // the recommended preset would flag many pre-existing patterns.
+      'react-x/no-nested-component-definitions': 'error',
     },
   },
   {
@@ -67,6 +64,19 @@ export default defineConfig([
     files: ['**/*.test.{ts,tsx}'],
     languageOptions: {
       globals: { ...globals.node, ...globals.browser },
+    },
+  },
+  {
+    // Service worker runs outside the app bundle with ServiceWorker globals.
+    files: ['public/sw.js'],
+    extends: [js.configs.recommended],
+    languageOptions: {
+      ecmaVersion: 'latest',
+      sourceType: 'script',
+      globals: { ...globals.serviceworker },
+    },
+    rules: {
+      'no-alert': 'error',
     },
   },
 ])

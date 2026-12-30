@@ -210,7 +210,7 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
       if (holes === 0 && !bare) return html
 
       const files = imageFilesFrom(data)
-      let sources: string[] = []
+      let sources: string[]
       try {
         sources = await Promise.all(files.map(readAsDataURL))
       } catch {
