@@ -9,6 +9,7 @@
 package gateway
 
 import (
+	"context"
 	"crypto/tls"
 	"fmt"
 	"net/http"
@@ -65,8 +66,26 @@ func Handler(routes []Route) (http.Handler, error) {
 				"No service is configured to answer this address.")
 			return
 		}
-		compiledRoutes[best].proxy.ServeHTTP(&strictCSPResponseWriter{ResponseWriter: w}, req)
+		compiledRoutes[best].proxy.ServeHTTP(&strictCSPResponseWriter{ResponseWriter: w}, markGatewayRequestID(w, req))
 	}), nil
+}
+
+type gatewayRequestIDKey struct{}
+
+func markGatewayRequestID(w http.ResponseWriter, req *http.Request) *http.Request {
+	if w.Header().Get("X-Request-Id") == "" {
+		return req
+	}
+	return req.WithContext(context.WithValue(req.Context(), gatewayRequestIDKey{}, true))
+}
+
+func dropProxiedRequestIDIfOwned(res *http.Response) {
+	if res == nil || res.Request == nil {
+		return
+	}
+	if owned, ok := res.Request.Context().Value(gatewayRequestIDKey{}).(bool); ok && owned {
+		res.Header.Del("X-Request-Id")
+	}
 }
 
 const internalStrictCSPHeader = "X-Hermex-Internal-Strict-CSP"
@@ -130,6 +149,7 @@ func compileProxyRoute(r Route, transport *http.Transport) (*httputil.ReversePro
 		FlushInterval: -1,
 		ModifyResponse: func(res *http.Response) error {
 			sanitizeProxiedSecurityHeaders(res.Header)
+			dropProxiedRequestIDIfOwned(res)
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, req *http.Request, _ error) {

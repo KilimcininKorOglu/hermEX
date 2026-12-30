@@ -77,6 +77,7 @@ func buildReverseProxy(u *url.URL, transport http.RoundTripper, router *cluster.
 		FlushInterval: -1,
 		ModifyResponse: func(res *http.Response) error {
 			sanitizeProxiedSecurityHeaders(res.Header)
+			dropProxiedRequestIDIfOwned(res)
 			recordGatewayUpstreamHealth(router, nodeID, res.StatusCode, res.Status)
 			return nil
 		},
@@ -282,7 +283,7 @@ func forwardToPod(w http.ResponseWriter, r *http.Request, targetNodeID int, targ
 	if outReq.Header.Get("X-Forwarded-Proto") == "" && r.TLS != nil {
 		outReq.Header.Set("X-Forwarded-Proto", "https")
 	}
-	rp.ServeHTTP(&strictCSPResponseWriter{ResponseWriter: w}, outReq)
+	rp.ServeHTTP(&strictCSPResponseWriter{ResponseWriter: w}, markGatewayRequestID(w, outReq))
 }
 
 func isSymmetricGlobalPath(lowerPath string) bool {

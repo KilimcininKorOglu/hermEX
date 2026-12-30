@@ -264,3 +264,33 @@ func TestGatewayPreservesClientHostHeader(t *testing.T) {
 		t.Fatalf("backend Host = %q (code=%d), want %q", gotHost, rec.Code, "mail.example.com")
 	}
 }
+
+// TestGatewayPreservesOwnedRequestIDWithoutCopy proves that when the gateway
+// already wrote X-Request-Id, ModifyResponse drops the backend copy before
+// ReverseProxy adds headers (so the gateway's id wins as a single header).
+// When the gateway did not write one, the backend's id is kept.
+func TestGatewayDeduplicatesRequestIDHeader(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Request-Id", "req-backend-99")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer backend.Close()
+
+	h, err := Handler([]Route{{Prefix: "/", Target: backend.URL}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	owned := httptest.NewRecorder()
+	owned.Header().Set("X-Request-Id", "req-gateway-1")
+	h.ServeHTTP(owned, httptest.NewRequest(http.MethodGet, "/", nil))
+	if got := owned.Header().Values("X-Request-Id"); len(got) != 1 || got[0] != "req-gateway-1" {
+		t.Fatalf("owned X-Request-Id values = %v, want [req-gateway-1]", got)
+	}
+
+	passthrough := httptest.NewRecorder()
+	h.ServeHTTP(passthrough, httptest.NewRequest(http.MethodGet, "/", nil))
+	if got := passthrough.Header().Values("X-Request-Id"); len(got) != 1 || got[0] != "req-backend-99" {
+		t.Fatalf("passthrough X-Request-Id values = %v, want [req-backend-99]", got)
+	}
+}
