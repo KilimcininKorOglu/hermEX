@@ -5,17 +5,19 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/libdns/libdns"
+	"github.com/miekg/dns"
 
 	"hermex/internal/directory"
 )
 
 // FullRecordProvider supports reading, replacing, appending, and deleting
-// multiple DNS record types (MX, TXT, CNAME, SRV, TLSA, A, AAAA).
+// multiple DNS record types (MX, TXT, CNAME, SRV, TLSA, HTTPS, A, AAAA).
 type FullRecordProvider interface {
 	Provider
 	libdns.RecordGetter
@@ -52,22 +54,23 @@ func BuildFull(cfg directory.ACMEDNSProvider) (FullRecordProvider, error) {
 }
 
 type normalizedRR struct {
-	Type     string
-	RelName  string
-	FQDN     string
-	TTL      int
-	Data     string
-	Priority uint16
-	Weight   uint16
-	Port     uint16
-	Target   string
-	IP       netip.Addr
-	Usage    uint8
-	Selector uint8
-	Matching uint8
-	CertHex  string
-	Text     string
-	Raw      libdns.Record
+	Type       string
+	RelName    string
+	FQDN       string
+	TTL        int
+	Data       string
+	Priority   uint16
+	Weight     uint16
+	Port       uint16
+	Target     string
+	IP         netip.Addr
+	Usage      uint8
+	Selector   uint8
+	Matching   uint8
+	CertHex    string
+	HTTPSValue string
+	Text       string
+	Raw        libdns.Record
 }
 
 func normalizeRR(rec libdns.Record, zone string, fallbackTTL time.Duration) (normalizedRR, error) {
@@ -106,6 +109,8 @@ func fillNormalizedRRFields(out *normalizedRR) error {
 		return fillSRVFields(out)
 	case "TLSA":
 		return fillTLSAFields(out)
+	case "HTTPS":
+		return fillHTTPSFields(out)
 	case "A", "AAAA":
 		return fillAddressFields(out)
 	default:
@@ -148,6 +153,89 @@ func fillTLSAFields(out *normalizedRR) error {
 	out.CertHex = certHex
 	out.Data = fmt.Sprintf("%d %d %d %s", usage, sel, matching, certHex)
 	return nil
+}
+
+func fillHTTPSFields(out *normalizedRR) error {
+	prio, target, params, err := parseHTTPSData(out.Data)
+	if err != nil {
+		return err
+	}
+	out.Priority = prio
+	out.Target = target
+	out.HTTPSValue = params
+	out.Data = formatHTTPSData(prio, target, params, false)
+	return nil
+}
+
+// CanonicalHTTPSData validates and normalizes an RFC 9460 HTTPS (type 65)
+// presentation value so parameter order and optional quoting compare equal.
+func CanonicalHTTPSData(raw string) (string, error) {
+	prio, target, params, err := parseHTTPSData(raw)
+	if err != nil {
+		return "", err
+	}
+	return formatHTTPSData(prio, target, params, false), nil
+}
+
+func parseHTTPSData(raw string) (uint16, string, string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return 0, "", "", errors.New("dns01: empty HTTPS data")
+	}
+	parsed, err := dns.NewRR("_ 300 IN HTTPS " + trimmed)
+	if err != nil {
+		return 0, "", "", fmt.Errorf("dns01: invalid HTTPS data %q: %w", raw, err)
+	}
+	rec, ok := parsed.(*dns.HTTPS)
+	if !ok {
+		return 0, "", "", fmt.Errorf("dns01: invalid HTTPS record %q", raw)
+	}
+	return rec.Priority, normalizeHTTPSTarget(rec.Target), formatHTTPSSvcParams(rec.Value), nil
+}
+
+func normalizeHTTPSTarget(raw string) string {
+	t := strings.TrimSpace(raw)
+	if t == "" || t == "." {
+		return "."
+	}
+	return normalizeTargetHost(t)
+}
+
+func formatHTTPSSvcParams(vals []dns.SVCBKeyValue) string {
+	if len(vals) == 0 {
+		return ""
+	}
+	sorted := slices.Clone(vals)
+	slices.SortFunc(sorted, func(a, b dns.SVCBKeyValue) int {
+		if a.Key() < b.Key() {
+			return -1
+		}
+		if a.Key() > b.Key() {
+			return 1
+		}
+		return 0
+	})
+	parts := make([]string, 0, len(sorted))
+	for i := range sorted {
+		kv := sorted[i]
+		if kv.Key() == dns.SVCB_NO_DEFAULT_ALPN {
+			parts = append(parts, kv.Key().String())
+			continue
+		}
+		parts = append(parts, kv.Key().String()+`="`+kv.String()+`"`)
+	}
+	return strings.Join(parts, " ")
+}
+
+func formatHTTPSData(prio uint16, target, params string, dotTarget bool) string {
+	t := normalizeHTTPSTarget(target)
+	if t != "." && dotTarget {
+		t += "."
+	}
+	if params == "" {
+		return fmt.Sprintf("%d %s", prio, t)
+	}
+	return fmt.Sprintf("%d %s %s", prio, t, params)
 }
 
 func fillAddressFields(out *normalizedRR) error {
@@ -339,6 +427,12 @@ func toConcreteLibdnsRecord(zone, name, rrType string, ttl int, data string, pro
 			return nil, err
 		}
 		return libdns.Address{Name: rel, TTL: dur, IP: addr.Unmap(), ProviderData: provData}, nil
+	case "HTTPS":
+		canon, err := CanonicalHTTPSData(data)
+		if err != nil {
+			return nil, err
+		}
+		return libdns.RR{Name: rel, TTL: dur, Type: "HTTPS", Data: canon}, nil
 	default:
 		return libdns.RR{Name: rel, TTL: dur, Type: typ, Data: normalizeOpaqueData(typ, data)}, nil
 	}
@@ -435,6 +529,8 @@ func formatProviderRecordValue(n normalizedRR, quoteTXT, dotTarget bool) string 
 		return fmt.Sprintf("%d %d %d %s", n.Priority, n.Weight, n.Port, maybeDot(n.Target, dotTarget))
 	case "TLSA":
 		return fmt.Sprintf("%d %d %d %s", n.Usage, n.Selector, n.Matching, n.CertHex)
+	case "HTTPS":
+		return formatHTTPSData(n.Priority, n.Target, n.HTTPSValue, dotTarget)
 	default:
 		return n.Data
 	}

@@ -310,6 +310,12 @@ func cfRecordMatchesTarget(item cfRecord, target normalizedRR) bool {
 	}
 	want := formatProviderRecordValue(target, false, false)
 	got := cfCanonicalData(item)
+	if target.Type == "HTTPS" {
+		if canon, err := CanonicalHTTPSData(got); err == nil {
+			got = canon
+		}
+		return got == want
+	}
 	return strings.EqualFold(strings.TrimSpace(got), strings.TrimSpace(want))
 }
 
@@ -340,6 +346,12 @@ func buildCFPayload(n normalizedRR) cfRecord {
 			"matching_type": n.Matching,
 			"certificate":   n.CertHex,
 		}
+	case "HTTPS":
+		rec.Data = map[string]any{
+			"priority": n.Priority,
+			"target":   n.Target,
+			"value":    n.HTTPSValue,
+		}
 	}
 	return rec
 }
@@ -361,6 +373,8 @@ func cfCanonicalData(item cfRecord) string {
 		return cfSRVDataString(item)
 	case "TLSA":
 		return cfTLSADataString(item)
+	case "HTTPS":
+		return cfHTTPSDataString(item)
 	case "TXT":
 		return unquoteJoinedTXT(item.Content)
 	default:
@@ -390,6 +404,17 @@ func cfTLSADataString(item cfRecord) string {
 		cfDataString(item.Data["matching_type"]),
 		strings.ToLower(strings.TrimSpace(cfDataString(item.Data["certificate"]))),
 	)
+}
+
+func cfHTTPSDataString(item cfRecord) string {
+	if len(item.Data) == 0 {
+		return strings.TrimSpace(item.Content)
+	}
+	raw := fmt.Sprintf("%s %s", cfDataString(item.Data["priority"]), normalizeHTTPSTarget(cfDataString(item.Data["target"])))
+	if val := strings.TrimSpace(cfDataString(item.Data["value"])); val != "" {
+		raw += " " + val
+	}
+	return raw
 }
 
 func cfDataString(v any) string {

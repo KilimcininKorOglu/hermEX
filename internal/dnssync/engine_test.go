@@ -143,3 +143,50 @@ func TestReconcileInSyncSecondPass(t *testing.T) {
 		t.Fatalf("second pass unexpected: %+v err=%v", second, err)
 	}
 }
+
+func TestReconcileHTTPSRecordCanonicalEqualityAndValidation(t *testing.T) {
+	prov := &fakeFullProvider{}
+	req := SyncRequest{
+		Domain:   "example.com",
+		Zone:     "example.com",
+		Provider: prov,
+		Groups:   []string{directory.DNSSyncGroupAutodiscover},
+		Desired: []DesiredRecord{
+			{Label: "HTTPS / ECH", Name: "mail.example.com", Type: "HTTPS", Value: `1 . alpn="h3,h2" ech="ZWNoLXRlc3QtY29uZmln"`},
+		},
+	}
+	assertHTTPSFirstApply(t, req)
+	prov.records = []libdns.Record{
+		libdns.RR{Name: "mail", TTL: 300 * time.Second, Type: "HTTPS", Data: `1 . ech=ZWNoLXRlc3QtY29uZmln alpn=h3,h2`},
+	}
+	assertHTTPSCanonicalInSync(t, req)
+	assertMalformedHTTPSRejected(t, req)
+}
+
+func assertHTTPSFirstApply(t *testing.T, req SyncRequest) {
+	t.Helper()
+	first, err := Reconcile(context.Background(), req)
+	if err != nil || first.Status != directory.DNSSyncStatusRepaired || first.AppliedCount != 1 {
+		t.Fatalf("first HTTPS apply unexpected: %+v err=%v", first, err)
+	}
+}
+
+func assertHTTPSCanonicalInSync(t *testing.T, req SyncRequest) {
+	t.Helper()
+	second, err := Reconcile(context.Background(), req)
+	if err != nil || second.Status != directory.DNSSyncStatusInSync || second.InSyncCount != 1 || second.DriftCount != 0 {
+		t.Fatalf("second HTTPS pass should treat unquoted reordered params as in_sync: %+v err=%v", second, err)
+	}
+}
+
+func assertMalformedHTTPSRejected(t *testing.T, req SyncRequest) {
+	t.Helper()
+	badReq := req
+	badReq.Desired = []DesiredRecord{
+		{Label: "HTTPS / ECH", Name: "mail.example.com", Type: "HTTPS", Value: `not-a-priority . alpn="h3"`},
+	}
+	badPlan, err := Reconcile(context.Background(), badReq)
+	if err != nil || badPlan.ErrorCount != 1 || len(badPlan.Diffs) != 1 || badPlan.Diffs[0].Action != ActionError {
+		t.Fatalf("malformed HTTPS value should fail with ActionError: %+v err=%v", badPlan, err)
+	}
+}

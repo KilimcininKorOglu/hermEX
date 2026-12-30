@@ -10,6 +10,7 @@ import (
 	"github.com/libdns/libdns"
 
 	"hermex/internal/directory"
+	"hermex/internal/tlscert/dns01"
 )
 
 var exactLabelGroups = map[string]string{
@@ -84,7 +85,7 @@ func relativeDNSName(fqdn, zone string) string {
 
 func supportedSyncType(rrType string) bool {
 	switch strings.ToUpper(strings.TrimSpace(rrType)) {
-	case "MX", "TXT", "CNAME", "SRV", "TLSA", "A", "AAAA":
+	case "MX", "TXT", "CNAME", "SRV", "TLSA", "HTTPS", "A", "AAAA":
 		return true
 	default:
 		return false
@@ -103,6 +104,8 @@ func canonicalRecordValue(rrType, value string) string {
 		return canonicalSRVValue(v)
 	case "TLSA":
 		return canonicalTLSAValue(v)
+	case "HTTPS":
+		return canonicalHTTPSValue(v)
 	case "A", "AAAA":
 		return canonicalIPValue(v)
 	case "TXT":
@@ -134,6 +137,13 @@ func canonicalTLSAValue(v string) string {
 		return strings.ToLower(v)
 	}
 	return parts[0] + " " + parts[1] + " " + parts[2] + " " + strings.ToLower(strings.Join(parts[3:], ""))
+}
+
+func canonicalHTTPSValue(v string) string {
+	if canon, err := dns01.CanonicalHTTPSData(v); err == nil {
+		return canon
+	}
+	return strings.TrimSpace(v)
 }
 
 func canonicalIPValue(v string) string {
@@ -218,6 +228,12 @@ func desiredToLibdnsRecord(zone string, rec DesiredRecord, ttlSec int) (libdns.R
 		return libdns.Address{Name: rel, TTL: ttl, IP: addr.Unmap()}, nil
 	case "TLSA":
 		return libdns.RR{Name: rel, TTL: ttl, Type: "TLSA", Data: canonicalTLSAValue(rec.Value)}, nil
+	case "HTTPS":
+		canon, err := dns01.CanonicalHTTPSData(rec.Value)
+		if err != nil {
+			return nil, err
+		}
+		return libdns.RR{Name: rel, TTL: ttl, Type: "HTTPS", Data: canon}, nil
 	default:
 		return nil, fmt.Errorf("dnssync: unsupported record type %q", rec.Type)
 	}

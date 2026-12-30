@@ -197,6 +197,8 @@ func miekgRRToLibdns(zone string, rr dns.RR) (libdns.Record, bool) {
 		return libdns.SRV{Service: svc, Transport: proto, Name: owner, TTL: ttl, Priority: v.Priority, Weight: v.Weight, Port: v.Port, Target: normalizeTargetHost(v.Target)}, true
 	case *dns.TLSA:
 		return libdns.RR{Name: rel, TTL: ttl, Type: "TLSA", Data: fmt.Sprintf("%d %d %d %s", v.Usage, v.Selector, v.MatchingType, strings.ToLower(v.Certificate))}, true
+	case *dns.HTTPS:
+		return libdns.RR{Name: rel, TTL: ttl, Type: "HTTPS", Data: formatHTTPSData(v.Priority, v.Target, formatHTTPSSvcParams(v.Value), false)}, true
 	case *dns.A:
 		return libdnsIPRecord(rel, ttl, v.A), true
 	case *dns.AAAA:
@@ -335,6 +337,8 @@ func normalizedToMiekgRR(n normalizedRR) (dns.RR, error) {
 		return &dns.SRV{Hdr: hdr, Priority: n.Priority, Weight: n.Weight, Port: n.Port, Target: dns.Fqdn(n.Target)}, nil
 	case "TLSA":
 		return buildTLSARecord(hdr, n)
+	case "HTTPS":
+		return buildHTTPSRecord(hdr, n)
 	case "A":
 		hdr.Rrtype = dns.TypeA
 		return &dns.A{Hdr: hdr, A: net.ParseIP(n.IP.String())}, nil
@@ -358,4 +362,13 @@ func buildTLSARecord(hdr dns.RR_Header, n normalizedRR) (dns.RR, error) {
 		MatchingType: n.Matching,
 		Certificate:  n.CertHex,
 	}, nil
+}
+
+func buildHTTPSRecord(hdr dns.RR_Header, n normalizedRR) (dns.RR, error) {
+	raw := formatHTTPSData(n.Priority, n.Target, n.HTTPSValue, true)
+	parsed, err := dns.NewRR(fmt.Sprintf("%s %d IN HTTPS %s", hdr.Name, hdr.Ttl, raw))
+	if err != nil {
+		return nil, fmt.Errorf("dns01: invalid HTTPS record %q: %w", raw, err)
+	}
+	return parsed, nil
 }

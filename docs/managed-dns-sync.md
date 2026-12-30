@@ -9,16 +9,16 @@ Managed DNS Sync extends the shared DNS provider registry (`acme_dns_providers`)
 
 ## Supported Providers
 
-| Provider                   | Record Read              | Record Write (`MX`, `TXT`, `CNAME`, `SRV`, `A`, `AAAA`) | `TLSA`     | Notes                                                                     |
-|----------------------------|--------------------------|---------------------------------------------------------|------------|---------------------------------------------------------------------------|
-| `cloudflare`               | Paginated zone listing   | Yes (`proxied: false` forced for mail hosts)            | Yes        | Uses `data` objects for `SRV` and `TLSA`                                  |
-| `route53`                  | Paginated RRset listing  | Yes (XML `UPSERT`)                                      | Yes        | Splits TXT values above 255 bytes per RFC 1035                            |
-| `hetzner` (Cloud / Legacy) | Full zone read           | Yes                                                     | Cloud only | Supports both `api.hetzner.cloud/v1` and legacy API                       |
-| `powerdns`                 | Full zone RRsets         | Yes (`PATCH` `REPLACE`)                                 | Yes        | Splits TXT values above 255 bytes                                         |
-| `digitalocean`             | Paginated domain records | Yes                                                     | No         | Rejects `TLSA` writes with an explicit error                              |
-| `rfc2136`                  | AXFR + targeted lookup   | Yes (TSIG supported)                                    | Yes        | Uses authoritative lookup when AXFR is disabled                           |
-| `webhook`                  | `action: "list"`         | Yes (`action: "set"`)                                   | Yes        | Signed with `X-Hermex-Signature-256` HMAC-SHA256                          |
-| `acmedns`                  | No                       | No                                                      | No         | Rejected explicitly because `acme-dns` only manages `_acme-challenge` TXT |
+| Provider                   | Record Read              | Record Write (`MX`, `TXT`, `CNAME`, `SRV`, `A`, `AAAA`) | `TLSA` / `HTTPS` | Notes                                                                            |
+|----------------------------|--------------------------|---------------------------------------------------------|------------------|----------------------------------------------------------------------------------|
+| `cloudflare`               | Paginated zone listing   | Yes (`proxied: false` forced for mail hosts)            | Yes              | Uses `data` objects for `SRV`, `TLSA`, and `HTTPS` (`priority`/`target`/`value`) |
+| `route53`                  | Paginated RRset listing  | Yes (XML `UPSERT`)                                      | Yes              | Splits TXT values above 255 bytes per RFC 1035                                   |
+| `hetzner` (Cloud / Legacy) | Full zone read           | Yes                                                     | Cloud only       | Supports both `api.hetzner.cloud/v1` and legacy API; legacy rejects `HTTPS`      |
+| `powerdns`                 | Full zone RRsets         | Yes (`PATCH` `REPLACE`)                                 | Yes              | Splits TXT values above 255 bytes                                                |
+| `digitalocean`             | Paginated domain records | Yes                                                     | No               | Rejects `TLSA` and `HTTPS` writes with an explicit error                         |
+| `rfc2136`                  | AXFR + targeted lookup   | Yes (TSIG supported)                                    | Yes              | Uses authoritative lookup when AXFR is disabled                                  |
+| `webhook`                  | `action: "list"`         | Yes (`action: "set"`)                                   | Yes              | Signed with `X-Hermex-Signature-256` HMAC-SHA256                                 |
+| `acmedns`                  | No                       | No                                                      | No               | Rejected explicitly because `acme-dns` only manages `_acme-challenge` TXT        |
 
 ## Safety Guarantees
 

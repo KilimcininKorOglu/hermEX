@@ -340,6 +340,9 @@ func (p *hetznerProvider) deleteLegacyMatchingKey(ctx context.Context, zone stri
 }
 
 func (p *hetznerProvider) createLegacyRecord(ctx context.Context, zid, zone string, n normalizedRR) (libdns.Record, error) {
+	if n.Type == "HTTPS" {
+		return nil, fmt.Errorf("dns01: hetzner legacy API does not support HTTPS records")
+	}
 	payload := hetznerLegacyRecord{
 		ZoneID: zid,
 		Type:   n.Type,

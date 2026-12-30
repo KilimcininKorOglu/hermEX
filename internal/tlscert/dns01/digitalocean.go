@@ -241,8 +241,8 @@ func doProviderDataID(r libdns.Record) (int64, bool) {
 }
 
 func buildDOPayload(n normalizedRR) (doRecord, error) {
-	if n.Type == "TLSA" {
-		return doRecord{}, fmt.Errorf("dns01: digitalocean API does not support TLSA records")
+	if n.Type == "TLSA" || n.Type == "HTTPS" {
+		return doRecord{}, fmt.Errorf("dns01: digitalocean API does not support %s records", n.Type)
 	}
 	rec := doRecord{Type: n.Type, Name: n.RelName, TTL: n.TTL}
 	switch n.Type {

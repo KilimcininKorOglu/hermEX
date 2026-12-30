@@ -9,16 +9,16 @@ Otomatik DNS Sync, ACME DNS-01 ve zamanlanmış DKIM rotasyonunun kullandığı 
 
 ## Desteklenen Sağlayıcılar
 
-| Sağlayıcı                  | Kayıt Okuma           | Kayıt Yazma (`MX`, `TXT`, `CNAME`, `SRV`, `A`, `AAAA`) | `TLSA`       | Notlar                                                    |
-|----------------------------|-----------------------|--------------------------------------------------------|--------------|-----------------------------------------------------------|
-| `cloudflare`               | Sayfalı zone listesi  | Evet (`proxied: false` zorunlu)                        | Evet         | `SRV` ve `TLSA` için `data` nesnesi kullanır              |
-| `route53`                  | Sayfalı RRset listesi | Evet (XML `UPSERT`)                                    | Evet         | 255 byte üstü TXT değerlerini RFC 1035 uyumlu böler       |
-| `hetzner` (Cloud / Legacy) | Tam zone okuma        | Evet                                                   | Yalnız Cloud | Hem `api.hetzner.cloud/v1` hem eski API desteklenir       |
-| `powerdns`                 | Tam zone RRset        | Evet (`PATCH` `REPLACE`)                               | Evet         | 255 byte üstü TXT değerlerini böler                       |
-| `digitalocean`             | Sayfalı kayıt listesi | Evet                                                   | Hayır        | `TLSA` yazımını açık hata ile reddeder                    |
-| `rfc2136`                  | AXFR ve hedefli sorgu | Evet (TSIG destekli)                                   | Evet         | AXFR kapalıysa authoritative sorgu kullanır               |
-| `webhook`                  | `action: "list"`      | Evet (`action: "set"`)                                 | Evet         | `X-Hermex-Signature-256` HMAC-SHA256 imzalı               |
-| `acmedns`                  | Hayır                 | Hayır                                                  | Hayır        | Yalnız `_acme-challenge` TXT desteklediği için reddedilir |
+| Sağlayıcı                  | Kayıt Okuma           | Kayıt Yazma (`MX`, `TXT`, `CNAME`, `SRV`, `A`, `AAAA`) | `TLSA` / `HTTPS` | Notlar                                                                              |
+|----------------------------|-----------------------|--------------------------------------------------------|------------------|-------------------------------------------------------------------------------------|
+| `cloudflare`               | Sayfalı zone listesi  | Evet (`proxied: false` zorunlu)                        | Evet             | `SRV`, `TLSA` ve `HTTPS` (`priority`/`target`/`value`) için `data` nesnesi kullanır |
+| `route53`                  | Sayfalı RRset listesi | Evet (XML `UPSERT`)                                    | Evet             | 255 byte üstü TXT değerlerini RFC 1035 uyumlu böler                                 |
+| `hetzner` (Cloud / Legacy) | Tam zone okuma        | Evet                                                   | Yalnız Cloud     | Hem `api.hetzner.cloud/v1` hem eski API desteklenir; eski API `HTTPS` reddeder      |
+| `powerdns`                 | Tam zone RRset        | Evet (`PATCH` `REPLACE`)                               | Evet             | 255 byte üstü TXT değerlerini böler                                                 |
+| `digitalocean`             | Sayfalı kayıt listesi | Evet                                                   | Hayır            | `TLSA` ve `HTTPS` yazımını açık hata ile reddeder                                   |
+| `rfc2136`                  | AXFR ve hedefli sorgu | Evet (TSIG destekli)                                   | Evet             | AXFR kapalıysa authoritative sorgu kullanır                                         |
+| `webhook`                  | `action: "list"`      | Evet (`action: "set"`)                                 | Evet             | `X-Hermex-Signature-256` HMAC-SHA256 imzalı                                         |
+| `acmedns`                  | Hayır                 | Hayır                                                  | Hayır            | Yalnız `_acme-challenge` TXT desteklediği için reddedilir                           |
 
 ## Güvenlik Korumaları
 

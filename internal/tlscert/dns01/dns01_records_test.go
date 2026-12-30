@@ -565,3 +565,317 @@ func applyMockRFC2136Update(r *dns.Msg, store map[string][]dns.RR) {
 		store[key] = append(store[key], dns.Copy(rr))
 	}
 }
+
+const sampleHTTPSB64 = "ZWNoLXRlc3QtY29uZmln"
+const sampleHTTPSCanonical = `1 . alpn="h3,h2" ech="` + sampleHTTPSB64 + `"`
+const sampleHTTPSReordered = `1 . ech="` + sampleHTTPSB64 + `" alpn="h3,h2"`
+
+func TestHTTPSRecordsAcrossProvidersAndValidation(t *testing.T) {
+	testCloudflareHTTPS(t)
+	testPowerDNSHTTPS(t)
+	testHetznerCloudHTTPS(t)
+	testRoute53HTTPS(t)
+	testWebhookHTTPS(t)
+	testUnsupportedHTTPSProviders(t)
+	testRFC2136HTTPS(t)
+	testMalformedHTTPSRejected(t)
+}
+
+func testCloudflareHTTPS(t *testing.T) {
+	t.Helper()
+	mu := &sync.Mutex{}
+	records := map[string]cfRecord{}
+	nextID := 1
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handleFullMockCloudflare(t, w, r, mu, records, &nextID)
+	}))
+	defer srv.Close()
+
+	fp, err := BuildFull(directory.ACMEDNSProvider{
+		Provider:    directory.ACMEDNSProviderCloudflare,
+		Config:      map[string]string{"endpoint": srv.URL, "allow_internal": "true"},
+		Credentials: map[string]string{"api_token": "cf-tok"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := []libdns.Record{libdns.RR{Name: "mail", TTL: 300 * time.Second, Type: "HTTPS", Data: sampleHTTPSReordered}}
+	if _, err := fp.SetRecords(context.Background(), "example.com", in); err != nil {
+		t.Fatalf("cf HTTPS SetRecords failed: %v", err)
+	}
+	assertCFHTTPSPayload(t, records)
+	got, err := fp.GetRecords(context.Background(), "example.com")
+	if err != nil || len(got) != 1 || got[0].RR().Data != sampleHTTPSCanonical {
+		t.Fatalf("cf HTTPS GetRecords unexpected: %+v err=%v", got, err)
+	}
+	mu.Lock()
+	for id, rec := range records {
+		rec.Data["value"] = "ech=" + sampleHTTPSB64 + " alpn=h3,h2"
+		records[id] = rec
+	}
+	mu.Unlock()
+	if _, err := fp.DeleteRecords(context.Background(), "example.com", in); err != nil {
+		t.Fatalf("cf HTTPS DeleteRecords failed: %v", err)
+	}
+	mu.Lock()
+	rem := len(records)
+	mu.Unlock()
+	if rem != 0 {
+		t.Fatalf("expected cf HTTPS delete to match unquoted reordered value, remaining=%d", rem)
+	}
+}
+
+func assertCFHTTPSPayload(t *testing.T, records map[string]cfRecord) {
+	t.Helper()
+	if len(records) != 1 {
+		t.Fatalf("expected 1 cf record, got %d", len(records))
+	}
+	for _, rec := range records {
+		if rec.Proxied != nil {
+			t.Fatalf("expected proxied omitted for HTTPS record, got %v", *rec.Proxied)
+		}
+		wantVal := `alpn="h3,h2" ech="` + sampleHTTPSB64 + `"`
+		if rec.Data["priority"] != float64(1) || rec.Data["target"] != "." || rec.Data["value"] != wantVal {
+			t.Fatalf("unexpected cf HTTPS data payload: %+v", rec.Data)
+		}
+	}
+}
+
+func testPowerDNSHTTPS(t *testing.T) {
+	t.Helper()
+	mu := &sync.Mutex{}
+	sets := map[string]pdnsRRSet{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handleMockPowerDNS(t, w, r, mu, sets)
+	}))
+	defer srv.Close()
+	fp, err := BuildFull(directory.ACMEDNSProvider{
+		Provider:    directory.ACMEDNSProviderPowerDNS,
+		Config:      map[string]string{"server_url": srv.URL, "allow_internal": "true"},
+		Credentials: map[string]string{"api_key": "k"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertHTTPSRoundTrip(t, fp, "powerdns")
+}
+
+func handleMockPowerDNS(t *testing.T, w http.ResponseWriter, r *http.Request, mu *sync.Mutex, sets map[string]pdnsRRSet) {
+	t.Helper()
+	mu.Lock()
+	defer mu.Unlock()
+	if r.Method == http.MethodGet {
+		var list []pdnsRRSet
+		for _, s := range sets {
+			list = append(list, s)
+		}
+		mustWriteJSONTest(t, w, map[string]any{"rrsets": list})
+		return
+	}
+	var body struct {
+		RRSets []pdnsRRSet `json:"rrsets"`
+	}
+	mustDecodeJSONTest(t, r.Body, &body)
+	for _, s := range body.RRSets {
+		k := s.Type + "|" + strings.ToLower(s.Name)
+		if s.ChangeType == "DELETE" {
+			delete(sets, k)
+		} else {
+			sets[k] = s
+		}
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func testHetznerCloudHTTPS(t *testing.T) {
+	t.Helper()
+	mu := &sync.Mutex{}
+	sets := map[string]hetznerCloudRRSet{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handleFullMockHetznerCloud(t, w, r, mu, sets)
+	}))
+	defer srv.Close()
+	fp, err := BuildFull(directory.ACMEDNSProvider{
+		Provider:    directory.ACMEDNSProviderHetzner,
+		Config:      map[string]string{"endpoint": srv.URL, "mode": "cloud", "allow_internal": "true"},
+		Credentials: map[string]string{"api_token": "tok"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertHTTPSRoundTrip(t, fp, "hetzner-cloud")
+}
+
+func handleFullMockHetznerCloud(t *testing.T, w http.ResponseWriter, r *http.Request, mu *sync.Mutex, sets map[string]hetznerCloudRRSet) {
+	t.Helper()
+	mu.Lock()
+	defer mu.Unlock()
+	if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/rrsets") {
+		var list []hetznerCloudRRSet
+		for _, s := range sets {
+			list = append(list, s)
+		}
+		mustWriteJSONTest(t, w, map[string]any{"rrsets": list})
+		return
+	}
+	if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/rrsets") {
+		var s hetznerCloudRRSet
+		mustDecodeJSONTest(t, r.Body, &s)
+		sets[s.Type+"|"+s.Name] = s
+		mustWriteJSONTest(t, w, map[string]any{"rrset": s})
+		return
+	}
+	http.NotFound(w, r)
+}
+
+func testRoute53HTTPS(t *testing.T) {
+	t.Helper()
+	mu := &sync.Mutex{}
+	sets := map[string]r53RRSet{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handleFullMockRoute53(t, w, r, mu, sets)
+	}))
+	defer srv.Close()
+	fp, err := BuildFull(directory.ACMEDNSProvider{
+		Provider:    directory.ACMEDNSProviderRoute53,
+		Config:      map[string]string{"endpoint": srv.URL, "allow_internal": "true"},
+		Credentials: map[string]string{"access_key_id": "AK", "secret_access_key": "SK"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertHTTPSRoundTrip(t, fp, "route53")
+}
+
+func testWebhookHTTPS(t *testing.T) {
+	t.Helper()
+	mu := &sync.Mutex{}
+	recs := map[string]webhookRecordItem{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handleMockWebhook(t, w, r, mu, recs)
+	}))
+	defer srv.Close()
+	fp, err := BuildFull(directory.ACMEDNSProvider{
+		Provider:    directory.ACMEDNSProviderWebhook,
+		Config:      map[string]string{"endpoint": srv.URL, "allow_internal": "true"},
+		Credentials: map[string]string{"hmac_secret": "s"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertHTTPSRoundTrip(t, fp, "webhook")
+}
+
+func handleMockWebhook(t *testing.T, w http.ResponseWriter, r *http.Request, mu *sync.Mutex, recs map[string]webhookRecordItem) {
+	t.Helper()
+	mu.Lock()
+	defer mu.Unlock()
+	var pl webhookPayload
+	mustDecodeJSONTest(t, r.Body, &pl)
+	switch pl.Action {
+	case "list":
+		var list []webhookRecordItem
+		for _, item := range recs {
+			list = append(list, item)
+		}
+		mustWriteJSONTest(t, w, map[string]any{"records": list})
+	case "set":
+		for _, item := range pl.Records {
+			recs[item.Type+"|"+item.Name] = item
+		}
+		mustWriteJSONTest(t, w, map[string]any{"ok": true})
+	default:
+		mustWriteJSONTest(t, w, map[string]any{"ok": true})
+	}
+}
+
+func assertHTTPSRoundTrip(t *testing.T, fp FullRecordProvider, name string) {
+	t.Helper()
+	in := []libdns.Record{libdns.RR{Name: "mail", TTL: 300 * time.Second, Type: "HTTPS", Data: sampleHTTPSReordered}}
+	if _, err := fp.SetRecords(context.Background(), "example.com", in); err != nil {
+		t.Fatalf("%s HTTPS SetRecords failed: %v", name, err)
+	}
+	got, err := fp.GetRecords(context.Background(), "example.com")
+	if err != nil || len(got) != 1 || got[0].RR().Data != sampleHTTPSCanonical {
+		t.Fatalf("%s HTTPS GetRecords unexpected: %+v err=%v", name, got, err)
+	}
+}
+
+func testUnsupportedHTTPSProviders(t *testing.T) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/zones" {
+			mustWriteJSONTest(t, w, map[string]any{"zones": []map[string]string{{"id": "hz1", "name": "example.com"}}})
+			return
+		}
+		mustWriteJSONTest(t, w, map[string]any{"records": []any{}, "domain_records": []any{}})
+	}))
+	defer srv.Close()
+	rec := []libdns.Record{libdns.RR{Name: "mail", Type: "HTTPS", TTL: 300 * time.Second, Data: sampleHTTPSCanonical}}
+
+	doProv, err := BuildFull(directory.ACMEDNSProvider{
+		Provider:    directory.ACMEDNSProviderDigitalOcean,
+		Config:      map[string]string{"endpoint": srv.URL, "allow_internal": "true"},
+		Credentials: map[string]string{"api_token": "tok"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := doProv.SetRecords(context.Background(), "example.com", rec); err == nil || !strings.Contains(err.Error(), "HTTPS") {
+		t.Fatalf("expected digitalocean HTTPS rejection, got %v", err)
+	}
+
+	hlProv, err := BuildFull(directory.ACMEDNSProvider{
+		Provider:    directory.ACMEDNSProviderHetzner,
+		Config:      map[string]string{"endpoint": srv.URL, "mode": "legacy", "allow_internal": "true"},
+		Credentials: map[string]string{"api_token": "tok"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hlProv.SetRecords(context.Background(), "example.com", rec); err == nil || !strings.Contains(err.Error(), "HTTPS") {
+		t.Fatalf("expected hetzner legacy HTTPS rejection, got %v", err)
+	}
+}
+
+func testRFC2136HTTPS(t *testing.T) {
+	t.Helper()
+	mu := &sync.Mutex{}
+	store := map[string][]dns.RR{}
+	pc := startMockRFC2136Server(t, mu, store)
+	defer func() {
+		if err := pc.Shutdown(); err != nil {
+			t.Logf("shutdown dns mock: %v", err)
+		}
+	}()
+	fp, err := BuildFull(directory.ACMEDNSProvider{
+		Provider: directory.ACMEDNSProviderRFC2136,
+		Config:   map[string]string{"server": pc.PacketConn.LocalAddr().String(), "protocol": "udp"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := []libdns.Record{libdns.RR{Name: "mail", TTL: 300 * time.Second, Type: "HTTPS", Data: sampleHTTPSReordered}}
+	if _, err := fp.SetRecords(context.Background(), "example.com", in); err != nil {
+		t.Fatalf("rfc2136 HTTPS SetRecords failed: %v", err)
+	}
+	tg, ok := fp.(TargetedRecordGetter)
+	if !ok {
+		t.Fatal("expected TargetedRecordGetter")
+	}
+	got, err := tg.GetRecordsForNames(context.Background(), "example.com", []RecordQuery{{Name: "mail.example.com", Type: "HTTPS"}})
+	if err != nil || len(got) != 1 || got[0].RR().Data != sampleHTTPSCanonical {
+		t.Fatalf("rfc2136 HTTPS query unexpected: %+v err=%v", got, err)
+	}
+}
+
+func testMalformedHTTPSRejected(t *testing.T) {
+	t.Helper()
+	badValues := []string{"", "1", `bad . alpn="h3"`, `1 . ech="***not-base64***"`}
+	for _, raw := range badValues {
+		rec := libdns.RR{Name: "mail", Type: "HTTPS", TTL: 300 * time.Second, Data: raw}
+		if _, err := normalizeRR(rec, "example.com", defaultHTTPTTL); err == nil {
+			t.Fatalf("expected malformed HTTPS value %q to be rejected", raw)
+		}
+	}
+}
