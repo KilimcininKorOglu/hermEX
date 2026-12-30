@@ -2,7 +2,7 @@ import js from '@eslint/js';
 import globals from 'globals';
 import tsParser from '@typescript-eslint/parser';
 import tsPlugin from '@typescript-eslint/eslint-plugin';
-import react from 'eslint-plugin-react';
+import reactX from 'eslint-plugin-react-x';
 import reactHooks from 'eslint-plugin-react-hooks';
 
 export default [
@@ -23,10 +23,9 @@ export default [
     },
     plugins: {
       '@typescript-eslint': tsPlugin,
-      react,
+      'react-x': reactX,
       'react-hooks': reactHooks,
     },
-    settings: { react: { version: 'detect' } },
     rules: {
       ...js.configs.recommended.rules,
       'no-undef': 'off',
@@ -41,7 +40,7 @@ export default [
       ],
       'react-hooks/rules-of-hooks': 'error',
       'no-alert': 'error',
-      'react/no-unstable-nested-components': ['error', { allowAsProps: true }],
+      'react-x/no-nested-component-definitions': 'error',
     },
   },
 ];
