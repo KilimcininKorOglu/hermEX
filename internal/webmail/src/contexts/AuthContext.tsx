@@ -143,6 +143,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [applyMe, refresh])
 
+  const hydrateLoginIdentity = useCallback(async (email: string) => {
+    try {
+      const me = await api.me()
+      if (me?.authenticated && me.email) {
+        applyMe(me)
+        return
+      }
+    } catch {
+      // Fall back to the submitted email when profile hydration fails.
+    }
+    setUser({ email })
+    setIsAuthenticated(true)
+  }, [applyMe])
+
   const login = useCallback(async (email: string, password: string): Promise<boolean> => {
     setLoading(true)
     setError(null)
@@ -168,20 +182,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setIsAuthenticated(true)
         return true
       }
-      // Pull the full identity + presentation prefs so the onboarding gate and
-      // chosen timezone are known immediately after login.
-      try {
-        const me = await api.me()
-        if (me?.authenticated && me.email) {
-          applyMe(me)
-        } else {
-          setUser({ email })
-          setIsAuthenticated(true)
-        }
-      } catch {
-        setUser({ email })
-        setIsAuthenticated(true)
-      }
+      await hydrateLoginIdentity(email)
       return true
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Login failed')
@@ -189,7 +190,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setLoading(false)
     }
-  }, [applyMe])
+  }, [hydrateLoginIdentity])
 
   const loginWithPasskey = useCallback(async (): Promise<boolean> => {
     setLoading(true)

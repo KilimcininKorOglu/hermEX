@@ -841,18 +841,29 @@ function useDraftSaving(content: MessageContent, recipients: Recipients, sender:
 
   // store saves the draft and returns the id the server answered with. A draft
   // reopened from the Drafts folder is known only to the content state.
+function buildDraftPayload(
+  id: string | undefined,
+  content: MessageContent,
+  lists: Recipients["lists"],
+  senderEmail: string,
+  sensitivityLabelId: string,
+) {
+  return {
+    id: id ?? content.draftId ?? undefined,
+    to: lists.to.map((r) => r.email),
+    cc: lists.cc.map((r) => r.email),
+    bcc: lists.bcc.map((r) => r.email),
+    subject: content.subject,
+    body: content.body,
+    from: senderEmail,
+    sensitivityLabelId: sensitivityLabelId || undefined,
+  }
+}
+
   const store = async (id: string | undefined): Promise<string | undefined> => {
-    const { to, cc, bcc } = recipients.lists
-    const res = await api.saveDraft({
-      id: id ?? content.draftId ?? undefined,
-      to: to.map((r) => r.email),
-      cc: cc.map((r) => r.email),
-      bcc: bcc.map((r) => r.email),
-      subject: content.subject,
-      body: content.body,
-      from: sender?.email || user?.email || "",
-      sensitivityLabelId: sensitivityLabelId || undefined,
-    })
+    const res = await api.saveDraft(
+      buildDraftPayload(id, content, recipients.lists, sender?.email || user?.email || "", sensitivityLabelId),
+    )
     if (res?.id) content.setDraftId(res.id)
     return res?.id
   }
@@ -1107,34 +1118,47 @@ function useSend(state: ComposeState) {
     return { sendAt: when.iso, browserSmime: smime.browserSmime }
   }
 
+function sendErrorText(err: unknown, fallback: string): string {
+  return err instanceof Error && err.message ? err.message : fallback
+}
+
+function finalizePayloadWithOverride(payload: SendPayload, dlpOverride: boolean, dlpOverrideReason: string): SendPayload {
+  if (!dlpOverride) return payload
+  return { ...payload, dlpOverride: true, dlpOverrideReason: dlpOverrideReason.trim() || undefined } as SendPayload
+}
+
+  const checkSendDLP = async (payload: SendPayload): Promise<boolean> => {
+    const dlpRes = await api.checkDLP(payload)
+    if (!needsDLPPrompt(dlpRes)) return true
+    state.drafts.reopen()
+    setDlpReason("")
+    setDlpPrompt(dlpRes)
+    return false
+  }
+
+  const senderEmailOf = () => state.senders.selected?.email || user?.email || ""
+
+  const finishSendSuccess = (res: Awaited<ReturnType<typeof transmit>>, keys: (typeof SEND_KEYS)[keyof typeof SEND_KEYS]) => {
+    setDlpPrompt(null)
+    if (!showUndoSendToast(res, { t, navigate })) toast.success(t(keys.done))
+    navigate(keys.path)
+  }
+
   const doSend = async (skipReminder: boolean, dlpOverride = false, dlpOverrideReason = "") => {
     const ready = await precheck(skipReminder)
     if (!ready) return
     const keys = SEND_KEYS[ready.sendAt ? "scheduled" : "now"]
     const draftId = await state.drafts.settle()
     try {
-      const payload = await sendPayload(state, state.senders.selected?.email || user?.email || "", ready.sendAt, draftId)
-      if (!dlpOverride) {
-        const dlpRes = await api.checkDLP(payload)
-        if (needsDLPPrompt(dlpRes)) {
-          state.drafts.reopen()
-          setDlpReason("")
-          setDlpPrompt(dlpRes)
-          return
-        }
-      }
+      const payload = await sendPayload(state, senderEmailOf(), ready.sendAt, draftId)
+      if (!dlpOverride && !(await checkSendDLP(payload))) return
       toast.success(t(keys.start))
-      const finalPayload = dlpOverride ? { ...payload, dlpOverride: true, dlpOverrideReason: dlpOverrideReason.trim() || undefined } : payload
-      const res = await transmit(t, finalPayload, state.options, ready.browserSmime)
-      setDlpPrompt(null)
-      if (!showUndoSendToast(res, { t, navigate })) {
-        toast.success(t(keys.done))
-      }
-      navigate(keys.path)
+      const res = await transmit(t, finalizePayloadWithOverride(payload, dlpOverride, dlpOverrideReason), state.options, ready.browserSmime)
+      finishSendSuccess(res, keys)
     } catch (err) {
       state.drafts.reopen()
       console.error("Failed to send email:", err)
-      toast.error(err instanceof Error && err.message ? err.message : t(keys.failed))
+      toast.error(sendErrorText(err, t(keys.failed)))
     }
   }
 
@@ -1190,13 +1214,221 @@ function useFormatting(content: MessageContent) {
   return { bodyRef, apply }
 }
 
+function composePreviewDirection(fromEmail: string, lists: Recipients["lists"]): "internal" | "external" {
+  const all = [...lists.to, ...lists.cc, ...lists.bcc]
+  if (all.length === 0) return "external"
+  const fromDomain = fromEmail.split("@")[1]?.toLowerCase() || ""
+  return all.every((r) => r.email.toLowerCase().endsWith(`@${fromDomain}`)) ? "internal" : "external"
+}
+
+function pickStr(primary: string | undefined, fallback: string | undefined): string {
+  return primary || fallback || ""
+}
+
+function recipientTemplateFields(src: Recipient | undefined, firstTo: Recipient | undefined) {
+  return {
+    firstName: pickStr(src?.firstName, firstTo?.firstName),
+    lastName: pickStr(src?.lastName, firstTo?.lastName),
+    company: pickStr(src?.company, firstTo?.company),
+    title: pickStr(src?.jobTitle, firstTo?.jobTitle),
+  }
+}
+
+function senderTemplateFields(src: Recipient | undefined, firstTo: Recipient | undefined) {
+  const email = firstTo?.email || ""
+  return {
+    email,
+    senderName: src?.name || email,
+    senderEmail: email,
+  }
+}
+
+function myProfileTemplateFields(myProfile: { displayName?: string; firstName?: string; company?: string }, userEmail: string) {
+  return {
+    myName: myProfile.displayName || userEmail || "",
+    myEmail: userEmail || "",
+    myFirstName: myProfile.firstName || "",
+    myCompany: myProfile.company || "",
+  }
+}
+
+function buildCannedTemplateContext(
+  firstTo: Recipient | undefined,
+  contacts: Recipient[],
+  myProfile: { displayName?: string; firstName?: string; company?: string },
+  userEmail: string,
+  subject: string,
+) {
+  const matched = firstTo
+    ? contacts.find((c) => c.email.toLowerCase() === firstTo.email.toLowerCase())
+    : undefined
+  const src = matched ?? firstTo
+  return {
+    ...recipientTemplateFields(src, firstTo),
+    ...senderTemplateFields(src, firstTo),
+    ...myProfileTemplateFields(myProfile, userEmail),
+    subject,
+  }
+}
+
+function CentralSignaturePreviewBar({ preview }: { preview: CentralSignaturePreview | null }) {
+  const { t } = useI18n()
+  if (!preview?.matched || !preview.combined_html) return null
+  return (
+    <div className="border-t bg-muted/20 px-4 py-2 text-xs space-y-1">
+      <div className="flex items-center gap-2 text-muted-foreground">
+        <span>{t("compose.centralSignaturePreview")}</span>
+        {preview.template_name && <Badge variant="outline">{preview.template_name}</Badge>}
+        {preview.suppress_personal && <Badge variant="secondary">{t("compose.personalSignatureSuppressed")}</Badge>}
+      </div>
+      <div
+        className="prose prose-xs max-w-none opacity-80"
+        dangerouslySetInnerHTML={{ __html: sanitizeHTML(preview.combined_html) }}
+      />
+    </div>
+  )
+}
+
+function ComposeBodyArea({
+  richTextMode,
+  richTextRef,
+  bodyRef,
+  body,
+  setBody,
+  onShortcutExpand,
+}: {
+  richTextMode: boolean
+  richTextRef: React.RefObject<RichTextHandle | null>
+  bodyRef: React.RefObject<HTMLTextAreaElement | null>
+  body: string
+  setBody: (v: string) => void
+  onShortcutExpand: (cursorPos: number) => boolean
+}) {
+  const { t } = useI18n()
+  return (
+    <div className="flex-1 overflow-hidden">
+      {richTextMode ? (
+        <RichTextEditor
+          ref={richTextRef}
+          value={body}
+          onChange={setBody}
+          placeholder={t("compose.writeMessage")}
+          className="h-full"
+        />
+      ) : (
+        <Textarea
+          ref={bodyRef}
+          className="h-full resize-none border-0 shadow-none focus-visible:ring-0 p-4"
+          placeholder={t("compose.writeMessage")}
+          value={body}
+          onChange={(e) => setBody(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Tab" || e.key === " ") {
+              const pos = e.currentTarget.selectionStart ?? body.length
+              if (onShortcutExpand(pos)) e.preventDefault()
+            }
+          }}
+        />
+      )}
+    </div>
+  )
+}
+
+function ComposeRecipientsSection({
+  senders,
+  diagnostics,
+  recipients,
+  mailTips,
+  totalAttachmentBytes,
+  autoSens,
+  options,
+  autocryptRec,
+  subject,
+  onSubjectChange,
+}: {
+  senders: ReturnType<typeof useSenderIdentities>
+  diagnostics: ReturnType<typeof useDiagnostics>
+  recipients: Recipients
+  mailTips: ReturnType<typeof useMailTips>
+  totalAttachmentBytes: number
+  autoSens: ReturnType<typeof useAutoSensitivityLabel>
+  options: ReturnType<typeof useMailOptions>
+  autocryptRec: ReturnType<typeof useAutocryptRecommendation>
+  subject: string
+  onSubjectChange: (v: string) => void
+}) {
+  const { t } = useI18n()
+  return (
+    <div className="border-b px-4 py-2 space-y-2">
+      <SenderRow senders={senders} diagnostics={diagnostics} />
+      <RecipientRow field="to" label={t("common.to")} rec={recipients}>
+        <Button variant="ghost" size="sm" className="text-xs h-7" onClick={() => recipients.setShowCc(!recipients.showCc)}>
+          {t("common.cc")}
+        </Button>
+        <Button variant="ghost" size="sm" className="text-xs h-7" onClick={() => recipients.setShowBcc(!recipients.showBcc)}>
+          {t("common.bcc")}
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="text-xs h-7"
+          onClick={() => void recipients.checkNames()}
+          disabled={recipients.checking}
+          title={t("compose.checkNamesHint")}
+        >
+          {t("compose.checkNames")}
+        </Button>
+      </RecipientRow>
+      {recipients.showCc && <RecipientRow field="cc" label={t("common.cc")} rec={recipients} />}
+      {recipients.showBcc && <RecipientRow field="bcc" label={t("common.bcc")} rec={recipients} />}
+      <MailTipsBanner items={mailTips.items} signature={mailTips.signature} attachmentBytes={totalAttachmentBytes} />
+      <AutoSensitivityBanner result={autoSens} onApply={(labelId) => options.setSensitivityLabelId(labelId)} />
+      <AutocryptBanner rec={autocryptRec} />
+      {diagnostics.show && diagnostics.diagnostics.length > 0 && (
+        <DiagnosticsPanel entries={diagnostics.diagnostics} onClose={() => diagnostics.setShow(false)} />
+      )}
+      <div className="flex items-center gap-2">
+        <span className="min-w-24 shrink-0 text-sm text-muted-foreground">{t("compose.subjectShort")}:</span>
+        <Input
+          className="flex-1 border-0 shadow-none focus-visible:ring-0 px-0 py-1 h-8"
+          placeholder={t("common.subject")}
+          value={subject}
+          onChange={(e) => onSubjectChange(e.target.value)}
+        />
+      </div>
+    </div>
+  )
+}
+
+function canSaveComposeTemplate(body: string, subject: string): boolean {
+  return body.trim().length > 0 || subject.trim().length > 0
+}
+
+function isAutocryptActive(options: ReturnType<typeof useMailOptions>): boolean {
+  return options.hasOpenPGP && options.protocol === "openpgp"
+}
+
+function shouldConfirmDiscard(subject: string, body: string, toCount: number): boolean {
+  return Boolean(subject || body || toCount > 0)
+}
+
+async function fetchTemplateFiles(entry: TemplateEntry): Promise<File[]> {
+  if (!entry.id || !entry.attachments || entry.attachments.length === 0) return []
+  const files: File[] = []
+  for (const att of entry.attachments) {
+    const res = await fetch(api.templateAttachmentUrl(entry.id, att.id), { credentials: "include" })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    const blob = await res.blob()
+    files.push(new File([blob], att.filename, { type: att.content_type || blob.type || "application/octet-stream" }))
+  }
+  return files
+}
+
 export function ComposePage() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const { t } = useI18n()
   const [isFullscreen, setIsFullscreen] = useState(false)
-  // Scheduled ("send later"): scheduleOpen toggles the picker; scheduledAt holds
-  // the chosen wall clock (datetime-local value, interpreted in the display tz).
   const [scheduleOpen, setScheduleOpen] = useState(false)
   const [scheduledAt, setScheduledAt] = useState("")
   const [recurringOpen, setRecurringOpen] = useState(false)
@@ -1211,10 +1443,7 @@ export function ComposePage() {
   const content = useMessageContent(searchParams, recipients)
   const extras = useSignaturesAndTemplates(searchParams, content.setBody, Boolean(centralPreview?.suppress_personal))
   const fromEmail = senders.selected?.email || user?.email || ""
-  const hasRecipient = recipients.lists.to.length > 0 || recipients.lists.cc.length > 0 || recipients.lists.bcc.length > 0
-  const fromDomain = fromEmail.split("@")[1]?.toLowerCase() || ""
-  const allInternal = hasRecipient && [...recipients.lists.to, ...recipients.lists.cc, ...recipients.lists.bcc].every((r) => r.email.toLowerCase().endsWith(`@${fromDomain}`))
-  const previewDir: "internal" | "external" = allInternal ? "internal" : "external"
+  const previewDir = composePreviewDirection(fromEmail, recipients.lists)
 
   useEffect(() => {
     let cancelled = false
@@ -1235,7 +1464,7 @@ export function ComposePage() {
   )
   const pickers = usePickers(attachments.add)
   const options = useMailOptions()
-  const autocryptRec = useAutocryptRecommendation(options.hasOpenPGP && options.protocol === "openpgp", allRecipientEmails, options.encrypt)
+  const autocryptRec = useAutocryptRecommendation(isAutocryptActive(options), allRecipientEmails, options.encrypt)
   const autoSens = useAutoSensitivityLabel(options, content, recipients, fromEmail, extras.richTextMode, attachments.attachments)
   const drafts = useDraftSaving(content, recipients, senders.selected, options.sensitivityLabelId)
   const formatting = useFormatting(content)
@@ -1244,26 +1473,8 @@ export function ComposePage() {
     richTextMode: extras.richTextMode, richTextRef, scheduledAt, drafts,
   })
 
-  const buildTemplateCtx = () => {
-    const firstTo = recipients.lists.to[0]
-    const matched = firstTo
-      ? recipients.contacts.find((c) => c.email.toLowerCase() === firstTo.email.toLowerCase())
-      : undefined
-    return {
-      firstName: matched?.firstName || firstTo?.firstName || "",
-      lastName: matched?.lastName || firstTo?.lastName || "",
-      company: matched?.company || firstTo?.company || "",
-      title: matched?.jobTitle || firstTo?.jobTitle || "",
-      email: firstTo?.email || "",
-      senderName: matched?.name || firstTo?.name || firstTo?.email || "",
-      senderEmail: firstTo?.email || "",
-      myName: extras.myProfile.displayName || user?.email || "",
-      myEmail: user?.email || "",
-      myFirstName: extras.myProfile.firstName || "",
-      myCompany: extras.myProfile.company || "",
-      subject: content.subject,
-    }
-  }
+  const buildTemplateCtx = () =>
+    buildCannedTemplateContext(recipients.lists.to[0], recipients.contacts, extras.myProfile, user?.email || "", content.subject)
 
   const mergeDefaultRecipients = (field: RecipientField, addrs: string[]) => {
     if (addrs.length === 0) return
@@ -1277,16 +1488,9 @@ export function ComposePage() {
     mergeDefaultRecipients("to", entry.default_to ?? [])
     mergeDefaultRecipients("cc", entry.default_cc ?? [])
     mergeDefaultRecipients("bcc", entry.default_bcc ?? [])
-    if (!entry.id || !entry.attachments || entry.attachments.length === 0) return
     try {
-      const files: File[] = []
-      for (const att of entry.attachments) {
-        const res = await fetch(api.templateAttachmentUrl(entry.id, att.id), { credentials: "include" })
-        if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        const blob = await res.blob()
-        files.push(new File([blob], att.filename, { type: att.content_type || blob.type || "application/octet-stream" }))
-      }
-      attachments.attachFiles(files)
+      const files = await fetchTemplateFiles(entry)
+      if (files.length > 0) attachments.attachFiles(files)
     } catch {
       toast.error(t("compose.templateAttachmentFailed"))
     }
@@ -1342,8 +1546,7 @@ export function ComposePage() {
   }
 
   const handleDiscard = async () => {
-    const { to } = recipients.lists
-    if (!(content.subject || content.body || to.length > 0)) {
+    if (!shouldConfirmDiscard(content.subject, content.body, recipients.lists.to.length)) {
       navigate("/inbox")
       return
     }
@@ -1366,7 +1569,7 @@ export function ComposePage() {
         extras={extras}
         onInsertTemplate={insertCanned}
         onSaveTemplate={saveCurrentAsTemplate}
-        canSaveTemplate={(content.body.trim().length > 0 || content.subject.trim().length > 0)}
+        canSaveTemplate={canSaveComposeTemplate(content.body, content.subject)}
         sender={sender}
         canSend={recipients.lists.to.length > 0}
       />
@@ -1375,7 +1578,7 @@ export function ComposePage() {
         open={recurringOpen}
         onOpenChange={setRecurringOpen}
         seed={{
-          from: senders.selected?.email || user?.email || "",
+          from: fromEmail,
           to: recipients.lists.to.map((r) => r.email),
           cc: recipients.lists.cc.map((r) => r.email),
           subject: content.subject,
@@ -1389,86 +1592,31 @@ export function ComposePage() {
           identity a message goes out under is the first decision, and a reader
           who scrolled past it would not notice they were sending as a shared
           mailbox. */}
-      <div className="border-b px-4 py-2 space-y-2">
-        <SenderRow senders={senders} diagnostics={diagnostics} />
-        <RecipientRow field="to" label={t("common.to")} rec={recipients}>
-          <Button variant="ghost" size="sm" className="text-xs h-7" onClick={() => recipients.setShowCc(!recipients.showCc)}>
-            {t("common.cc")}
-          </Button>
-          <Button variant="ghost" size="sm" className="text-xs h-7" onClick={() => recipients.setShowBcc(!recipients.showBcc)}>
-            {t("common.bcc")}
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="text-xs h-7"
-            onClick={() => void recipients.checkNames()}
-            disabled={recipients.checking}
-            title={t("compose.checkNamesHint")}
-          >
-            {t("compose.checkNames")}
-          </Button>
-        </RecipientRow>
-        {recipients.showCc && <RecipientRow field="cc" label={t("common.cc")} rec={recipients} />}
-        {recipients.showBcc && <RecipientRow field="bcc" label={t("common.bcc")} rec={recipients} />}
-        <MailTipsBanner items={mailTips.items} signature={mailTips.signature} attachmentBytes={totalAttachmentBytes} />
-        <AutoSensitivityBanner result={autoSens} onApply={(labelId) => options.setSensitivityLabelId(labelId)} />
-        <AutocryptBanner rec={autocryptRec} />
-        {diagnostics.show && diagnostics.diagnostics.length > 0 && (
-          <DiagnosticsPanel entries={diagnostics.diagnostics} onClose={() => diagnostics.setShow(false)} />
-        )}
-        <div className="flex items-center gap-2">
-          <span className="min-w-24 shrink-0 text-sm text-muted-foreground">{t("compose.subjectShort")}:</span>
-          <Input
-            className="flex-1 border-0 shadow-none focus-visible:ring-0 px-0 py-1 h-8"
-            placeholder={t("common.subject")}
-            value={content.subject}
-            onChange={(e) => content.setSubject(e.target.value)}
-          />
-        </div>
-      </div>
+      <ComposeRecipientsSection
+        senders={senders}
+        diagnostics={diagnostics}
+        recipients={recipients}
+        mailTips={mailTips}
+        totalAttachmentBytes={totalAttachmentBytes}
+        autoSens={autoSens}
+        options={options}
+        autocryptRec={autocryptRec}
+        subject={content.subject}
+        onSubjectChange={content.setSubject}
+      />
 
       <FormatBar richTextMode={extras.richTextMode} onFormat={formatting.apply} />
 
-      <div className="flex-1 overflow-hidden">
-        {extras.richTextMode ? (
-          <RichTextEditor
-            ref={richTextRef}
-            value={content.body}
-            onChange={content.setBody}
-            placeholder={t("compose.writeMessage")}
-            className="h-full"
-          />
-        ) : (
-          <Textarea
-            ref={formatting.bodyRef}
-            className="h-full resize-none border-0 shadow-none focus-visible:ring-0 p-4"
-            placeholder={t("compose.writeMessage")}
-            value={content.body}
-            onChange={(e) => content.setBody(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Tab" || e.key === " ") {
-                const pos = e.currentTarget.selectionStart ?? content.body.length
-                if (expandComposeShortcut(pos)) e.preventDefault()
-              }
-            }}
-          />
-        )}
-      </div>
+      <ComposeBodyArea
+        richTextMode={extras.richTextMode}
+        richTextRef={richTextRef}
+        bodyRef={formatting.bodyRef}
+        body={content.body}
+        setBody={content.setBody}
+        onShortcutExpand={expandComposeShortcut}
+      />
 
-      {centralPreview?.matched && centralPreview.combined_html && (
-        <div className="border-t bg-muted/20 px-4 py-2 text-xs space-y-1">
-          <div className="flex items-center gap-2 text-muted-foreground">
-            <span>{t("compose.centralSignaturePreview")}</span>
-            {centralPreview.template_name && <Badge variant="outline">{centralPreview.template_name}</Badge>}
-            {centralPreview.suppress_personal && <Badge variant="secondary">{t("compose.personalSignatureSuppressed")}</Badge>}
-          </div>
-          <div
-            className="prose prose-xs max-w-none opacity-80"
-            dangerouslySetInnerHTML={{ __html: sanitizeHTML(centralPreview.combined_html) }}
-          />
-        </div>
-      )}
+      <CentralSignaturePreviewBar preview={centralPreview} />
 
       {attachments.attachments.length > 0 && <AttachmentBar attachments={attachments} options={options} />}
 
@@ -2061,6 +2209,27 @@ function ToggleOption({ on, onToggle, icon: Icon, label }: { on: boolean; onTogg
   )
 }
 
+function CryptoFooterControls({ options }: { options: MailOptions }) {
+  const { t } = useI18n()
+  const showProtocolToggle = (options.hasOpenPGP || options.sign || options.encrypt) && (options.hasOpenPGP || options.hasSmime)
+  const showAttachKey = options.protocol === "openpgp" && (options.sign || options.encrypt)
+  return (
+    <>
+      <ToggleOption on={options.sign} onToggle={() => options.setSign((v) => !v)} icon={Shield} label={t("compose.signMessage")} />
+      <ToggleOption on={options.encrypt} onToggle={() => options.setEncrypt((v) => !v)} icon={Key} label={t("compose.encryptMessage")} />
+      {showProtocolToggle && (
+        <Button type="button" variant="outline" size="sm" onClick={() => options.setProtocol((p) => (p === "openpgp" ? "smime" : "openpgp"))} title={t("compose.cryptoProtocolLabel")}>
+          <KeyRound className="mr-1.5 h-3.5 w-3.5" />
+          {t(options.protocol === "openpgp" ? "compose.cryptoProtocolOpenPGP" : "compose.cryptoProtocolSmime")}
+        </Button>
+      )}
+      {showAttachKey && (
+        <ToggleOption on={options.attachPublicKey} onToggle={() => options.setAttachPublicKey((v) => !v)} icon={KeyRound} label={t("compose.openpgpAttachPublicKey")} />
+      )}
+    </>
+  )
+}
+
 function ComposeFooterActions({ attachments, pickers, options, sender }: { attachments: Attachments; pickers: Pickers; options: MailOptions; sender: Sender }) {
   const { t } = useI18n()
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -2070,22 +2239,10 @@ function ComposeFooterActions({ attachments, pickers, options, sender }: { attac
   })
   return (
     <div className="flex items-center gap-2">
-      <Button variant="outline" size="icon" onClick={() => fileInputRef.current?.click()}>
-        <Paperclip className="h-5 w-5" />
-      </Button>
-      <input
-        type="file"
-        multiple
-        ref={fileInputRef}
-        className="hidden"
-        onChange={(e) => attachments.attachFiles(Array.from(e.target.files ?? []))}
-      />
-      <Button type="button" variant="outline" size="icon" onClick={() => void pickers.msg.openFolder(pickers.msg.folder)} title={t("compose.attachMessage")}>
-        <Mail className="h-5 w-5" />
-      </Button>
-      <Button type="button" variant="outline" size="icon" onClick={pickers.contact.show} title={t("compose.attachContact")}>
-        <ContactIcon className="h-5 w-5" />
-      </Button>
+      <Button variant="outline" size="icon" onClick={() => fileInputRef.current?.click()}><Paperclip className="h-5 w-5" /></Button>
+      <input type="file" multiple ref={fileInputRef} className="hidden" onChange={(e) => attachments.attachFiles(Array.from(e.target.files ?? []))} />
+      <Button type="button" variant="outline" size="icon" onClick={() => void pickers.msg.openFolder(pickers.msg.folder)} title={t("compose.attachMessage")}><Mail className="h-5 w-5" /></Button>
+      <Button type="button" variant="outline" size="icon" onClick={pickers.contact.show} title={t("compose.attachContact")}><ContactIcon className="h-5 w-5" /></Button>
       <AttachItemMenu onPick={(kind) => void pickers.item.show(kind)} />
       <MessagePickerDialog picker={pickers.msg} />
       <ContactPickerDialog picker={pickers.contact} />
@@ -2093,31 +2250,9 @@ function ComposeFooterActions({ attachments, pickers, options, sender }: { attac
       <AttachReminderDialog sender={sender} />
       <DLPWarningDialog sender={sender} />
       <Button type="button" variant={active ? "secondary" : "outline"} size="sm" onClick={() => options.setOpen(true)} title={t("compose.mailOptions")}>
-        <SlidersHorizontal className="mr-1.5 h-4 w-4" />
-        {t("compose.mailOptions")}
+        <SlidersHorizontal className="mr-1.5 h-4 w-4" />{t("compose.mailOptions")}
       </Button>
-      <ToggleOption on={options.sign} onToggle={() => options.setSign((v) => !v)} icon={Shield} label={t("compose.signMessage")} />
-      <ToggleOption on={options.encrypt} onToggle={() => options.setEncrypt((v) => !v)} icon={Key} label={t("compose.encryptMessage")} />
-      {(options.hasOpenPGP || options.sign || options.encrypt) && (options.hasOpenPGP || options.hasSmime) && (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => options.setProtocol((p) => (p === "openpgp" ? "smime" : "openpgp"))}
-          title={t("compose.cryptoProtocolLabel")}
-        >
-          <KeyRound className="mr-1.5 h-3.5 w-3.5" />
-          {t(options.protocol === "openpgp" ? "compose.cryptoProtocolOpenPGP" : "compose.cryptoProtocolSmime")}
-        </Button>
-      )}
-      {options.protocol === "openpgp" && (options.sign || options.encrypt) && (
-        <ToggleOption
-          on={options.attachPublicKey}
-          onToggle={() => options.setAttachPublicKey((v) => !v)}
-          icon={KeyRound}
-          label={t("compose.openpgpAttachPublicKey")}
-        />
-      )}
+      <CryptoFooterControls options={options} />
     </div>
   )
 }
@@ -2320,14 +2455,47 @@ function AttachReminderDialog({ sender }: { sender: Sender }) {
   )
 }
 
+function dlpTipsOf(prompt: DLPCheckResult): string[] {
+  return prompt.findings.map((f) => f.policy_tip).filter((v): v is string => Boolean(v && v.trim()))
+}
+
+function DLPWarningBody({ prompt, blocked, summaryLines, tips, dlpReason, onReasonChange }: {
+  prompt: DLPCheckResult
+  blocked: boolean
+  summaryLines: string[]
+  tips: string[]
+  dlpReason: string
+  onReasonChange: (v: string) => void
+}) {
+  const { t } = useI18n()
+  return (
+    <div className="space-y-3 text-sm">
+      {tips.map((tip, i) => (<p key={i} className="rounded-md border bg-muted/40 px-3 py-2 text-foreground">{tip}</p>))}
+      {summaryLines.length > 0 && (
+        <div>
+          <p className="mb-1 font-medium">{t("compose.dlpMatchesLabel")}</p>
+          <ul className="max-h-36 space-y-1 overflow-y-auto rounded-md border p-2 font-mono text-xs">
+            {summaryLines.map((line, idx) => (<li key={idx}>{line}</li>))}
+          </ul>
+        </div>
+      )}
+      {!blocked && prompt.allow_override && (
+        <div>
+          <label htmlFor="dlp-override-reason" className="mb-1 block font-medium">{t("compose.dlpOverrideLabel")}</label>
+          <Textarea id="dlp-override-reason" rows={2} value={dlpReason} onChange={(e) => onReasonChange(e.target.value)} placeholder={t("compose.dlpOverridePlaceholder")} />
+        </div>
+      )}
+      {!blocked && !prompt.allow_override && <p className="text-xs text-muted-foreground">{t("compose.dlpNoOverrideDesc")}</p>}
+    </div>
+  )
+}
+
 function DLPWarningDialog({ sender }: { sender: Sender }) {
   const { t } = useI18n()
   const prompt = sender.dlpPrompt
   if (!prompt) return null
   const blocked = prompt.decision === "block"
   const canSendAnyway = canProceedWithDLP(prompt, !blocked)
-  const summaryLines = summarizeDLPMatches(prompt)
-  const tips = prompt.findings.map((f) => f.policy_tip).filter((v): v is string => Boolean(v && v.trim()))
   return (
     <Dialog open={!!prompt} onOpenChange={(open) => { if (!open) sender.setDlpPrompt(null) }}>
       <DialogContent className="sm:max-w-xl">
@@ -2336,40 +2504,16 @@ function DLPWarningDialog({ sender }: { sender: Sender }) {
             <AlertTriangle className={blocked ? "h-5 w-5 text-destructive" : "h-5 w-5 text-amber-500"} />
             {t(blocked ? "compose.dlpBlockedTitle" : "compose.dlpWarnTitle")}
           </DialogTitle>
-          <DialogDescription>
-            {t(blocked ? "compose.dlpBlockedDesc" : "compose.dlpWarnDesc")}
-          </DialogDescription>
+          <DialogDescription>{t(blocked ? "compose.dlpBlockedDesc" : "compose.dlpWarnDesc")}</DialogDescription>
         </DialogHeader>
-        <div className="space-y-3 text-sm">
-          {tips.map((tip, i) => (
-            <p key={i} className="rounded-md border bg-muted/40 px-3 py-2 text-foreground">{tip}</p>
-          ))}
-          {summaryLines.length > 0 && (
-            <div>
-              <p className="mb-1 font-medium">{t("compose.dlpMatchesLabel")}</p>
-              <ul className="max-h-36 space-y-1 overflow-y-auto rounded-md border p-2 font-mono text-xs">
-                {summaryLines.map((line, idx) => (
-                  <li key={idx}>{line}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-          {!blocked && prompt.allow_override && (
-            <div>
-              <label htmlFor="dlp-override-reason" className="mb-1 block font-medium">{t("compose.dlpOverrideLabel")}</label>
-              <Textarea
-                id="dlp-override-reason"
-                rows={2}
-                value={sender.dlpReason}
-                onChange={(e) => sender.setDlpReason(e.target.value)}
-                placeholder={t("compose.dlpOverridePlaceholder")}
-              />
-            </div>
-          )}
-          {!blocked && !prompt.allow_override && (
-            <p className="text-xs text-muted-foreground">{t("compose.dlpNoOverrideDesc")}</p>
-          )}
-        </div>
+        <DLPWarningBody
+          prompt={prompt}
+          blocked={blocked}
+          summaryLines={summarizeDLPMatches(prompt)}
+          tips={dlpTipsOf(prompt)}
+          dlpReason={sender.dlpReason}
+          onReasonChange={sender.setDlpReason}
+        />
         <DialogFooter>
           <Button variant="outline" onClick={() => sender.setDlpPrompt(null)}>
             {t("compose.dlpGoBack")}

@@ -104,6 +104,84 @@ function SummaryPanel({
   )
 }
 
+function VoteConfirmDialog({
+  pendingOpt,
+  allowComment,
+  maxCommentLength,
+  comment,
+  submitting,
+  onCommentChange,
+  onClose,
+  onSend,
+}: {
+  pendingOpt: VotingOption | null
+  allowComment: boolean
+  maxCommentLength: number
+  comment: string
+  submitting: boolean
+  onCommentChange: (v: string) => void
+  onClose: () => void
+  onSend: (opt: VotingOption) => void
+}) {
+  const { t } = useI18n()
+  return (
+    <Dialog open={pendingOpt !== null} onOpenChange={(open) => { if (!open) onClose() }}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{t("voting.confirmTitle", { option: pendingOpt?.label ?? "" })}</DialogTitle>
+          <DialogDescription>{t("voting.confirmDesc")}</DialogDescription>
+        </DialogHeader>
+        {allowComment && (
+          <Textarea value={comment} onChange={(e) => onCommentChange(e.target.value)} maxLength={maxCommentLength || 500} placeholder={t("voting.commentPlaceholder")} rows={3} />
+        )}
+        <DialogFooter className="gap-2">
+          <Button type="button" variant="outline" onClick={onClose}>{t("common.cancel")}</Button>
+          <Button type="button" disabled={submitting || !pendingOpt} onClick={() => { if (pendingOpt) onSend(pendingOpt) }}>
+            {t("voting.sendNow")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function VoteOptionBar({
+  voting,
+  submitting,
+  onSelect,
+}: {
+  voting: NonNullable<VotingBannerProps["voting"]>
+  submitting: boolean
+  onSelect: (opt: VotingOption) => void
+}) {
+  const { t } = useI18n()
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 text-sm font-medium">
+          <Vote className="h-4 w-4 text-primary" />
+          <span>{t("voting.actionTitle")}</span>
+        </div>
+        {voting.myVote && (
+          <Badge variant="default" data-testid="voting-my-vote">
+            <CheckCircle2 className="mr-1 h-3.5 w-3.5" />
+            {t("voting.yourVote", { option: voting.myVote.optionLabel })}
+          </Badge>
+        )}
+      </div>
+      {voting.canVote && (
+        <div className="flex flex-wrap gap-2">
+          {(voting.options ?? []).map((opt) => (
+            <Button key={opt.id} type="button" size="sm" variant={voting.myVote?.optionId === opt.id ? "default" : "outline"} disabled={submitting} onClick={() => onSelect(opt)}>
+              {opt.label}
+            </Button>
+          ))}
+        </div>
+      )}
+    </>
+  )
+}
+
 export function VotingBanner({ messageId, voting, onUpdated }: VotingBannerProps) {
   const { t } = useI18n()
   const [submitting, setSubmitting] = useState(false)
@@ -112,8 +190,9 @@ export function VotingBanner({ messageId, voting, onUpdated }: VotingBannerProps
   const [comment, setComment] = useState("")
 
   if (!voting) return null
+  const options = voting.options ?? []
 
-  if (voting.response && (!voting.options || voting.options.length === 0)) {
+  if (voting.response && options.length === 0) {
     return (
       <div className="mb-4 flex items-center gap-2 rounded-lg border bg-muted/30 px-4 py-2.5 text-sm" data-testid="voting-response-badge">
         <CheckCircle2 className="h-4 w-4 text-primary" />
@@ -137,26 +216,15 @@ export function VotingBanner({ messageId, voting, onUpdated }: VotingBannerProps
     return <SummaryPanel summary={voting.summary} refreshing={refreshing} onRefresh={() => void refreshSummary()} />
   }
 
-  if (!voting.options || voting.options.length === 0) return null
+  if (options.length === 0) return null
 
   const castVote = async (opt: VotingOption, note: string) => {
     setSubmitting(true)
     try {
-      const res = await api.submitMailVote({
-        messageId,
-        optionId: opt.id,
-        optionLabel: opt.label,
-        comment: note.trim() || undefined,
-      })
+      const res = await api.submitMailVote({ messageId, optionId: opt.id, optionLabel: opt.label, comment: note.trim() || undefined })
       onUpdated?.({
         ...voting,
-        myVote: {
-          voterEmail: "",
-          optionId: res.optionId,
-          optionLabel: res.optionLabel,
-          comment: res.comment,
-          respondedAt: res.respondedAt,
-        },
+        myVote: { voterEmail: "", optionId: res.optionId, optionLabel: res.optionLabel, comment: res.comment, respondedAt: res.respondedAt },
       })
       toast.success(t("voting.voteSent", { option: res.optionLabel }))
       setPendingOpt(null)
@@ -178,63 +246,17 @@ export function VotingBanner({ messageId, voting, onUpdated }: VotingBannerProps
 
   return (
     <div className="mb-4 rounded-lg border bg-muted/30 p-4 space-y-2.5" data-testid="voting-action-bar">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-sm font-medium">
-          <Vote className="h-4 w-4 text-primary" />
-          <span>{t("voting.actionTitle")}</span>
-        </div>
-        {voting.myVote && (
-          <Badge variant="default" data-testid="voting-my-vote">
-            <CheckCircle2 className="mr-1 h-3.5 w-3.5" />
-            {t("voting.yourVote", { option: voting.myVote.optionLabel })}
-          </Badge>
-        )}
-      </div>
-      {voting.canVote && (
-        <div className="flex flex-wrap gap-2">
-          {voting.options.map((opt) => (
-            <Button
-              key={opt.id}
-              type="button"
-              size="sm"
-              variant={voting.myVote?.optionId === opt.id ? "default" : "outline"}
-              disabled={submitting}
-              onClick={() => handleOptionClick(opt)}
-            >
-              {opt.label}
-            </Button>
-          ))}
-        </div>
-      )}
-      <Dialog open={pendingOpt !== null} onOpenChange={(open) => { if (!open) setPendingOpt(null) }}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t("voting.confirmTitle", { option: pendingOpt?.label ?? "" })}</DialogTitle>
-            <DialogDescription>{t("voting.confirmDesc")}</DialogDescription>
-          </DialogHeader>
-          {voting.allowComment && (
-            <Textarea
-              value={comment}
-              onChange={(e) => setComment(e.target.value)}
-              maxLength={voting.maxCommentLength || 500}
-              placeholder={t("voting.commentPlaceholder")}
-              rows={3}
-            />
-          )}
-          <DialogFooter className="gap-2">
-            <Button type="button" variant="outline" onClick={() => setPendingOpt(null)}>
-              {t("common.cancel")}
-            </Button>
-            <Button
-              type="button"
-              disabled={submitting || !pendingOpt}
-              onClick={() => { if (pendingOpt) void castVote(pendingOpt, comment) }}
-            >
-              {t("voting.sendNow")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <VoteOptionBar voting={voting} submitting={submitting} onSelect={handleOptionClick} />
+      <VoteConfirmDialog
+        pendingOpt={pendingOpt}
+        allowComment={Boolean(voting.allowComment)}
+        maxCommentLength={voting.maxCommentLength ?? 500}
+        comment={comment}
+        submitting={submitting}
+        onCommentChange={setComment}
+        onClose={() => setPendingOpt(null)}
+        onSend={(opt) => void castVote(opt, comment)}
+      />
     </div>
   )
 }

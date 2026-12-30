@@ -401,9 +401,13 @@ function toDraft(tpl: TemplateEntry): SnippetDraft {
   }
 }
 
+function templateRecipientCount(tpl: TemplateEntry): number {
+  return (tpl.default_to?.length ?? 0) + (tpl.default_cc?.length ?? 0) + (tpl.default_bcc?.length ?? 0)
+}
+
 function TemplateDetailSummary({ tpl }: { tpl: TemplateEntry }) {
   const { t } = useI18n()
-  const rcpts = (tpl.default_to?.length ?? 0) + (tpl.default_cc?.length ?? 0) + (tpl.default_bcc?.length ?? 0)
+  const rcpts = templateRecipientCount(tpl)
   return (
     <span className="text-xs text-muted-foreground truncate hidden sm:inline-flex items-center gap-1.5">
       {tpl.category ? `[${tpl.category}]` : ""}

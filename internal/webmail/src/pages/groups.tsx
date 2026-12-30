@@ -13,9 +13,77 @@ import { useBusyGate } from "@/hooks/useBusyGate"
  * own (the Exchange managedBy owner). Members can be edited by hand or imported from
  * a CSV; the backend gates every operation on ownership.
  */
+interface ManagedGroup {
+  address: string
+  ldapMastered?: boolean
+  computed?: boolean
+  listType?: number
+  dynamic?: boolean
+}
+
+function GroupNotice({ mastered, computed, dynamic }: { mastered: boolean; computed: boolean; dynamic: boolean }) {
+  const { t } = useI18n()
+  if (mastered && !computed) return <p className="text-xs text-muted-foreground">{t("groups.managedBySync")}</p>
+  if (computed && dynamic) return <p className="text-xs text-muted-foreground">{t("groups.dynamicList")}</p>
+  if (computed && !dynamic) return <p className="text-xs text-muted-foreground">{t("groups.computedList")}</p>
+  return null
+}
+
+function GroupEditorPanel({
+  selected,
+  group,
+  members,
+  saving,
+  fileRef,
+  onMembersChange,
+  onImportCsv,
+  onSave,
+}: {
+  selected: string
+  group: ManagedGroup | undefined
+  members: string
+  saving: boolean
+  fileRef: React.RefObject<HTMLInputElement | null>
+  onMembersChange: (v: string) => void
+  onImportCsv: React.ChangeEventHandler<HTMLInputElement>
+  onSave: () => void
+}) {
+  const { t } = useI18n()
+  const mastered = group?.ldapMastered ?? false
+  const computed = group?.computed ?? false
+  const dynamic = group?.dynamic ?? false
+  const readOnly = mastered || computed
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between">
+        <span className="font-medium text-sm">{selected}</span>
+        {!readOnly && (
+          <div className="flex gap-2">
+            <input ref={fileRef} type="file" accept=".csv,text/csv,text/plain" className="hidden" onChange={onImportCsv} />
+            <Button variant="outline" size="sm" onClick={() => fileRef.current?.click()}>
+              <Upload className="h-4 w-4 mr-1" /> {t("groups.importCsv")}
+            </Button>
+            <Button size="sm" onClick={onSave} disabled={saving}>
+              <Save className="h-4 w-4 mr-1" /> {t("groups.save")}
+            </Button>
+          </div>
+        )}
+      </div>
+      <GroupNotice mastered={mastered} computed={computed} dynamic={dynamic} />
+      <textarea
+        className="w-full h-72 rounded border bg-background p-3 font-mono text-sm disabled:opacity-60"
+        value={members}
+        onChange={(e) => onMembersChange(e.target.value)}
+        placeholder={t("groups.placeholder")}
+        readOnly={readOnly}
+      />
+    </div>
+  )
+}
+
 export function GroupsPage() {
   const { t } = useI18n()
-  const [groups, setGroups] = useState<{ address: string; ldapMastered?: boolean; computed?: boolean; listType?: number; dynamic?: boolean }[]>([])
+  const [groups, setGroups] = useState<ManagedGroup[]>([])
   const [loading, setLoading] = useState(true)
   const [selected, setSelected] = useState<string>("")
   const [members, setMembers] = useState<string>("")
@@ -113,56 +181,18 @@ export function GroupsPage() {
             ))}
           </ul>
 
-          {selected &&
-            (() => {
-              // AD-synced (LDAP-mastered) and domain-computed groups are read-only here:
-              // their membership is driven externally and cannot be manually overwritten.
-              const selectedGroup = groups.find((g) => g.address === selected)
-              const mastered = selectedGroup?.ldapMastered ?? false
-              const computed = selectedGroup?.computed ?? false
-              const dynamic = selectedGroup?.dynamic ?? false
-              const readOnly = mastered || computed
-              return (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="font-medium text-sm">{selected}</span>
-                    {!readOnly && (
-                      <div className="flex gap-2">
-                        <input
-                          ref={fileRef}
-                          type="file"
-                          accept=".csv,text/csv,text/plain"
-                          className="hidden"
-                          onChange={importCsv}
-                        />
-                        <Button variant="outline" size="sm" onClick={() => fileRef.current?.click()}>
-                          <Upload className="h-4 w-4 mr-1" /> {t("groups.importCsv")}
-                        </Button>
-                        <Button size="sm" onClick={save} disabled={saving}>
-                          <Save className="h-4 w-4 mr-1" /> {t("groups.save")}
-                        </Button>
-                      </div>
-                    )}
-                  </div>
-                  {mastered && !computed && (
-                    <p className="text-xs text-muted-foreground">{t("groups.managedBySync")}</p>
-                  )}
-                  {computed && dynamic && (
-                    <p className="text-xs text-muted-foreground">{t("groups.dynamicList")}</p>
-                  )}
-                  {computed && !dynamic && (
-                    <p className="text-xs text-muted-foreground">{t("groups.computedList")}</p>
-                  )}
-                  <textarea
-                    className="w-full h-72 rounded border bg-background p-3 font-mono text-sm disabled:opacity-60"
-                    value={members}
-                    onChange={(e) => setMembers(e.target.value)}
-                    placeholder={t("groups.placeholder")}
-                    readOnly={readOnly}
-                  />
-                </div>
-              )
-            })()}
+          {selected && (
+            <GroupEditorPanel
+              selected={selected}
+              group={groups.find((g) => g.address === selected)}
+              members={members}
+              saving={saving}
+              fileRef={fileRef}
+              onMembersChange={setMembers}
+              onImportCsv={importCsv}
+              onSave={save}
+            />
+          )}
         </div>
       )}
     </div>

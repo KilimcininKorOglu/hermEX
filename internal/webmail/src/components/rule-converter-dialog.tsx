@@ -89,6 +89,85 @@ function WarningList({ warnings }: { warnings: RuleConversionWarning[] }) {
   )
 }
 
+function RulesToSieveFields({
+  scriptName,
+  setScriptName,
+  activate,
+  setActivate,
+  includeDisabled,
+  setIncludeDisabled,
+  strict,
+  setStrict,
+}: {
+  scriptName: string
+  setScriptName: (v: string) => void
+  activate: boolean
+  setActivate: (v: boolean) => void
+  includeDisabled: boolean
+  setIncludeDisabled: (v: boolean) => void
+  strict: boolean
+  setStrict: (v: boolean) => void
+}) {
+  const { t } = useI18n()
+  return (
+    <div className="space-y-3">
+      <div className="space-y-1.5">
+        <Label htmlFor="rule-conv-script-name">{t("filters.converter.targetScriptName")}</Label>
+        <Input id="rule-conv-script-name" value={scriptName} onChange={(e) => setScriptName(e.target.value)} placeholder="converted" />
+      </div>
+      <div className="flex flex-wrap gap-4">
+        <label className="flex items-center gap-2 text-sm">
+          <Checkbox checked={activate} onCheckedChange={(v) => setActivate(v === true)} />
+          <span>{t("filters.converter.activateScript")}</span>
+        </label>
+        <label className="flex items-center gap-2 text-sm">
+          <Checkbox checked={includeDisabled} onCheckedChange={(v) => setIncludeDisabled(v === true)} />
+          <span>{t("filters.converter.includeDisabled")}</span>
+        </label>
+        <label className="flex items-center gap-2 text-sm">
+          <Checkbox checked={strict} onCheckedChange={(v) => setStrict(v === true)} />
+          <span>{t("filters.converter.strictMode")}</span>
+        </label>
+      </div>
+    </div>
+  )
+}
+
+function ConversionPreviewPanel({ preview }: { preview: NonNullable<PreviewState> }) {
+  const { t } = useI18n()
+  return (
+    <div className="space-y-3 rounded-lg border bg-muted/20 p-3" data-testid="rule-conv-preview">
+      {preview.strictBlocked && (
+        <div role="alert" className="flex items-center gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+          <AlertTriangle className="h-4 w-4 shrink-0" />
+          <span>{t("filters.converter.strictBlocked")}</span>
+        </div>
+      )}
+      {preview.kind === "rulesToSieve" ? (
+        <div className="space-y-1.5">
+          <div className="text-xs font-medium">{t("filters.converter.previewScriptCount", { count: String(preview.resp.ruleCount) })}</div>
+          <pre className="max-h-48 overflow-auto rounded border bg-background p-2.5 font-mono text-xs">{preview.resp.script}</pre>
+        </div>
+      ) : (
+        <div className="space-y-1.5">
+          <div className="text-xs font-medium">{t("filters.converter.previewRulesCount", { count: String(preview.resp.ruleCount) })}</div>
+          <div className="max-h-40 space-y-1 overflow-y-auto">
+            {(preview.resp.rules ?? []).map((rule, idx) => (
+              <div key={`${rule.name}-${idx}`} className="flex items-center justify-between rounded border bg-background px-2.5 py-1.5 text-xs">
+                <span className="font-medium">{rule.name}</span>
+                <span className="text-muted-foreground">
+                  {t("filters.converter.ruleSummaryMeta", { conditions: String(rule.conditionCount), actions: String(rule.actionCount) })}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      <WarningList warnings={preview.resp.warnings ?? []} />
+    </div>
+  )
+}
+
 export function RuleConverterDialog({
   open,
   onOpenChange,
@@ -119,43 +198,51 @@ export function RuleConverterDialog({
     setErrorMsg(null)
   }, [open, initialDirection, defaultScriptName, defaultScriptSource])
 
+  const finishApplied = (dir: RuleConversionDirection, toastMsg: string) => {
+    toast.success(toastMsg)
+    window.dispatchEvent(new CustomEvent("hermex:mail-changed"))
+    onApplied?.(dir)
+    onOpenChange(false)
+  }
+
+  const convertRulesToSieve = async (dryRun: boolean) => {
+    const out = await api.convertFiltersToSieve({
+      scriptName: scriptName.trim() || undefined,
+      dryRun,
+      activate: !dryRun && activate,
+      includeDisabled,
+      strict,
+    })
+    setPreview({ kind: "rulesToSieve", resp: out.data, strictBlocked: out.strictBlocked })
+    if (!dryRun && !out.strictBlocked) {
+      finishApplied("rulesToSieve", t("filters.converter.appliedToSieve", { count: String(out.data.ruleCount) }))
+    }
+  }
+
+  const convertSieveToRules = async (dryRun: boolean) => {
+    const trimmedSource = scriptSource.trim()
+    const trimmedName = scriptName.trim()
+    const out = await api.convertSieveToFilters({
+      script: trimmedSource ? scriptSource : undefined,
+      scriptName: !trimmedSource && trimmedName ? trimmedName : undefined,
+      mode,
+      dryRun,
+      strict,
+      createMissingFolders,
+      syncWebmailFilters: true,
+    })
+    setPreview({ kind: "sieveToRules", resp: out.data, strictBlocked: out.strictBlocked })
+    if (!dryRun && !out.strictBlocked) {
+      finishApplied("sieveToRules", t("filters.converter.appliedToRules", { count: String(out.data.ruleCount) }))
+    }
+  }
+
   const runConversion = async (dryRun: boolean) => {
     setBusy(true)
     setErrorMsg(null)
     try {
-      if (direction === "rulesToSieve") {
-        const out = await api.convertFiltersToSieve({
-          scriptName: scriptName.trim() || undefined,
-          dryRun,
-          activate: !dryRun && activate,
-          includeDisabled,
-          strict,
-        })
-        setPreview({ kind: "rulesToSieve", resp: out.data, strictBlocked: out.strictBlocked })
-        if (!dryRun && !out.strictBlocked) {
-          toast.success(t("filters.converter.appliedToSieve", { count: String(out.data.ruleCount) }))
-          window.dispatchEvent(new CustomEvent("hermex:mail-changed"))
-          onApplied?.("rulesToSieve")
-          onOpenChange(false)
-        }
-        return
-      }
-      const out = await api.convertSieveToFilters({
-        script: scriptSource.trim() ? scriptSource : undefined,
-        scriptName: !scriptSource.trim() && scriptName.trim() ? scriptName.trim() : undefined,
-        mode,
-        dryRun,
-        strict,
-        createMissingFolders,
-        syncWebmailFilters: true,
-      })
-      setPreview({ kind: "sieveToRules", resp: out.data, strictBlocked: out.strictBlocked })
-      if (!dryRun && !out.strictBlocked) {
-        toast.success(t("filters.converter.appliedToRules", { count: String(out.data.ruleCount) }))
-        window.dispatchEvent(new CustomEvent("hermex:mail-changed"))
-        onApplied?.("sieveToRules")
-        onOpenChange(false)
-      }
+      if (direction === "rulesToSieve") await convertRulesToSieve(dryRun)
+      else await convertSieveToRules(dryRun)
     } catch (err) {
       setErrorMsg(err instanceof Error && err.message ? err.message : t("filters.converter.failed"))
     } finally {
@@ -177,17 +264,8 @@ export function RuleConverterDialog({
         <div className="space-y-4">
           <div className="space-y-1.5">
             <Label htmlFor="rule-conv-direction">{t("filters.converter.directionLabel")}</Label>
-            <Select
-              value={direction}
-              onValueChange={(v) => {
-                setDirection(v as RuleConversionDirection)
-                setPreview(null)
-                setErrorMsg(null)
-              }}
-            >
-              <SelectTrigger id="rule-conv-direction">
-                <SelectValue />
-              </SelectTrigger>
+            <Select value={direction} onValueChange={(v) => { setDirection(v as RuleConversionDirection); setPreview(null); setErrorMsg(null) }}>
+              <SelectTrigger id="rule-conv-direction"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="rulesToSieve">{t("filters.converter.dirRulesToSieve")}</SelectItem>
                 <SelectItem value="sieveToRules">{t("filters.converter.dirSieveToRules")}</SelectItem>
@@ -196,40 +274,23 @@ export function RuleConverterDialog({
           </div>
 
           {direction === "rulesToSieve" ? (
-            <div className="space-y-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="rule-conv-script-name">{t("filters.converter.targetScriptName")}</Label>
-                <Input
-                  id="rule-conv-script-name"
-                  value={scriptName}
-                  onChange={(e) => setScriptName(e.target.value)}
-                  placeholder="converted"
-                />
-              </div>
-              <div className="flex flex-wrap gap-4">
-                <label className="flex items-center gap-2 text-sm">
-                  <Checkbox checked={activate} onCheckedChange={(v) => setActivate(v === true)} />
-                  <span>{t("filters.converter.activateScript")}</span>
-                </label>
-                <label className="flex items-center gap-2 text-sm">
-                  <Checkbox checked={includeDisabled} onCheckedChange={(v) => setIncludeDisabled(v === true)} />
-                  <span>{t("filters.converter.includeDisabled")}</span>
-                </label>
-                <label className="flex items-center gap-2 text-sm">
-                  <Checkbox checked={strict} onCheckedChange={(v) => setStrict(v === true)} />
-                  <span>{t("filters.converter.strictMode")}</span>
-                </label>
-              </div>
-            </div>
+            <RulesToSieveFields
+              scriptName={scriptName}
+              setScriptName={setScriptName}
+              activate={activate}
+              setActivate={setActivate}
+              includeDisabled={includeDisabled}
+              setIncludeDisabled={setIncludeDisabled}
+              strict={strict}
+              setStrict={setStrict}
+            />
           ) : (
             <div className="space-y-3">
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5">
                   <Label htmlFor="rule-conv-mode">{t("filters.converter.applyMode")}</Label>
                   <Select value={mode} onValueChange={(v) => setMode(v as "replace" | "append")}>
-                    <SelectTrigger id="rule-conv-mode">
-                      <SelectValue />
-                    </SelectTrigger>
+                    <SelectTrigger id="rule-conv-mode"><SelectValue /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="replace">{t("filters.converter.modeReplace")}</SelectItem>
                       <SelectItem value="append">{t("filters.converter.modeAppend")}</SelectItem>
@@ -238,12 +299,7 @@ export function RuleConverterDialog({
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="rule-conv-src-name">{t("filters.converter.sourceScriptName")}</Label>
-                  <Input
-                    id="rule-conv-src-name"
-                    value={scriptName}
-                    onChange={(e) => setScriptName(e.target.value)}
-                    placeholder={t("filters.converter.activeScriptPlaceholder")}
-                  />
+                  <Input id="rule-conv-src-name" value={scriptName} onChange={(e) => setScriptName(e.target.value)} placeholder={t("filters.converter.activeScriptPlaceholder")} />
                 </div>
               </div>
               <div className="space-y-1.5">
@@ -259,10 +315,7 @@ export function RuleConverterDialog({
               </div>
               <div className="flex flex-wrap gap-4">
                 <label className="flex items-center gap-2 text-sm">
-                  <Checkbox
-                    checked={createMissingFolders}
-                    onCheckedChange={(v) => setCreateMissingFolders(v === true)}
-                  />
+                  <Checkbox checked={createMissingFolders} onCheckedChange={(v) => setCreateMissingFolders(v === true)} />
                   <span>{t("filters.converter.createMissingFolders")}</span>
                 </label>
                 <label className="flex items-center gap-2 text-sm">
@@ -279,67 +332,13 @@ export function RuleConverterDialog({
             </div>
           )}
 
-          {preview && (
-            <div className="space-y-3 rounded-lg border bg-muted/20 p-3" data-testid="rule-conv-preview">
-              {preview.strictBlocked && (
-                <div role="alert" className="flex items-center gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-                  <AlertTriangle className="h-4 w-4 shrink-0" />
-                  <span>{t("filters.converter.strictBlocked")}</span>
-                </div>
-              )}
-              {preview.kind === "rulesToSieve" ? (
-                <div className="space-y-1.5">
-                  <div className="text-xs font-medium">
-                    {t("filters.converter.previewScriptCount", { count: String(preview.resp.ruleCount) })}
-                  </div>
-                  <pre className="max-h-48 overflow-auto rounded border bg-background p-2.5 font-mono text-xs">
-                    {preview.resp.script}
-                  </pre>
-                </div>
-              ) : (
-                <div className="space-y-1.5">
-                  <div className="text-xs font-medium">
-                    {t("filters.converter.previewRulesCount", { count: String(preview.resp.ruleCount) })}
-                  </div>
-                  <div className="max-h-40 space-y-1 overflow-y-auto">
-                    {(preview.resp.rules ?? []).map((rule, idx) => (
-                      <div key={`${rule.name}-${idx}`} className="flex items-center justify-between rounded border bg-background px-2.5 py-1.5 text-xs">
-                        <span className="font-medium">{rule.name}</span>
-                        <span className="text-muted-foreground">
-                          {t("filters.converter.ruleSummaryMeta", {
-                            conditions: String(rule.conditionCount),
-                            actions: String(rule.actionCount),
-                          })}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-              <WarningList warnings={preview.resp.warnings ?? []} />
-            </div>
-          )}
+          {preview && <ConversionPreviewPanel preview={preview} />}
         </div>
 
         <DialogFooter className="gap-2">
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
-            {t("common.cancel")}
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            data-testid="rule-conv-preview-btn"
-            onClick={() => void runConversion(true)}
-            disabled={busy}
-          >
-            {t("filters.converter.preview")}
-          </Button>
-          <Button
-            type="button"
-            data-testid="rule-conv-apply-btn"
-            onClick={() => void runConversion(false)}
-            disabled={busy || !preview || preview.strictBlocked}
-          >
+          <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>{t("common.cancel")}</Button>
+          <Button type="button" variant="outline" data-testid="rule-conv-preview-btn" onClick={() => void runConversion(true)} disabled={busy}>{t("filters.converter.preview")}</Button>
+          <Button type="button" data-testid="rule-conv-apply-btn" onClick={() => void runConversion(false)} disabled={busy || !preview || preview.strictBlocked}>
             <Play className="h-4 w-4 mr-1" />
             {t("filters.converter.apply")}
           </Button>

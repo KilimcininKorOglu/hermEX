@@ -130,6 +130,18 @@ function seriesSpan(ev: CalendarEvent): { start: string; end?: string } {
   return ev.seriesStart ? { start: ev.seriesStart, end: ev.seriesEnd } : { start: ev.start, end: ev.end }
 }
 
+function eventFormTexts(ev: CalendarEvent): Pick<EventForm, "location" | "description" | "attendees" | "optionalAttendees" | "calendarId" | "sensitivityLabelId" | "categories"> {
+  return {
+    location: ev.location ?? "",
+    description: ev.description ?? "",
+    attendees: (ev.attendees ?? []).join(", "),
+    optionalAttendees: (ev.optionalAttendees ?? []).join(", "),
+    calendarId: ev.calendarId ?? "calendar",
+    sensitivityLabelId: ev.sensitivityLabelId ?? "",
+    categories: ev.categories ?? [],
+  }
+}
+
 // eventFormOf fills the editor from a stored event. An instance of a series
 // opens the series, so its times are the series' first ones.
 export function eventFormOf(ev: CalendarEvent): EventForm {
@@ -141,23 +153,17 @@ export function eventFormOf(ev: CalendarEvent): EventForm {
     start: inputValue(allDay, span.start, tz),
     end: span.end ? inputValue(allDay, span.end, tz) : "",
     allDay,
-    location: ev.location ?? "",
-    description: ev.description ?? "",
-    attendees: (ev.attendees ?? []).join(", "),
-    optionalAttendees: (ev.optionalAttendees ?? []).join(", "),
+    ...eventFormTexts(ev),
     recurrence: recurrenceToForm(ev.recurrence),
     rscale: rscaleToForm(ev.recurrence),
     skip: skipToForm(ev.recurrence),
     timezone: tz,
     exDates: ev.exDates ? [...ev.exDates] : [],
-    calendarId: ev.calendarId ?? "calendar",
     reminder: numberText(ev.reminderMinutes, (n) => n !== 0),
     // Only the PidLidBusyStatus values the server accepts; a value another client
     // stored outside them is left unset so the server keeps it.
     busyStatus: numberText(ev.busyStatus, (n) => n >= 0 && n <= 4),
     sensitivity: numberText(ev.sensitivity, (n) => n > 0),
-    sensitivityLabelId: ev.sensitivityLabelId ?? "",
-    categories: ev.categories ?? [],
     sendInvite: false,
   }
 }
@@ -244,6 +250,10 @@ export function movedEventPayload(ev: CalendarEvent, start: Date, end: Date): Ev
   }
 }
 
+function optString(v: string): string | undefined {
+  return v || undefined
+}
+
 // eventPayload builds the create/update body from the form. timezone anchors a
 // timed event to the selected zone so a recurrence keeps its wall time across
 // DST; an all-day event stays a floating date.
@@ -254,8 +264,8 @@ export function eventPayload(form: EventForm, fallbackTimezone: string): EventPa
     start: instant(form.allDay, form.start, tz),
     end: form.end ? instant(form.allDay, form.end, tz) : undefined,
     allDay: form.allDay || undefined,
-    location: form.location || undefined,
-    description: form.description || undefined,
+    location: optString(form.location),
+    description: optString(form.description),
     attendees: listOrUndefined(parseAttendees(form.attendees)),
     optionalAttendees: listOrUndefined(parseAttendees(form.optionalAttendees)),
     recurrence: buildRRule(form.recurrence, form.rscale, form.skip),
@@ -264,7 +274,7 @@ export function eventPayload(form: EventForm, fallbackTimezone: string): EventPa
     reminderMinutes: numberOrUndefined(form.reminder),
     busyStatus: numberOrUndefined(form.busyStatus),
     sensitivity: numberOrUndefined(form.sensitivity),
-    sensitivityLabelId: form.sensitivityLabelId || undefined,
+    sensitivityLabelId: optString(form.sensitivityLabelId),
     categories: listOrUndefined(form.categories),
     sendInvite: form.sendInvite || undefined,
     timezone: form.allDay ? undefined : tz,

@@ -433,6 +433,33 @@ interface ListKeyHandlers {
   onSenderCleanup: (email: Email) => void
 }
 
+function moveTargetIndex(action: "next" | "prev" | "top" | "bottom", idx: number, len: number): number {
+  if (action === "top") return 0
+  if (action === "bottom") return len - 1
+  if (action === "next") return idx < 0 ? 0 : Math.min(idx + 1, len - 1)
+  return idx < 0 ? 0 : Math.max(idx - 1, 0)
+}
+
+function isMoveShortcut(type: NonNullable<ReturnType<typeof listShortcutAction>>["type"]): type is "next" | "prev" | "top" | "bottom" {
+  return type === "next" || type === "prev" || type === "top" || type === "bottom"
+}
+
+function dispatchListItemShortcut(
+  type: Exclude<NonNullable<ReturnType<typeof listShortcutAction>>["type"], "chord" | "next" | "prev" | "top" | "bottom">,
+  active: Email,
+  navigate: ReturnType<typeof useNavigate>,
+  handlers: ListKeyHandlers,
+): void {
+  if (type === "open") navigate(`/email/${active.id}`)
+  else if (type === "select") handlers.onToggleSelect(active.id)
+  else if (type === "archive") handlers.onArchive(active.id)
+  else if (type === "delete") handlers.onDelete(active.id)
+  else if (type === "markRead") handlers.onMarkRead(active.id)
+  else if (type === "markUnread") handlers.onMarkUnread(active.id)
+  else if (type === "star") handlers.onToggleStar(active.id)
+  else if (type === "senderCleanup") handlers.onSenderCleanup(active)
+}
+
 function useListKeys(emails: Email[], selectedId: string | null, select: (id: string) => void, handlers: ListKeyHandlers) {
   const navigate = useNavigate()
   const chordRef = useRef<string | null>(null)
@@ -450,15 +477,8 @@ function useListKeys(emails: Email[], selectedId: string | null, select: (id: st
         timerRef.current = null
       }
     }
-    const onKey = (e: KeyboardEvent) => {
-      if (!listKeysActive(e) || emails.length === 0) return
-      const act = listShortcutAction(e.key, getShortcutMode(), getShortcutProfile(), chordRef.current)
-      if (!act) {
-        clearChord()
-        return
-      }
+    const handleListAction = (act: NonNullable<ReturnType<typeof listShortcutAction>>) => {
       if (act.type === "chord") {
-        e.preventDefault()
         clearChord()
         chordRef.current = act.chord
         timerRef.current = window.setTimeout(clearChord, 1000)
@@ -466,29 +486,22 @@ function useListKeys(emails: Email[], selectedId: string | null, select: (id: st
       }
       clearChord()
       const idx = selectedId ? emails.findIndex((em) => em.id === selectedId) : -1
-      const active = idx >= 0 ? emails[idx] : emails[0]
-      if (act.type === "next" || act.type === "prev" || act.type === "top" || act.type === "bottom") {
-        e.preventDefault()
-        const targetIdx = act.type === "top"
-          ? 0
-          : act.type === "bottom"
-            ? emails.length - 1
-            : act.type === "next"
-              ? (idx < 0 ? 0 : Math.min(idx + 1, emails.length - 1))
-              : (idx < 0 ? 0 : Math.max(idx - 1, 0))
-        select(emails[targetIdx].id)
+      if (isMoveShortcut(act.type)) {
+        select(emails[moveTargetIndex(act.type, idx, emails.length)].id)
         return
       }
-      if (!active) return
+      const active = emails[idx >= 0 ? idx : 0]
+      if (active) dispatchListItemShortcut(act.type, active, navigate, handlersRef.current)
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (!listKeysActive(e) || emails.length === 0) return
+      const act = listShortcutAction(e.key, getShortcutMode(), getShortcutProfile(), chordRef.current)
+      if (!act) {
+        clearChord()
+        return
+      }
       e.preventDefault()
-      if (act.type === "open") navigate(`/email/${active.id}`)
-      else if (act.type === "select") handlersRef.current.onToggleSelect(active.id)
-      else if (act.type === "archive") handlersRef.current.onArchive(active.id)
-      else if (act.type === "delete") handlersRef.current.onDelete(active.id)
-      else if (act.type === "markRead") handlersRef.current.onMarkRead(active.id)
-      else if (act.type === "markUnread") handlersRef.current.onMarkUnread(active.id)
-      else if (act.type === "star") handlersRef.current.onToggleStar(active.id)
-      else if (act.type === "senderCleanup") handlersRef.current.onSenderCleanup(active)
+      handleListAction(act)
     }
     window.addEventListener("keydown", onKey)
     return () => {
@@ -942,6 +955,133 @@ function PreviewPane({ selectedId, t }: { selectedId: string | null; t: TFunc })
   )
 }
 
+function SelectedSenderMacroControl({
+  selectedSenders,
+  onSelect,
+}: {
+  selectedSenders: { senderEmail: string; messageId: string }[]
+  onSelect: (target: { senderEmail: string; messageId: string }) => void
+}) {
+  const { t } = useI18n()
+  if (selectedSenders.length === 0) return null
+  if (selectedSenders.length === 1) {
+    return (
+      <Button variant="outline" size="sm" onClick={() => onSelect(selectedSenders[0])}>
+        <UserX className="h-4 w-4 mr-1" />
+        {t("senderMacro.menuTrigger")}
+      </Button>
+    )
+  }
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="outline" size="sm">
+          <UserX className="h-4 w-4 mr-1" />
+          {t("senderMacro.menuTrigger")}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start">
+        {selectedSenders.map((entry) => (
+          <DropdownMenuItem key={entry.senderEmail} onClick={() => onSelect(entry)}>
+            {entry.senderEmail}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+function InboxBulkToolbar({
+  sel,
+  bulkActions,
+  selectedSenders,
+  onSnooze,
+  onSelectMacro,
+}: {
+  sel: ReturnType<typeof useBulkSelection>
+  bulkActions: BulkAction[]
+  selectedSenders: { senderEmail: string; messageId: string }[]
+  onSnooze: (iso: string) => void
+  onSelectMacro: (target: { senderEmail: string; messageId: string }) => void
+}) {
+  const { t } = useI18n()
+  return (
+    <div className="flex items-center gap-2 flex-wrap">
+      <BulkActionBar ids={sel.ids} actions={bulkActions} onClear={sel.clear} />
+      <SnoozePopover
+        onSnooze={onSnooze}
+        trigger={
+          <Button variant="outline" size="sm">
+            <AlarmClock className="h-4 w-4 mr-1" />
+            {t("snoozed.snooze")}
+          </Button>
+        }
+      />
+      <SelectedSenderMacroControl selectedSenders={selectedSenders} onSelect={onSelectMacro} />
+    </div>
+  )
+}
+
+function InboxFooterNav({
+  inboxNavMode,
+  loaded,
+  total,
+  loadingMore,
+  sentinelRef,
+  currentPage,
+  totalPages,
+  t,
+  onPage,
+}: {
+  inboxNavMode: string
+  loaded: number
+  total: number
+  loadingMore: boolean
+  sentinelRef: React.RefObject<HTMLDivElement | null>
+  currentPage: number
+  totalPages: number
+  t: TFunc
+  onPage: (update: (p: number) => number) => void
+}) {
+  if (inboxNavMode === "infinite") {
+    return <InfiniteFooter loaded={loaded} total={total} loadingMore={loadingMore} sentinelRef={sentinelRef} t={t} />
+  }
+  return <PagerFooter total={total} currentPage={currentPage} totalPages={totalPages} t={t} onPage={onPage} />
+}
+
+function resolveSenderAddr(email: Email): string {
+  const raw = email.fromEmail.includes("@") ? email.fromEmail : splitAddress(email.from || "").email
+  const clean = raw.trim().toLowerCase()
+  return clean.includes("@") ? clean : ""
+}
+
+function collectSelectedSenders(ids: string[], emails: Email[]): { senderEmail: string; messageId: string }[] {
+  const seen = new Set<string>()
+  const out: { senderEmail: string; messageId: string }[] = []
+  for (const id of ids) {
+    const em = emails.find((item) => item.id === id)
+    if (!em) continue
+    const addr = resolveSenderAddr(em)
+    if (addr && !seen.has(addr)) {
+      seen.add(addr)
+      out.push({ senderEmail: addr, messageId: em.id })
+    }
+  }
+  return out
+}
+
+function initialViewMode(): ViewMode {
+  return getCookie("hermex-view-mode") === "compact" ? "compact" : "list"
+}
+
+function initialPreviewPane(): "none" | "right" {
+  return getCookie("hermex-preview-pane") === "right" ? "right" : "none"
+}
+
+function inboxLayoutClasses(previewPane: "none" | "right"): string {
+  return previewPane === "right" ? "w-2/5 min-w-0 max-h-[calc(100vh-9rem)] overflow-y-auto" : "flex-1 min-w-0"
+}
+
 export function InboxPage({ folder = "inbox" }: InboxPageProps) {
   const navigate = useNavigate()
   const { t } = useI18n()
@@ -953,18 +1093,14 @@ export function InboxPage({ folder = "inbox" }: InboxPageProps) {
   const loading = inboxLoading
   // Row density (list = comfortable, compact = dense). The toolbar toggle persists
   // the choice in a cookie so it survives a reload (the old density preference).
-  const [viewMode, setViewModeState] = useState<ViewMode>(() =>
-    getCookie("hermex-view-mode") === "compact" ? "compact" : "list"
-  )
+  const [viewMode, setViewModeState] = useState<ViewMode>(initialViewMode)
   const setViewMode = (m: ViewMode) => {
     setViewModeState(m)
     setCookie("hermex-view-mode", m)
   }
   // Preview pane: "none" opens a message on its own page; "right" reads it inline
   // beside the list. The choice persists in a cookie (client UI preference).
-  const [previewPane, setPreviewPane] = useState<"none" | "right">(() =>
-    getCookie("hermex-preview-pane") === "right" ? "right" : "none"
-  )
+  const [previewPane, setPreviewPane] = useState<"none" | "right">(initialPreviewPane)
   // Message-list column visibility (reference MailGridColumnModel). The DB-backed
   // set is mirrored to a cookie so the first render reads it synchronously; a
   // change in Settings fires "mail-columns-changed" to re-read live.
@@ -1040,8 +1176,8 @@ export function InboxPage({ folder = "inbox" }: InboxPageProps) {
   const emails: Email[] = useMemo(() => inboxEmails.map(toEmail), [inboxEmails])
 
   const openSenderMacro = (email: Email) => {
-    const senderEmail = (email.fromEmail.includes("@") ? email.fromEmail : splitAddress(email.from || "").email).trim().toLowerCase()
-    if (!senderEmail || !senderEmail.includes("@")) return
+    const senderEmail = resolveSenderAddr(email)
+    if (!senderEmail) return
     setMacroTarget({ senderEmail, messageId: email.id })
   }
 
@@ -1250,20 +1386,7 @@ export function InboxPage({ folder = "inbox" }: InboxPageProps) {
     />
   )
 
-  const selectedSenders = useMemo(() => {
-    const seen = new Set<string>()
-    const out: { senderEmail: string; messageId: string }[] = []
-    for (const id of sel.ids) {
-      const em = emails.find((item) => item.id === id)
-      if (!em) continue
-      const addr = (em.fromEmail.includes("@") ? em.fromEmail : splitAddress(em.from || "").email).trim().toLowerCase()
-      if (addr && addr.includes("@") && !seen.has(addr)) {
-        seen.add(addr)
-        out.push({ senderEmail: addr, messageId: em.id })
-      }
-    }
-    return out
-  }, [sel.ids, emails])
+  const selectedSenders = useMemo(() => collectSelectedSenders(sel.ids, emails), [sel.ids, emails])
 
   return (
     <div className="space-y-4">
@@ -1276,41 +1399,13 @@ export function InboxPage({ folder = "inbox" }: InboxPageProps) {
           />
 
           {sel.count > 0 ? (
-            <div className="flex items-center gap-2 flex-wrap">
-              <BulkActionBar ids={sel.ids} actions={bulkActions} onClear={sel.clear} />
-              <SnoozePopover
-                onSnooze={(iso) => snoozeEmails(sel.ids, iso)}
-                trigger={
-                  <Button variant="outline" size="sm">
-                    <AlarmClock className="h-4 w-4 mr-1" />
-                    {t("snoozed.snooze")}
-                  </Button>
-                }
-              />
-              {selectedSenders.length === 1 && (
-                <Button variant="outline" size="sm" onClick={() => setMacroTarget(selectedSenders[0])}>
-                  <UserX className="h-4 w-4 mr-1" />
-                  {t("senderMacro.menuTrigger")}
-                </Button>
-              )}
-              {selectedSenders.length > 1 && (
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button variant="outline" size="sm">
-                      <UserX className="h-4 w-4 mr-1" />
-                      {t("senderMacro.menuTrigger")}
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="start">
-                    {selectedSenders.map((entry) => (
-                      <DropdownMenuItem key={entry.senderEmail} onClick={() => setMacroTarget(entry)}>
-                        {entry.senderEmail}
-                      </DropdownMenuItem>
-                    ))}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              )}
-            </div>
+            <InboxBulkToolbar
+              sel={sel}
+              bulkActions={bulkActions}
+              selectedSenders={selectedSenders}
+              onSnooze={(iso) => snoozeEmails(sel.ids, iso)}
+              onSelectMacro={setMacroTarget}
+            />
           ) : (
             <FolderActions
               loading={loading}
@@ -1362,7 +1457,7 @@ export function InboxPage({ folder = "inbox" }: InboxPageProps) {
       </div>
 
       <div className={cn(previewPane === "right" && "flex items-start gap-4")}>
-        <div className={cn("space-y-4", previewPane === "right" ? "w-2/5 min-w-0 max-h-[calc(100vh-9rem)] overflow-y-auto" : "flex-1 min-w-0")}>
+        <div className={cn("space-y-4", inboxLayoutClasses(previewPane))}>
       <div className={cn(
         "rounded-lg border bg-card",
         viewMode === "compact" && "divide-y"
@@ -1380,17 +1475,17 @@ export function InboxPage({ folder = "inbox" }: InboxPageProps) {
         />
       </div>
 
-      {inboxNavMode === "infinite" ? (
-        <InfiniteFooter
-          loaded={pageEmails.length}
-          total={inboxTotal}
-          loadingMore={inboxLoadingMore}
-          sentinelRef={loadMoreRef}
-          t={t}
-        />
-      ) : (
-        <PagerFooter total={inboxTotal} currentPage={currentPage} totalPages={totalPages} t={t} onPage={setPage} />
-      )}
+      <InboxFooterNav
+        inboxNavMode={inboxNavMode}
+        loaded={pageEmails.length}
+        total={inboxTotal}
+        loadingMore={inboxLoadingMore}
+        sentinelRef={loadMoreRef}
+        currentPage={currentPage}
+        totalPages={totalPages}
+        t={t}
+        onPage={setPage}
+      />
         </div>
         {previewPane === "right" && <PreviewPane selectedId={selectedId} t={t} />}
       </div>

@@ -195,6 +195,95 @@ function PollCard({
   )
 }
 
+function PollOptionsCheckboxes({
+  policy,
+  holdSlots,
+  setHoldSlots,
+  autoSchedule,
+  setAutoSchedule,
+  allowOpen,
+  setAllowOpen,
+  sendEmails,
+  setSendEmails,
+}: {
+  policy: MeetingPollListResponse | null | undefined
+  holdSlots: boolean
+  setHoldSlots: (v: boolean) => void
+  autoSchedule: boolean
+  setAutoSchedule: (v: boolean) => void
+  allowOpen: boolean
+  setAllowOpen: (v: boolean) => void
+  sendEmails: boolean
+  setSendEmails: (v: boolean) => void
+}) {
+  const { t } = useI18n()
+  return (
+    <div className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-2">
+      {policy?.allowCalendarHolds && (
+        <label className="flex items-center gap-2 text-xs">
+          <Checkbox checked={holdSlots} onCheckedChange={(v) => setHoldSlots(v === true)} />
+          <span>{t("meetingPolls.optHoldSlots")}</span>
+        </label>
+      )}
+      {policy?.allowAutoSchedule && (
+        <label className="flex items-center gap-2 text-xs">
+          <Checkbox checked={autoSchedule} onCheckedChange={(v) => setAutoSchedule(v === true)} />
+          <span>{t("meetingPolls.optAutoSchedule")}</span>
+        </label>
+      )}
+      {policy?.allowOpenVoting && (
+        <label className="flex items-center gap-2 text-xs">
+          <Checkbox checked={allowOpen} onCheckedChange={(v) => setAllowOpen(v === true)} />
+          <span>{t("meetingPolls.optOpenVoting")}</span>
+        </label>
+      )}
+      <label className="flex items-center gap-2 text-xs">
+        <Checkbox checked={sendEmails} onCheckedChange={(v) => setSendEmails(v === true)} />
+        <span>{t("meetingPolls.optSendEmails")}</span>
+      </label>
+    </div>
+  )
+}
+
+function buildPollSlots(slots: string[], duration: number) {
+  return slots.map((raw) => {
+    const start = new Date(raw)
+    const end = new Date(start.getTime() + duration * 60 * 1000)
+    return { start: start.toISOString(), end: end.toISOString() }
+  })
+}
+
+function buildCreatePollPayload(
+  fields: {
+    title: string
+    description: string
+    location: string
+    duration: number
+    tz: string
+    holdSlots: boolean
+    autoSchedule: boolean
+    allowOpen: boolean
+    sendEmails: boolean
+    slots: string[]
+    participantsRaw: string
+  },
+  policy: MeetingPollListResponse | null,
+) {
+  return {
+    title: fields.title.trim(),
+    description: fields.description.trim(),
+    location: fields.location.trim(),
+    durationMinutes: fields.duration,
+    timezone: fields.tz,
+    holdSlots: fields.holdSlots && Boolean(policy?.allowCalendarHolds),
+    autoSchedule: fields.autoSchedule && Boolean(policy?.allowAutoSchedule),
+    allowOpenVoting: fields.allowOpen && Boolean(policy?.allowOpenVoting),
+    sendEmails: fields.sendEmails,
+    slots: buildPollSlots(fields.slots, fields.duration),
+    participants: parseParticipantLines(fields.participantsRaw),
+  }
+}
+
 function CreatePollDialog({
   open,
   onOpenChange,
@@ -258,24 +347,12 @@ function CreatePollDialog({
     }
     setBusy(true)
     try {
-      const builtSlots = slots.map((raw) => {
-        const start = new Date(raw)
-        const end = new Date(start.getTime() + duration * 60 * 1000)
-        return { start: start.toISOString(), end: end.toISOString() }
-      })
-      await api.createMeetingPoll({
-        title: title.trim(),
-        description: description.trim(),
-        location: location.trim(),
-        durationMinutes: duration,
-        timezone: tz,
-        holdSlots: holdSlots && !!policy?.allowCalendarHolds,
-        autoSchedule: autoSchedule && !!policy?.allowAutoSchedule,
-        allowOpenVoting: allowOpen && !!policy?.allowOpenVoting,
-        sendEmails,
-        slots: builtSlots,
-        participants: parseParticipantLines(participantsRaw),
-      })
+      await api.createMeetingPoll(
+        buildCreatePollPayload(
+          { title, description, location, duration, tz, holdSlots, autoSchedule, allowOpen, sendEmails, slots, participantsRaw },
+          policy,
+        ),
+      )
       toast.success(t("meetingPolls.created"))
       setTitle("")
       setLocation("")
@@ -380,30 +457,17 @@ function CreatePollDialog({
               ))}
             </div>
           </div>
-          <div className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-2">
-            {policy?.allowCalendarHolds && (
-              <label className="flex items-center gap-2 text-xs">
-                <Checkbox checked={holdSlots} onCheckedChange={(v) => setHoldSlots(v === true)} />
-                <span>{t("meetingPolls.optHoldSlots")}</span>
-              </label>
-            )}
-            {policy?.allowAutoSchedule && (
-              <label className="flex items-center gap-2 text-xs">
-                <Checkbox checked={autoSchedule} onCheckedChange={(v) => setAutoSchedule(v === true)} />
-                <span>{t("meetingPolls.optAutoSchedule")}</span>
-              </label>
-            )}
-            {policy?.allowOpenVoting && (
-              <label className="flex items-center gap-2 text-xs">
-                <Checkbox checked={allowOpen} onCheckedChange={(v) => setAllowOpen(v === true)} />
-                <span>{t("meetingPolls.optOpenVoting")}</span>
-              </label>
-            )}
-            <label className="flex items-center gap-2 text-xs">
-              <Checkbox checked={sendEmails} onCheckedChange={(v) => setSendEmails(v === true)} />
-              <span>{t("meetingPolls.optSendEmails")}</span>
-            </label>
-          </div>
+          <PollOptionsCheckboxes
+            policy={policy}
+            holdSlots={holdSlots}
+            setHoldSlots={setHoldSlots}
+            autoSchedule={autoSchedule}
+            setAutoSchedule={setAutoSchedule}
+            allowOpen={allowOpen}
+            setAllowOpen={setAllowOpen}
+            sendEmails={sendEmails}
+            setSendEmails={setSendEmails}
+          />
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
@@ -415,6 +479,55 @@ function CreatePollDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  )
+}
+
+function MeetingPollsContent({
+  loading,
+  enabled,
+  polls,
+  onFinalize,
+  onCancel,
+  onDelete,
+  onCopyLink,
+}: {
+  loading: boolean
+  enabled: boolean
+  polls: MeetingPoll[]
+  onFinalize: (pollId: string, slotId: number) => Promise<void>
+  onCancel: (pollId: string) => Promise<void>
+  onDelete: (pollId: string) => Promise<void>
+  onCopyLink: (url: string) => Promise<void>
+}) {
+  const { t } = useI18n()
+  if (loading) return <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
+  if (!enabled) {
+    return (
+      <div className="rounded-lg border p-6 text-center text-sm text-muted-foreground">
+        {t("meetingPolls.disabledByPolicy")}
+      </div>
+    )
+  }
+  if (polls.length === 0) {
+    return (
+      <div className="rounded-lg border p-8 text-center text-sm text-muted-foreground">
+        {t("meetingPolls.empty")}
+      </div>
+    )
+  }
+  return (
+    <div className="space-y-4">
+      {polls.map((poll) => (
+        <PollCard
+          key={poll.id}
+          poll={poll}
+          onFinalize={onFinalize}
+          onCancel={onCancel}
+          onDelete={onDelete}
+          onCopyLink={onCopyLink}
+        />
+      ))}
+    </div>
   )
 }
 
@@ -494,31 +607,15 @@ export function MeetingPollsPage() {
       />
       <p className="text-sm text-muted-foreground">{t("meetingPolls.subtitle")}</p>
 
-      {loading && <p className="text-sm text-muted-foreground">{t("common.loading")}</p>}
-      {!loading && data?.enabled === false && (
-        <div className="rounded-lg border p-6 text-center text-sm text-muted-foreground">
-          {t("meetingPolls.disabledByPolicy")}
-        </div>
-      )}
-      {!loading && data?.enabled !== false && polls.length === 0 && (
-        <div className="rounded-lg border p-8 text-center text-sm text-muted-foreground">
-          {t("meetingPolls.empty")}
-        </div>
-      )}
-      {!loading && polls.length > 0 && (
-        <div className="space-y-4">
-          {polls.map((poll) => (
-            <PollCard
-              key={poll.id}
-              poll={poll}
-              onFinalize={handleFinalize}
-              onCancel={handleCancel}
-              onDelete={handleDelete}
-              onCopyLink={handleCopyLink}
-            />
-          ))}
-        </div>
-      )}
+      <MeetingPollsContent
+        loading={loading}
+        enabled={data?.enabled !== false}
+        polls={polls}
+        onFinalize={handleFinalize}
+        onCancel={handleCancel}
+        onDelete={handleDelete}
+        onCopyLink={handleCopyLink}
+      />
       <CreatePollDialog open={dialogOpen} onOpenChange={setDialogOpen} policy={data} onCreated={load} />
     </div>
   )

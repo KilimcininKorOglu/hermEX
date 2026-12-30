@@ -22,6 +22,105 @@ function isScopeDisabled(scope: string, settings: UserMCPSettings | null): boole
   return false
 }
 
+function UserMCPTokenList({
+  tokens,
+  busyID,
+  onRevoke,
+}: {
+  tokens: UserMCPTokenInfo[]
+  busyID: number | null
+  onRevoke: (id: number) => void
+}) {
+  const { t } = useI18n()
+  if (tokens.length === 0) return <p className="text-sm text-muted-foreground">{t("settings.userMcp.empty")}</p>
+  return (
+    <ul className="divide-y rounded-lg border">
+      {tokens.map((tok) => (
+        <li key={tok.id} className="flex items-center justify-between gap-4 px-4 py-3 text-sm">
+          <div className="min-w-0">
+            <div className="font-medium">
+              {tok.name} <span className="font-mono text-xs text-muted-foreground">({tok.prefix}...)</span>
+            </div>
+            <div className="text-xs text-muted-foreground break-all">
+              {tok.scopes.join(", ")} &middot;{" "}
+              {tok.last_used_at
+                ? t("settings.userMcp.lastUsed", { when: formatWhen(new Date(tok.last_used_at * 1000).toISOString(), t) })
+                : t("settings.userMcp.neverUsed")}
+            </div>
+          </div>
+          <Button type="button" variant="ghost" size="icon" disabled={busyID === tok.id} onClick={() => onRevoke(tok.id)} aria-label={t("settings.userMcp.revoke")}>
+            <Trash2 className="h-4 w-4 text-destructive" />
+          </Button>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function UserMCPCreateForm({
+  settings,
+  name,
+  setName,
+  ttlDays,
+  setTTLDays,
+  availableScopes,
+  selected,
+  busy,
+  onToggleScope,
+  onCreate,
+}: {
+  settings: UserMCPSettings | null
+  name: string
+  setName: (v: string) => void
+  ttlDays: number
+  setTTLDays: (v: number) => void
+  availableScopes: string[]
+  selected: string[]
+  busy: boolean
+  onToggleScope: (sc: string) => void
+  onCreate: () => void
+}) {
+  const { t } = useI18n()
+  const formDisabled = !settings?.enabled || busy
+  return (
+    <div className="space-y-3 rounded-md border p-4">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="space-y-1">
+          <Label htmlFor="user-mcp-name">{t("settings.userMcp.tokenName")}</Label>
+          <Input id="user-mcp-name" value={name} onChange={(e) => setName(e.target.value)} placeholder={t("settings.userMcp.tokenNamePlaceholder")} disabled={formDisabled} />
+        </div>
+        <div className="space-y-1">
+          <Label htmlFor="user-mcp-ttl">{t("settings.userMcp.ttlDays")}</Label>
+          <Input id="user-mcp-ttl" type="number" min={1} max={settings?.max_token_ttl_days ?? 90} value={ttlDays} onChange={(e) => setTTLDays(Number(e.target.value) || 1)} disabled={formDisabled} />
+        </div>
+      </div>
+      <div className="space-y-2">
+        <div className="text-sm font-medium">{t("settings.userMcp.scopesLabel")}</div>
+        <div className="grid gap-2 sm:grid-cols-2">
+          {availableScopes.map((sc) => {
+            const disabled = isScopeDisabled(sc, settings)
+            return (
+              <label key={sc} className="flex items-start gap-2 text-xs">
+                <input type="checkbox" checked={!disabled && selected.includes(sc)} disabled={disabled} onChange={() => onToggleScope(sc)} />
+                <span>
+                  <span className="font-mono font-medium">{sc}</span>
+                  {sc === "mcp:mail.send" && !settings?.allow_send && (
+                    <span className="block text-muted-foreground">{t("settings.userMcp.sendDisabled")}</span>
+                  )}
+                </span>
+              </label>
+            )
+          })}
+        </div>
+      </div>
+      <Button type="button" onClick={onCreate} disabled={formDisabled}>
+        <Plus className="mr-1 h-4 w-4" />
+        {t("settings.userMcp.create")}
+      </Button>
+    </div>
+  )
+}
+
 // UserMCPCard lets users mint, inspect, and revoke personal MCP Bearer tokens
 // scoped to their own mailbox, calendar, contacts, tasks, shared mailboxes, and
 // Public Folders, alongside recent /mcp/user audit events.
@@ -59,15 +158,15 @@ export function UserMCPCard() {
     void load()
   }, [load])
 
+  const availableScopes = settings?.available_scopes ?? []
+
   const toggleScope = (sc: string) => {
     setSelected((prev) => (prev.includes(sc) ? prev.filter((item) => item !== sc) : [...prev, sc]))
   }
 
   const create = async () => {
     if (busy || !settings?.enabled) return
-    const scopes = selected.filter(
-      (sc) => availableScopes.includes(sc) && !isScopeDisabled(sc, settings),
-    )
+    const scopes = selected.filter((sc) => availableScopes.includes(sc) && !isScopeDisabled(sc, settings))
     if (scopes.length === 0) {
       toast.error(t("settings.userMcp.selectScope"))
       return
@@ -109,8 +208,6 @@ export function UserMCPCard() {
     }
   }
 
-  const availableScopes = settings?.available_scopes ?? []
-
   return (
     <div className="rounded-lg border bg-card p-6 space-y-5">
       <div className="flex items-center gap-4">
@@ -142,9 +239,7 @@ export function UserMCPCard() {
               bodyKb: String(Math.round(settings.max_body_bytes / 1024)),
             })}
           </div>
-          {!settings.enabled && (
-            <p className="text-xs font-medium text-destructive">{t("settings.userMcp.disabledByAdmin")}</p>
-          )}
+          {!settings.enabled && <p className="text-xs font-medium text-destructive">{t("settings.userMcp.disabledByAdmin")}</p>}
         </div>
       )}
 
@@ -157,105 +252,27 @@ export function UserMCPCard() {
               <Copy className="mr-1 h-3.5 w-3.5" />
               {t("settings.userMcp.copy")}
             </Button>
-            <Button type="button" variant="ghost" size="sm" onClick={() => setMintedToken("")}>
-              {t("settings.userMcp.dismiss")}
-            </Button>
+            <Button type="button" variant="ghost" size="sm" onClick={() => setMintedToken("")}>{t("settings.userMcp.dismiss")}</Button>
           </div>
         </div>
       )}
 
-      <div className="space-y-3 rounded-md border p-4">
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="space-y-1">
-            <Label htmlFor="user-mcp-name">{t("settings.userMcp.tokenName")}</Label>
-            <Input
-              id="user-mcp-name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder={t("settings.userMcp.tokenNamePlaceholder")}
-              disabled={!settings?.enabled || busy}
-            />
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="user-mcp-ttl">{t("settings.userMcp.ttlDays")}</Label>
-            <Input
-              id="user-mcp-ttl"
-              type="number"
-              min={1}
-              max={settings?.max_token_ttl_days ?? 90}
-              value={ttlDays}
-              onChange={(e) => setTTLDays(Number(e.target.value) || 1)}
-              disabled={!settings?.enabled || busy}
-            />
-          </div>
-        </div>
-
-        <div className="space-y-2">
-          <div className="text-sm font-medium">{t("settings.userMcp.scopesLabel")}</div>
-          <div className="grid gap-2 sm:grid-cols-2">
-            {availableScopes.map((sc) => {
-              const disabled = isScopeDisabled(sc, settings)
-              return (
-                <label key={sc} className="flex items-start gap-2 text-xs">
-                  <input
-                    type="checkbox"
-                    checked={!disabled && selected.includes(sc)}
-                    disabled={disabled}
-                    onChange={() => toggleScope(sc)}
-                  />
-                  <span>
-                    <span className="font-mono font-medium">{sc}</span>
-                    {sc === "mcp:mail.send" && !settings?.allow_send && (
-                      <span className="block text-muted-foreground">{t("settings.userMcp.sendDisabled")}</span>
-                    )}
-                  </span>
-                </label>
-              )
-            })}
-          </div>
-        </div>
-
-        <Button type="button" onClick={() => void create()} disabled={!settings?.enabled || busy}>
-          <Plus className="mr-1 h-4 w-4" />
-          {t("settings.userMcp.create")}
-        </Button>
-      </div>
+      <UserMCPCreateForm
+        settings={settings}
+        name={name}
+        setName={setName}
+        ttlDays={ttlDays}
+        setTTLDays={setTTLDays}
+        availableScopes={availableScopes}
+        selected={selected}
+        busy={busy}
+        onToggleScope={toggleScope}
+        onCreate={() => void create()}
+      />
 
       <div className="space-y-2">
         <h4 className="text-sm font-medium">{t("settings.userMcp.activeTokens")}</h4>
-        {tokens.length === 0 ? (
-          <p className="text-sm text-muted-foreground">{t("settings.userMcp.empty")}</p>
-        ) : (
-          <ul className="divide-y rounded-lg border">
-            {tokens.map((tok) => (
-              <li key={tok.id} className="flex items-center justify-between gap-4 px-4 py-3 text-sm">
-                <div className="min-w-0">
-                  <div className="font-medium">
-                    {tok.name} <span className="font-mono text-xs text-muted-foreground">({tok.prefix}...)</span>
-                  </div>
-                  <div className="text-xs text-muted-foreground break-all">
-                    {tok.scopes.join(", ")} &middot;{" "}
-                    {tok.last_used_at
-                      ? t("settings.userMcp.lastUsed", {
-                          when: formatWhen(new Date(tok.last_used_at * 1000).toISOString(), t),
-                        })
-                      : t("settings.userMcp.neverUsed")}
-                  </div>
-                </div>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  disabled={busyID === tok.id}
-                  onClick={() => void revoke(tok.id)}
-                  aria-label={t("settings.userMcp.revoke")}
-                >
-                  <Trash2 className="h-4 w-4 text-destructive" />
-                </Button>
-              </li>
-            ))}
-          </ul>
-        )}
+        <UserMCPTokenList tokens={tokens} busyID={busyID} onRevoke={(id) => void revoke(id)} />
       </div>
 
       <div className="space-y-2">

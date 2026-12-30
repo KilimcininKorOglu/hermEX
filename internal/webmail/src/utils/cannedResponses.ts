@@ -45,31 +45,36 @@ function firstWord(value: string | undefined): string {
   return cleaned.split(/\s+/)[0] ?? ""
 }
 
-function buildVarMap(ctx: TemplateVariableContext): Record<string, string> {
-  const dt = ctx.now ?? new Date()
-  const yyyy = dt.getFullYear()
-  const mm = String(dt.getMonth() + 1).padStart(2, "0")
-  const dd = String(dt.getDate()).padStart(2, "0")
-  const hh = String(dt.getHours()).padStart(2, "0")
-  const min = String(dt.getMinutes()).padStart(2, "0")
-  const senderName = ctx.senderName?.trim() || ctx.senderEmail?.trim() || ""
-  const senderEmail = ctx.senderEmail?.trim() || ctx.email?.trim() || ""
-  const myName = ctx.myName?.trim() || ctx.myEmail?.trim() || ""
+function cleanTrim(v: string | undefined, fallback = ""): string {
+  return v?.trim() || fallback
+}
+
+function formatDateTimeVars(dt: Date): { date: string; time: string } {
+  const pad = (n: number) => String(n).padStart(2, "0")
   return {
-    first_name: ctx.firstName?.trim() || firstWord(ctx.senderName),
-    last_name: ctx.lastName?.trim() || "",
-    company: ctx.company?.trim() || "",
-    title: ctx.title?.trim() || "",
-    email: ctx.email?.trim() || senderEmail,
-    sender_name: senderName,
+    date: `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`,
+    time: `${pad(dt.getHours())}:${pad(dt.getMinutes())}`,
+  }
+}
+
+function buildVarMap(ctx: TemplateVariableContext): Record<string, string> {
+  const { date, time } = formatDateTimeVars(ctx.now ?? new Date())
+  const senderEmail = cleanTrim(ctx.senderEmail, cleanTrim(ctx.email))
+  return {
+    first_name: cleanTrim(ctx.firstName, firstWord(ctx.senderName)),
+    last_name: cleanTrim(ctx.lastName),
+    company: cleanTrim(ctx.company),
+    title: cleanTrim(ctx.title),
+    email: cleanTrim(ctx.email, senderEmail),
+    sender_name: cleanTrim(ctx.senderName, senderEmail),
     sender_email: senderEmail,
-    my_name: myName,
-    my_email: ctx.myEmail?.trim() || "",
-    my_first_name: ctx.myFirstName?.trim() || firstWord(ctx.myName),
-    my_company: ctx.myCompany?.trim() || "",
-    subject: ctx.subject?.trim() || "",
-    date: `${yyyy}-${mm}-${dd}`,
-    time: `${hh}:${min}`,
+    my_name: cleanTrim(ctx.myName, cleanTrim(ctx.myEmail)),
+    my_email: cleanTrim(ctx.myEmail),
+    my_first_name: cleanTrim(ctx.myFirstName, firstWord(ctx.myName)),
+    my_company: cleanTrim(ctx.myCompany),
+    subject: cleanTrim(ctx.subject),
+    date,
+    time,
   }
 }
 

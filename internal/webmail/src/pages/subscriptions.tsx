@@ -67,6 +67,29 @@ function statusLabelKey(status: string): string {
   }
 }
 
+function subscriptionDialogDescKey(method?: string): string {
+  if (method === "one_click") return "subscriptions.dialogDescOneClick"
+  if (method === "mailto") return "subscriptions.dialogDescMailto"
+  return "subscriptions.dialogDescLink"
+}
+
+function subscriptionBadgeVariant(status: string): "secondary" | "destructive" | "outline" {
+  if (status === "unsubscribed") return "secondary"
+  return status === "failed" ? "destructive" : "outline"
+}
+
+function SubscriptionStatGrid({ summary }: { summary: { totalSenders: number; totalMessages: number; oneClickReady: number; unsubscribed: number } }) {
+  const { t } = useI18n()
+  return (
+    <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+      <StatCard label={t("subscriptions.statSenders")} value={summary.totalSenders} />
+      <StatCard label={t("subscriptions.statMessages")} value={summary.totalMessages} />
+      <StatCard label={t("subscriptions.statOneClick")} value={summary.oneClickReady} />
+      <StatCard label={t("subscriptions.statUnsubscribed")} value={summary.unsubscribed} />
+    </div>
+  )
+}
+
 export function SubscriptionsPage() {
   const navigate = useNavigate()
   const { t } = useI18n()
@@ -176,11 +199,7 @@ export function SubscriptionsPage() {
   }
 
   const allSelected = items.length > 0 && items.every((item) => sel.isSelected(item.key))
-  const dialogDescKey = target?.method === "one_click"
-    ? "subscriptions.dialogDescOneClick"
-    : target?.method === "mailto"
-      ? "subscriptions.dialogDescMailto"
-      : "subscriptions.dialogDescLink"
+  const dialogDescKey = subscriptionDialogDescKey(target?.method)
 
   return (
     <div className="space-y-4">
@@ -204,12 +223,7 @@ export function SubscriptionsPage() {
         </div>
       )}
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <StatCard label={t("subscriptions.statSenders")} value={summary.totalSenders} />
-        <StatCard label={t("subscriptions.statMessages")} value={summary.totalMessages} />
-        <StatCard label={t("subscriptions.statOneClick")} value={summary.oneClickReady} />
-        <StatCard label={t("subscriptions.statUnsubscribed")} value={summary.unsubscribed} />
-      </div>
+      <SubscriptionStatGrid summary={summary} />
 
       <div className="flex flex-wrap items-center gap-3 rounded-lg border bg-card p-3">
         <Input
@@ -376,6 +390,36 @@ function StatCard({ label, value }: { label: string; value: number }) {
   )
 }
 
+function SubscriptionStatusCell({ status, blocked }: { status: string; blocked: boolean }) {
+  const { t } = useI18n()
+  return (
+    <div className="flex flex-wrap items-center gap-1">
+      <Badge variant={subscriptionBadgeVariant(status)}>{t(statusLabelKey(status))}</Badge>
+      {blocked && <Badge variant="destructive">{t("subscriptions.blockedBadge")}</Badge>}
+    </div>
+  )
+}
+
+function SubscriptionMethodCell({ method, oneClickAvailable, dkimVerified }: {
+  method?: string
+  oneClickAvailable: boolean
+  dkimVerified: boolean
+}) {
+  const { t } = useI18n()
+  return (
+    <div className="flex flex-wrap items-center gap-1">
+      <Badge variant={oneClickAvailable ? "default" : "secondary"}>{t(methodLabelKey(method))}</Badge>
+      {dkimVerified ? (
+        <Badge variant="outline" className="gap-1 border-emerald-500 text-emerald-700 dark:text-emerald-300">
+          <ShieldCheck className="h-3 w-3" />{t("subscriptions.dkimBadge")}
+        </Badge>
+      ) : (
+        <Badge variant="outline" className="text-muted-foreground">{t("subscriptions.dkimUnverified")}</Badge>
+      )}
+    </div>
+  )
+}
+
 function SubscriptionRow({
   item,
   selected,
@@ -425,31 +469,10 @@ function SubscriptionRow({
           : t("subscriptions.freqOnce")}
       </td>
       <td className="px-3 py-3">
-        <div className="flex flex-wrap items-center gap-1">
-          <Badge variant={item.oneClickAvailable ? "default" : "secondary"}>
-            {t(methodLabelKey(item.method))}
-          </Badge>
-          {item.dkimVerified ? (
-            <Badge variant="outline" className="gap-1 border-emerald-500 text-emerald-700 dark:text-emerald-300">
-              <ShieldCheck className="h-3 w-3" />
-              {t("subscriptions.dkimBadge")}
-            </Badge>
-          ) : (
-            <Badge variant="outline" className="text-muted-foreground">
-              {t("subscriptions.dkimUnverified")}
-            </Badge>
-          )}
-        </div>
+        <SubscriptionMethodCell method={item.method} oneClickAvailable={item.oneClickAvailable} dkimVerified={item.dkimVerified} />
       </td>
       <td className="px-3 py-3">
-        <div className="flex flex-wrap items-center gap-1">
-          <Badge variant={item.status === "unsubscribed" ? "secondary" : item.status === "failed" ? "destructive" : "outline"}>
-            {t(statusLabelKey(item.status))}
-          </Badge>
-          {item.blocked && (
-            <Badge variant="destructive">{t("subscriptions.blockedBadge")}</Badge>
-          )}
-        </div>
+        <SubscriptionStatusCell status={item.status} blocked={item.blocked} />
       </td>
       <td className="px-3 py-3 text-right">
         <div className="flex justify-end gap-1">

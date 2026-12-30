@@ -31,6 +31,14 @@ interface SenderMacroDialogProps {
   onCompleted?: (res: SenderMacroResponse) => void
 }
 
+const UNSUBSCRIBE_TOAST_KEY: Record<string, string> = {
+  unsubscribed: "senderMacro.toast.unsubscribed",
+  manual_required: "senderMacro.toast.manualUnsubscribe",
+  not_available: "senderMacro.toast.noUnsubscribe",
+  disabled: "senderMacro.toast.unsubscribeDisabled",
+  failed: "senderMacro.toast.unsubscribeFailed",
+}
+
 function macroToastSummary(
   res: SenderMacroResponse,
   t: (k: string, params?: Record<string, string>) => string,
@@ -46,18 +54,76 @@ function macroToastSummary(
   } else if (res.blockSupported === false) {
     parts.push(t("senderMacro.toast.blockUnsupported"))
   }
-  if (res.unsubscribeStatus === "unsubscribed") {
-    parts.push(t("senderMacro.toast.unsubscribed"))
-  } else if (res.unsubscribeStatus === "manual_required") {
-    parts.push(t("senderMacro.toast.manualUnsubscribe"))
-  } else if (res.unsubscribeStatus === "not_available") {
-    parts.push(t("senderMacro.toast.noUnsubscribe"))
-  } else if (res.unsubscribeStatus === "disabled") {
-    parts.push(t("senderMacro.toast.unsubscribeDisabled"))
-  } else if (res.unsubscribeStatus === "failed") {
-    parts.push(t("senderMacro.toast.unsubscribeFailed"))
-  }
+  const unsubKey = res.unsubscribeStatus ? UNSUBSCRIBE_TOAST_KEY[res.unsubscribeStatus] : undefined
+  if (unsubKey) parts.push(t(unsubKey))
   return parts.join(" ")
+}
+
+function MacroPreviewSummary({
+  preview,
+  wantsUnsub,
+}: {
+  preview: SenderMacroResponse
+  wantsUnsub: boolean
+}) {
+  const { t } = useI18n()
+  return (
+    <div className="space-y-2 text-sm">
+      <p>
+        {preview.capped
+          ? t("senderMacro.previewCapped", { count: String(preview.matchedCount) })
+          : t("senderMacro.previewCount", { count: String(preview.matchedCount) })}
+      </p>
+      {preview.affectedFolders.length > 0 && (
+        <p className="text-muted-foreground">
+          {t("senderMacro.folders", { folders: preview.affectedFolders.join(", ") })}
+        </p>
+      )}
+      {wantsUnsub && !preview.hasUnsubscribe && (
+        <p className="text-muted-foreground">{t("senderMacro.noUnsubscribeHeader")}</p>
+      )}
+      {preview.unsubscribeStatus === "manual_required" && preview.unsubscribeWebUrl && (
+        <a
+          href={preview.unsubscribeWebUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1.5 text-primary hover:underline"
+        >
+          <ExternalLink className="h-4 w-4" />
+          {t("senderMacro.openUnsubscribeLink")}
+        </a>
+      )}
+    </div>
+  )
+}
+
+function needsUnsubscribeHeader(action: SenderMacroAction): boolean {
+  return action === "archive_unsubscribe" || action === "archive_block_unsubscribe"
+}
+
+function MacroDialogStatus({
+  loadingPreview,
+  preview,
+  error,
+  wantsUnsub,
+}: {
+  loadingPreview: boolean
+  preview: SenderMacroResponse | null
+  error: string | null
+  wantsUnsub: boolean
+}) {
+  const { t } = useI18n()
+  if (loadingPreview) {
+    return (
+      <div className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
+        <Loader2 className="h-4 w-4 animate-spin" />
+        {t("senderMacro.loadingPreview")}
+      </div>
+    )
+  }
+  if (error) return <p className="text-sm text-destructive" role="alert">{error}</p>
+  if (!preview) return null
+  return <MacroPreviewSummary preview={preview} wantsUnsub={wantsUnsub} />
 }
 
 export function SenderMacroDialog({
@@ -117,7 +183,7 @@ export function SenderMacroDialog({
     }
   }
 
-  const wantsUnsub = action === "archive_unsubscribe" || action === "archive_block_unsubscribe"
+  const wantsUnsub = needsUnsubscribeHeader(action)
   const destructive = action === "delete_block"
 
   return (
@@ -139,65 +205,22 @@ export function SenderMacroDialog({
               className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
             >
               {SENDER_MACRO_ACTIONS.map((opt) => (
-                <option key={opt} value={opt}>
-                  {t(`senderMacro.actions.${opt}`)}
-                </option>
+                <option key={opt} value={opt}>{t(`senderMacro.actions.${opt}`)}</option>
               ))}
             </select>
           </div>
 
-          {loadingPreview && (
-            <div className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              {t("senderMacro.loadingPreview")}
-            </div>
-          )}
-
-          {!loadingPreview && preview && !error && (
-            <div className="space-y-2 text-sm">
-              <p>
-                {preview.capped
-                  ? t("senderMacro.previewCapped", { count: String(preview.matchedCount) })
-                  : t("senderMacro.previewCount", { count: String(preview.matchedCount) })}
-              </p>
-              {preview.affectedFolders.length > 0 && (
-                <p className="text-muted-foreground">
-                  {t("senderMacro.folders", { folders: preview.affectedFolders.join(", ") })}
-                </p>
-              )}
-              {wantsUnsub && !preview.hasUnsubscribe && (
-                <p className="text-muted-foreground">{t("senderMacro.noUnsubscribeHeader")}</p>
-              )}
-              {preview.unsubscribeStatus === "manual_required" && preview.unsubscribeWebUrl && (
-                <a
-                  href={preview.unsubscribeWebUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 text-primary hover:underline"
-                >
-                  <ExternalLink className="h-4 w-4" />
-                  {t("senderMacro.openUnsubscribeLink")}
-                </a>
-              )}
-            </div>
-          )}
-
-          {error && (
-            <p className="text-sm text-destructive" role="alert">
-              {error}
-            </p>
-          )}
+          <MacroDialogStatus
+            loadingPreview={loadingPreview}
+            preview={preview}
+            error={error}
+            wantsUnsub={wantsUnsub}
+          />
         </div>
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={running}>
-            {t("common.cancel")}
-          </Button>
-          <Button
-            variant={destructive ? "destructive" : "default"}
-            onClick={() => void handleConfirm()}
-            disabled={running || loadingPreview}
-          >
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={running}>{t("common.cancel")}</Button>
+          <Button variant={destructive ? "destructive" : "default"} onClick={() => void handleConfirm()} disabled={running || loadingPreview}>
             {running ? t("common.loading") : t(`senderMacro.confirm.${action}`)}
           </Button>
         </DialogFooter>

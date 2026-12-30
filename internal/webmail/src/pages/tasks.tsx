@@ -506,13 +506,23 @@ export function TasksPage() {
     }
   }
 
+function resolveTaskMergePayload(
+  mode: "mine" | "merge",
+  conflict: ConflictPayload<Task>,
+  pendingTask: TaskInput,
+  choices?: Record<string, ConflictFieldChoice>,
+): TaskInput {
+  if (mode === "merge" && conflict.currentItem && choices) {
+    return applyConflictMerge(conflict.currentItem, pendingTask, choices)
+  }
+  return pendingTask
+}
+
   const resolveTaskConflict = async (mode: "mine" | "merge", currentEtag: string, choices?: Record<string, ConflictFieldChoice>) => {
     if (!conflictTaskId || !pendingTask || !conflict) return
     setConflictBusy(true)
     try {
-      const payload = mode === "merge" && conflict.currentItem && choices
-        ? applyConflictMerge(conflict.currentItem, pendingTask, choices)
-        : pendingTask
+      const payload = resolveTaskMergePayload(mode, conflict, pendingTask, choices)
       await api.updateTask(conflictTaskId, payload, owner || undefined, currentEtag)
       toast.success(t("tasks.taskUpdated"))
       setConflict(null)

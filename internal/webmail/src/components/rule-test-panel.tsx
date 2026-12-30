@@ -70,6 +70,47 @@ function MatchRow({ match, t }: { match: RuleTestMatch; t: (key: string) => stri
   )
 }
 
+function formatTestError(err: unknown, fallback: string): string {
+  return err instanceof Error && err.message ? err.message : fallback
+}
+
+function RuleTestResultView({
+  result,
+  selectedLabel,
+  testIdPrefix,
+}: {
+  result: RuleTestResponse
+  selectedLabel: string
+  testIdPrefix: string
+}) {
+  const { t } = useI18n()
+  const skippedSuffix = result.skipped > 0 ? ` ${t("filters.test.skipped", { count: String(result.skipped) })}` : ""
+  return (
+    <div className="space-y-2" role="status" data-testid={`${testIdPrefix}-result`}>
+      <p className="text-xs text-muted-foreground">
+        {t("filters.test.summary", {
+          matched: String(result.matched),
+          evaluated: String(result.evaluated),
+          folder: selectedLabel,
+        })}
+        {skippedSuffix}
+      </p>
+      {result.matches.length === 0 ? (
+        <p className="text-xs text-muted-foreground py-2">{t("filters.test.noMatches")}</p>
+      ) : (
+        <ul
+          className="max-h-56 overflow-y-auto rounded-md border bg-background"
+          data-testid={`${testIdPrefix}-matches`}
+        >
+          {result.matches.map((m) => (
+            <MatchRow key={m.messageId} match={m} t={t} />
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 export function RuleTestPanel({
   folders,
   onRunTest,
@@ -95,7 +136,7 @@ export function RuleTestPanel({
       setResult(res)
     } catch (err) {
       setResult(null)
-      setError(err instanceof Error && err.message ? err.message : t("filters.test.failed"))
+      setError(formatTestError(err, t("filters.test.failed")))
     } finally {
       setTesting(false)
     }
@@ -148,28 +189,7 @@ export function RuleTestPanel({
       )}
 
       {result && (
-        <div className="space-y-2" role="status" data-testid={`${testIdPrefix}-result`}>
-          <p className="text-xs text-muted-foreground">
-            {t("filters.test.summary", {
-              matched: String(result.matched),
-              evaluated: String(result.evaluated),
-              folder: selectedLabel,
-            })}
-            {result.skipped > 0 ? ` ${t("filters.test.skipped", { count: String(result.skipped) })}` : ""}
-          </p>
-          {result.matches.length === 0 ? (
-            <p className="text-xs text-muted-foreground py-2">{t("filters.test.noMatches")}</p>
-          ) : (
-            <ul
-              className="max-h-56 overflow-y-auto rounded-md border bg-background"
-              data-testid={`${testIdPrefix}-matches`}
-            >
-              {result.matches.map((m) => (
-                <MatchRow key={m.messageId} match={m} t={t} />
-              ))}
-            </ul>
-          )}
-        </div>
+        <RuleTestResultView result={result} selectedLabel={selectedLabel} testIdPrefix={testIdPrefix} />
       )}
     </div>
   )

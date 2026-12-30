@@ -68,20 +68,54 @@ interface RowProps {
   onDelete: (item: MaskedEmailItem) => void
 }
 
-function MaskedEmailRow({ item, copiedId, busyId, onCopy, onCompose, onToggle, onEdit, onDelete }: RowProps) {
+function MaskedEmailRowActions({ item, copiedId, busy, onCopy, onCompose, onToggle, onEdit, onDelete }: {
+  item: MaskedEmailItem
+  copiedId: string | null
+  busy: boolean
+  onCopy: (item: MaskedEmailItem) => void
+  onCompose: (item: MaskedEmailItem) => void
+  onToggle: (item: MaskedEmailItem) => void
+  onEdit: (item: MaskedEmailItem) => void
+  onDelete: (item: MaskedEmailItem) => void
+}) {
   const { t } = useI18n()
   const isDeleted = item.state === "deleted"
   const isMuted = item.state === "disabled"
-  const busy = busyId === item.id
+  return (
+    <div className="flex flex-wrap items-center justify-end gap-1">
+      <Button variant="ghost" size="sm" onClick={() => onCopy(item)} title={t("maskedEmails.copy")}>
+        {copiedId === item.id ? <Check className="h-4 w-4 text-emerald-600" /> : <Copy className="h-4 w-4" />}
+      </Button>
+      {!isDeleted && !isMuted && (
+        <Button variant="ghost" size="sm" onClick={() => onCompose(item)} title={t("maskedEmails.compose")}>
+          <Send className="h-4 w-4" />
+        </Button>
+      )}
+      {!isDeleted && (
+        <>
+          <Button variant="ghost" size="sm" disabled={busy} onClick={() => onToggle(item)} title={isMuted ? t("maskedEmails.unmute") : t("maskedEmails.mute")}>
+            {isMuted ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+          </Button>
+          <Button variant="ghost" size="sm" disabled={busy} onClick={() => onEdit(item)} title={t("maskedEmails.edit")}>
+            <Pencil className="h-4 w-4" />
+          </Button>
+          <Button variant="ghost" size="sm" disabled={busy} onClick={() => onDelete(item)} title={t("maskedEmails.delete")}>
+            <Trash2 className="h-4 w-4 text-destructive" />
+          </Button>
+        </>
+      )}
+    </div>
+  )
+}
+
+function MaskedEmailRow({ item, copiedId, busyId, onCopy, onCompose, onToggle, onEdit, onDelete }: RowProps) {
+  const { t } = useI18n()
+  const metaLine = [item.for_domain, item.description].filter(Boolean).join(" · ")
   return (
     <tr className="border-b border-border/60 align-top">
       <td className="px-4 py-3">
         <div className="font-mono text-sm font-medium text-foreground break-all">{item.email}</div>
-        {(item.for_domain || item.description) && (
-          <div className="mt-0.5 text-xs text-muted-foreground">
-            {[item.for_domain, item.description].filter(Boolean).join(" · ")}
-          </div>
-        )}
+        {metaLine && <div className="mt-0.5 text-xs text-muted-foreground">{metaLine}</div>}
       </td>
       <td className="px-4 py-3">
         <Badge variant={stateBadgeVariant(item.state)}>{t(stateLabelKey(item.state))}</Badge>
@@ -95,31 +129,16 @@ function MaskedEmailRow({ item, copiedId, busyId, onCopy, onCompose, onToggle, o
         </div>
       </td>
       <td className="px-4 py-3">
-        <div className="flex flex-wrap items-center justify-end gap-1">
-          <Button variant="ghost" size="sm" onClick={() => onCopy(item)} title={t("maskedEmails.copy")}>
-            {copiedId === item.id ? <Check className="h-4 w-4 text-emerald-600" /> : <Copy className="h-4 w-4" />}
-          </Button>
-          {!isDeleted && !isMuted && (
-            <Button variant="ghost" size="sm" onClick={() => onCompose(item)} title={t("maskedEmails.compose")}>
-              <Send className="h-4 w-4" />
-            </Button>
-          )}
-          {!isDeleted && (
-            <Button variant="ghost" size="sm" disabled={busy} onClick={() => onToggle(item)} title={isMuted ? t("maskedEmails.unmute") : t("maskedEmails.mute")}>
-              {isMuted ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
-            </Button>
-          )}
-          {!isDeleted && (
-            <Button variant="ghost" size="sm" disabled={busy} onClick={() => onEdit(item)} title={t("maskedEmails.edit")}>
-              <Pencil className="h-4 w-4" />
-            </Button>
-          )}
-          {!isDeleted && (
-            <Button variant="ghost" size="sm" disabled={busy} onClick={() => onDelete(item)} title={t("maskedEmails.delete")}>
-              <Trash2 className="h-4 w-4 text-destructive" />
-            </Button>
-          )}
-        </div>
+        <MaskedEmailRowActions
+          item={item}
+          copiedId={copiedId}
+          busy={busyId === item.id}
+          onCopy={onCopy}
+          onCompose={onCompose}
+          onToggle={onToggle}
+          onEdit={onEdit}
+          onDelete={onDelete}
+        />
       </td>
     </tr>
   )

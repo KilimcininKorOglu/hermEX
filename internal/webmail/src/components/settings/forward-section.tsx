@@ -43,6 +43,57 @@ function applyForwardState(
   setNote(res.note ?? "")
 }
 
+function buildForwardPayload(mode: string, dest: string, expiresRaw: string, note: string) {
+  const destination = mode === "none" ? "" : dest.trim()
+  return {
+    forwardType: mode === "redirect" ? 1 : 0,
+    destination,
+    expiresAt: destination ? parseInputToUnix(expiresRaw) : 0,
+    note: destination ? note.trim() : "",
+  }
+}
+
+function ForwardDestinationFields({
+  dest,
+  expiresRaw,
+  note,
+  disabled,
+  allowExternal,
+  onDestChange,
+  onExpiresChange,
+  onNoteChange,
+}: {
+  dest: string
+  expiresRaw: string
+  note: string
+  disabled: boolean
+  allowExternal: boolean
+  onDestChange: (v: string) => void
+  onExpiresChange: (v: string) => void
+  onNoteChange: (v: string) => void
+}) {
+  const { t } = useI18n()
+  return (
+    <>
+      <div className="space-y-1">
+        <Label htmlFor="forward-dest">{t("settings.forward.destination")}</Label>
+        <Input id="forward-dest" type="email" value={dest} disabled={disabled} onChange={(e) => onDestChange(e.target.value)} placeholder={t("settings.forward.destinationPlaceholder")} />
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="space-y-1">
+          <Label htmlFor="forward-expires">{t("settings.forward.expiresAt")}</Label>
+          <Input id="forward-expires" type="datetime-local" value={expiresRaw} disabled={disabled} onChange={(e) => onExpiresChange(e.target.value)} />
+        </div>
+        <div className="space-y-1">
+          <Label htmlFor="forward-note">{t("settings.forward.note")}</Label>
+          <Input id="forward-note" type="text" maxLength={512} value={note} disabled={disabled} onChange={(e) => onNoteChange(e.target.value)} placeholder={t("settings.forward.notePlaceholder")} />
+        </div>
+      </div>
+      {!allowExternal && <p className="text-xs text-muted-foreground">{t("settings.forward.internalOnlyHint")}</p>}
+    </>
+  )
+}
+
 export function ForwardSection() {
   const { t } = useI18n()
   const [policy, setPolicy] = useState<ForwardSettings | null>(null)
@@ -68,14 +119,7 @@ export function ForwardSection() {
   const save = async () => {
     setBusy(true)
     try {
-      const destination = mode === "none" ? "" : dest.trim()
-      const forwardType = mode === "redirect" ? 1 : 0
-      const res = await api.setForwardSettings({
-        forwardType,
-        destination,
-        expiresAt: destination ? parseInputToUnix(expiresRaw) : 0,
-        note: destination ? note.trim() : "",
-      })
+      const res = await api.setForwardSettings(buildForwardPayload(mode, dest, expiresRaw, note))
       applyForwardState(res, setPolicy, setMode, setDest, setExpiresRaw, setNote)
       toast.success(t("settings.forward.saved"))
     } catch (err) {
@@ -85,23 +129,16 @@ export function ForwardSection() {
     }
   }
 
-  if (!policy || !policy.available) {
-    return null
-  }
-
+  if (!policy || !policy.available) return null
   const disabledByPolicy = !policy.allowSelfForward
   return (
     <SettingSection icon={Forward} title={t("settings.forward.title")} description={t("settings.forward.description")}>
       <div className="space-y-3 rounded-lg border p-3">
-        {disabledByPolicy && (
-          <p className="text-xs text-muted-foreground">{t("settings.forward.disabledByPolicy")}</p>
-        )}
+        {disabledByPolicy && <p className="text-xs text-muted-foreground">{t("settings.forward.disabledByPolicy")}</p>}
         <div className="space-y-1">
           <Label htmlFor="forward-mode">{t("settings.forward.mode")}</Label>
           <Select value={mode} onValueChange={setMode} disabled={busy || disabledByPolicy}>
-            <SelectTrigger id="forward-mode">
-              <SelectValue />
-            </SelectTrigger>
+            <SelectTrigger id="forward-mode"><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value="none">{t("settings.forward.modeNone")}</SelectItem>
               <SelectItem value="cc">{t("settings.forward.modeCC")}</SelectItem>
@@ -110,50 +147,18 @@ export function ForwardSection() {
           </Select>
         </div>
         {mode !== "none" && (
-          <>
-            <div className="space-y-1">
-              <Label htmlFor="forward-dest">{t("settings.forward.destination")}</Label>
-              <Input
-                id="forward-dest"
-                type="email"
-                value={dest}
-                disabled={busy || disabledByPolicy}
-                onChange={(e) => setDest(e.target.value)}
-                placeholder={t("settings.forward.destinationPlaceholder")}
-              />
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1">
-                <Label htmlFor="forward-expires">{t("settings.forward.expiresAt")}</Label>
-                <Input
-                  id="forward-expires"
-                  type="datetime-local"
-                  value={expiresRaw}
-                  disabled={busy || disabledByPolicy}
-                  onChange={(e) => setExpiresRaw(e.target.value)}
-                />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="forward-note">{t("settings.forward.note")}</Label>
-                <Input
-                  id="forward-note"
-                  type="text"
-                  maxLength={512}
-                  value={note}
-                  disabled={busy || disabledByPolicy}
-                  onChange={(e) => setNote(e.target.value)}
-                  placeholder={t("settings.forward.notePlaceholder")}
-                />
-              </div>
-            </div>
-            {!policy.allowExternalForward && (
-              <p className="text-xs text-muted-foreground">{t("settings.forward.internalOnlyHint")}</p>
-            )}
-          </>
+          <ForwardDestinationFields
+            dest={dest}
+            expiresRaw={expiresRaw}
+            note={note}
+            disabled={busy || disabledByPolicy}
+            allowExternal={policy.allowExternalForward}
+            onDestChange={setDest}
+            onExpiresChange={setExpiresRaw}
+            onNoteChange={setNote}
+          />
         )}
-        <Button onClick={() => void save()} disabled={busy || disabledByPolicy}>
-          {t("settings.forward.save")}
-        </Button>
+        <Button onClick={() => void save()} disabled={busy || disabledByPolicy}>{t("settings.forward.save")}</Button>
       </div>
     </SettingSection>
   )

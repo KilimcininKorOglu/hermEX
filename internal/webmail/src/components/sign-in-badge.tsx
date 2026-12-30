@@ -69,6 +69,13 @@ const DEFAULT_FOOTER_LABELS: LoginFooterLabels = {
   support: "Support",
 }
 
+function safeLegalLinks(branding: Branding | null) {
+  const privacy = safeBrandingURL(branding?.privacy_url)
+  const terms = safeBrandingURL(branding?.terms_url)
+  const support = safeBrandingURL(branding?.support_url)
+  return { privacy, terms, support, hasAny: Boolean(privacy || terms || support) }
+}
+
 export function LoginFooter({
   branding,
   appName,
@@ -78,19 +85,16 @@ export function LoginFooter({
   appName: string
   labels?: LoginFooterLabels
 }) {
-  const privacyURL = safeBrandingURL(branding?.privacy_url)
-  const termsURL = safeBrandingURL(branding?.terms_url)
-  const supportURL = safeBrandingURL(branding?.support_url)
-  const hasLinks = Boolean(privacyURL || termsURL || supportURL)
+  const links = safeLegalLinks(branding)
   return (
     <div className="badge-foot-wrap">
       <p className="badge-foot">{branding?.footer_text || appName}</p>
       {branding?.legal_notice && <p className="badge-legal">{branding.legal_notice}</p>}
-      {hasLinks && (
+      {links.hasAny && (
         <nav className="badge-legal-links" aria-label={labels.legalLinks}>
-          {privacyURL && <a href={privacyURL} target="_blank" rel="noopener noreferrer">{labels.privacy}</a>}
-          {termsURL && <a href={termsURL} target="_blank" rel="noopener noreferrer">{labels.terms}</a>}
-          {supportURL && <a href={supportURL} target="_blank" rel="noopener noreferrer">{labels.support}</a>}
+          {links.privacy && <a href={links.privacy} target="_blank" rel="noopener noreferrer">{labels.privacy}</a>}
+          {links.terms && <a href={links.terms} target="_blank" rel="noopener noreferrer">{labels.terms}</a>}
+          {links.support && <a href={links.support} target="_blank" rel="noopener noreferrer">{labels.support}</a>}
         </nav>
       )}
     </div>

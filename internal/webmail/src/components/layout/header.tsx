@@ -34,10 +34,44 @@ interface HeaderProps {
   sidebarCollapsed: boolean
 }
 
+function userAccountMeta(email: string, fallbackName: string): { displayName: string; initials: string } {
+  return {
+    displayName: email ? email.split("@")[0] : fallbackName,
+    initials: (email ? email.slice(0, 2) : "?").toUpperCase(),
+  }
+}
+
+function LanguageMenu() {
+  const { t, locale, changeLocale, supportedLocales } = useI18n()
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="icon" className="relative" title={t("sidebar.selectLanguage")}>
+          <Languages className="h-5 w-5" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-44">
+        <DropdownMenuLabel>{t("common.language")}</DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        {supportedLocales.map((code) => (
+          <DropdownMenuItem
+            key={code}
+            onClick={() => changeLocale(code)}
+            className="flex items-center justify-between cursor-pointer"
+          >
+            <span>{LOCALE_NAMES[code] ?? code.toUpperCase()}</span>
+            {locale === code && <Check className="h-4 w-4" />}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
 export function Header({ onMenuToggle, sidebarCollapsed }: HeaderProps) {
   const { setTheme, resolvedTheme, highContrast, setHighContrast } = useTheme()
   const { logout, user } = useAuth()
-  const { t, locale, changeLocale, supportedLocales } = useI18n()
+  const { t } = useI18n()
   const navigate = useNavigate()
   const [searchQuery, setSearchQuery] = useState("")
   const { inboxEmails } = useMailbox()
@@ -51,8 +85,7 @@ export function Header({ onMenuToggle, sidebarCollapsed }: HeaderProps) {
     .map((m) => ({ id: m.id, from: m.from, subject: m.subject, date: m.date }))
 
   const email = user?.email ?? ""
-  const displayName = email ? email.split("@")[0] : t("header.account")
-  const initials = (email ? email.slice(0, 2) : "?").toUpperCase()
+  const { displayName, initials } = userAccountMeta(email, t("header.account"))
 
   const handleSignOut = async () => {
     await logout()
@@ -75,19 +108,10 @@ export function Header({ onMenuToggle, sidebarCollapsed }: HeaderProps) {
       )}
     >
       <div className="flex h-full items-center justify-between gap-4 px-4 lg:px-6">
-        {/* Left: Menu Toggle & Search */}
         <div className="flex items-center gap-4 flex-1">
-          <Button
-            variant="ghost"
-            size="icon"
-            className="lg:hidden"
-            onClick={onMenuToggle}
-            title={t("header.menu")}
-            aria-label={t("header.menu")}
-          >
+          <Button variant="ghost" size="icon" className="lg:hidden" onClick={onMenuToggle} title={t("header.menu")} aria-label={t("header.menu")}>
             <Menu className="h-5 w-5" />
           </Button>
-
           <form onSubmit={handleSearch} className="relative max-w-md flex-1 hidden md:block">
             <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
@@ -101,96 +125,29 @@ export function Header({ onMenuToggle, sidebarCollapsed }: HeaderProps) {
           </form>
         </div>
 
-        {/* Right: Actions */}
         <div className="flex items-center gap-2">
-          {/* Install PWA */}
           {canInstall && (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="relative"
-              onClick={() => void promptInstall()}
-              title={t("pwa.installApp")}
-              aria-label={t("pwa.installApp")}
-            >
+            <Button variant="ghost" size="icon" className="relative" onClick={() => void promptInstall()} title={t("pwa.installApp")} aria-label={t("pwa.installApp")}>
               <Download className="h-5 w-5" />
             </Button>
           )}
-
-          {/* Language Selector */}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" className="relative" title={t("sidebar.selectLanguage")}>
-                <Languages className="h-5 w-5" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-44">
-              <DropdownMenuLabel>{t("common.language")}</DropdownMenuLabel>
-              <DropdownMenuSeparator />
-              {supportedLocales.map((code) => (
-                <DropdownMenuItem
-                  key={code}
-                  onClick={() => changeLocale(code)}
-                  className="flex items-center justify-between cursor-pointer"
-                >
-                  <span>{LOCALE_NAMES[code] ?? code.toUpperCase()}</span>
-                  {locale === code && <Check className="h-4 w-4" />}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-
-          {/* Theme Toggle */}
-          <Button
-            variant="ghost"
-            size="icon"
-            className="relative"
-            onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
-            title={t("header.toggleTheme")}
-            aria-label={t("header.toggleTheme")}
-          >
-            {resolvedTheme === "dark" ? (
-              <Sun className="h-5 w-5" aria-hidden="true" />
-            ) : (
-              <Moon className="h-5 w-5" aria-hidden="true" />
-            )}
+          <LanguageMenu />
+          <Button variant="ghost" size="icon" className="relative" onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")} title={t("header.toggleTheme")} aria-label={t("header.toggleTheme")}>
+            {resolvedTheme === "dark" ? <Sun className="h-5 w-5" aria-hidden="true" /> : <Moon className="h-5 w-5" aria-hidden="true" />}
           </Button>
-          {/* High Contrast Toggle */}
-          <Button
-            variant={highContrast ? "default" : "ghost"}
-            size="icon"
-            className="relative"
-            aria-pressed={highContrast}
-            onClick={() => setHighContrast(!highContrast)}
-            title={t("header.toggleContrast")}
-            aria-label={t("header.toggleContrast")}
-          >
+          <Button variant={highContrast ? "default" : "ghost"} size="icon" className="relative" aria-pressed={highContrast} onClick={() => setHighContrast(!highContrast)} title={t("header.toggleContrast")} aria-label={t("header.toggleContrast")}>
             <Contrast className="h-5 w-5" aria-hidden="true" />
           </Button>
-
-          {/* Keyboard Shortcuts */}
-          <Button
-            variant="ghost"
-            size="icon"
-            className="relative"
-            onClick={() => document.dispatchEvent(new CustomEvent("toggle-shortcuts"))}
-            title={t("header.keyboardShortcuts")}
-          >
+          <Button variant="ghost" size="icon" className="relative" onClick={() => document.dispatchEvent(new CustomEvent("toggle-shortcuts"))} title={t("header.keyboardShortcuts")}>
             <Keyboard className="h-5 w-5" />
           </Button>
-
-          {/* Notifications */}
           <NotificationsMenu notifications={notifications} />
-
-          {/* User Profile */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" className="relative h-9 w-9 rounded-full" title={t("header.account")} aria-label={t("header.account")}>
                 <Avatar className="h-9 w-9 ring-2 ring-primary/20">
                   <AvatarImage src={user?.hasAvatar && email ? api.avatarUrl(email) : ""} alt={email} />
-                  <AvatarFallback className="bg-gradient-to-br from-primary to-primary/80 text-primary-foreground font-semibold">
-                    {initials}
-                  </AvatarFallback>
+                  <AvatarFallback className="bg-gradient-to-br from-primary to-primary/80 text-primary-foreground font-semibold">{initials}</AvatarFallback>
                 </Avatar>
               </Button>
             </DropdownMenuTrigger>

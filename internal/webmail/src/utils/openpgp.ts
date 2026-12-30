@@ -321,6 +321,37 @@ export async function verifyMimeOpenPGP(
   }
 }
 
+function signatureSummary(
+  verdict: { signed?: boolean; verified?: boolean; signerFingerprint?: string } | null,
+  inline: boolean,
+) {
+  return {
+    signed: verdict?.signed ?? verdict !== null,
+    verified: verdict?.verified ?? false,
+    signerFingerprint: verdict?.signerFingerprint ?? "",
+    inline,
+  }
+}
+
+async function resolveDecryptedBody(
+  inner: string,
+  inline: boolean,
+  signatures: OpenPGPModule.DecryptMessageResult["signatures"],
+  verificationKeys: OpenPGPModule.Key[],
+  verificationKeyArmors: string[],
+): Promise<{ plaintext: string; isHtml: boolean; signed: boolean; verified: boolean; signerFingerprint: string; inline: boolean }> {
+  if (!inline && splitMultipartSignedParts(inner)) {
+    const innerVerify = await verifyMimeOpenPGP(inner, verificationKeyArmors)
+    const body = extractMimeBody(inner)
+    return { plaintext: body.body, isHtml: body.html, ...signatureSummary(innerVerify, false) }
+  }
+  const combined = signatures.length > 0 ? await resolveVerificationResult(signatures, verificationKeys) : null
+  const summary = signatureSummary(combined, inline)
+  if (inline) return { plaintext: inner, isHtml: false, ...summary }
+  const body = extractMimeBody(inner)
+  return { plaintext: body.body, isHtml: body.html, ...summary }
+}
+
 export async function decryptMimeOpenPGP(
   raw: string,
   verificationKeyArmors: string[],
@@ -334,36 +365,5 @@ export async function decryptMimeOpenPGP(
   const message = await openpgp.readMessage({ armoredMessage: armorMsg })
   const dec = await openpgp.decrypt({ message, decryptionKeys: privKey, verificationKeys, format: "binary" })
   const inner = utf8Decoder.decode(dec.data)
-  if (!inline && splitMultipartSignedParts(inner)) {
-    const innerVerify = await verifyMimeOpenPGP(inner, verificationKeyArmors)
-    const body = extractMimeBody(inner)
-    return {
-      plaintext: body.body,
-      isHtml: body.html,
-      signed: innerVerify?.signed ?? false,
-      verified: innerVerify?.verified ?? false,
-      signerFingerprint: innerVerify?.signerFingerprint ?? "",
-      inline: false,
-    }
-  }
-  const combined = dec.signatures.length > 0 ? await resolveVerificationResult(dec.signatures, verificationKeys) : null
-  if (inline) {
-    return {
-      plaintext: inner,
-      isHtml: false,
-      signed: combined !== null,
-      verified: combined?.verified ?? false,
-      signerFingerprint: combined?.signerFingerprint ?? "",
-      inline: true,
-    }
-  }
-  const body = extractMimeBody(inner)
-  return {
-    plaintext: body.body,
-    isHtml: body.html,
-    signed: combined !== null,
-    verified: combined?.verified ?? false,
-    signerFingerprint: combined?.signerFingerprint ?? "",
-    inline: false,
-  }
+  return resolveDecryptedBody(inner, inline, dec.signatures, verificationKeys, verificationKeyArmors)
 }

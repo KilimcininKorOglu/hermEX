@@ -126,75 +126,104 @@ function sieveMatchFor(op: FilterCondition["operator"], val: string): { tag: str
   }
 }
 
+const HEADER_COND_MAP: Record<string, string> = {
+  subject: `header`,
+  to: `header`,
+  cc: `header`,
+}
+const HEADER_NAME_MAP: Record<string, string> = {
+  subject: "Subject",
+  to: "To",
+  cc: "Cc",
+  importance: "Importance",
+  sensitivity: "Sensitivity",
+}
+
+function sizeCondToSieve(raw: string): string | null {
+  const n = Number.parseInt(raw.trim(), 10)
+  return Number.isFinite(n) && n >= 0 ? `size :over ${Math.max(0, n - 1)}` : null
+}
+
+function customHeaderCondToSieve(c: FilterCondition, tag: string, q: string): string | null {
+  const hName = c.headerName?.trim()
+  return hName ? `header ${tag} ${sieveQuote(hName)} ${q}` : null
+}
+
+function specialCondToSieve(c: FilterCondition, m: { tag: string; value: string }, q: string, reqs: Set<string>): string | null {
+  if (c.field === "body") {
+    reqs.add("body")
+    return `body :text ${m.tag} ${q}`
+  }
+  if (c.field === "header") return customHeaderCondToSieve(c, m.tag, q)
+  if (c.field === "size") return sizeCondToSieve(c.value)
+  const headerName = c.field === "importance" || c.field === "sensitivity" ? HEADER_NAME_MAP[c.field] : ""
+  return headerName ? `header :is "${headerName}" ${sieveQuote(c.value || "normal")}` : null
+}
+
 function condToSieve(c: FilterCondition, reqs: Set<string>): string | null {
   const m = sieveMatchFor(c.operator, c.value)
   if (m.req) reqs.add(m.req)
   const q = sieveQuote(m.value)
-  switch (c.field) {
-    case "subject":
-      return `header ${m.tag} "Subject" ${q}`
-    case "from":
-    case "address":
-      return `address :all ${m.tag} "From" ${q}`
-    case "to":
-      return `header ${m.tag} "To" ${q}`
-    case "cc":
-      return `header ${m.tag} "Cc" ${q}`
-    case "body":
-      reqs.add("body")
-      return `body :text ${m.tag} ${q}`
-    case "header":
-      return c.headerName?.trim()
-        ? `header ${m.tag} ${sieveQuote(c.headerName.trim())} ${q}`
-        : null
-    case "size": {
-      const n = Number.parseInt(c.value.trim(), 10)
-      return Number.isFinite(n) && n >= 0 ? `size :over ${Math.max(0, n - 1)}` : null
-    }
-    case "importance":
-      return `header :is "Importance" ${sieveQuote(c.value || "normal")}`
-    case "sensitivity":
-      return `header :is "Sensitivity" ${sieveQuote(c.value || "normal")}`
-    default:
-      return null
+  if (HEADER_COND_MAP[c.field]) return `header ${m.tag} "${HEADER_NAME_MAP[c.field]}" ${q}`
+  if (c.field === "from" || c.field === "address") return `address :all ${m.tag} "From" ${q}`
+  return specialCondToSieve(c, m, q, reqs)
+}
+
+function folderActionToSieve(a: FilterAction, reqs: Set<string>, target: string): string | null {
+  if (!target) return null
+  reqs.add("fileinto")
+  if (a.type === "copyToFolder") {
+    reqs.add("copy")
+    return `fileinto :copy ${sieveQuote(target)};`
   }
+  return `fileinto ${sieveQuote(target)};`
+}
+
+const SIMPLE_ACTION_SIEVE: Record<string, { req?: string; line: string }> = {
+  markRead: { req: "imap4flags", line: `addflag "\\\\Seen";` },
+  flag: { req: "imap4flags", line: `addflag "\\\\Flagged";` },
+  delete: { line: "discard;" },
+  stop: { line: "stop;" },
+}
+
+const MESSAGE_ACTION_SIEVE: Record<string, { req: string; fallback: string }> = {
+  reject: { req: "reject", fallback: "Message refused" },
+  vacation: { req: "vacation", fallback: "Out of office" },
+}
+
+const FORWARD_ACTION_TYPES = new Set(["forward", "redirect", "forwardAsAttachment"])
+
+function resolveActionTarget(target: string | undefined, folderLabelById: Record<string, string>): string {
+  return target ? (folderLabelById[target] ?? target) : ""
+}
+
+function messageOrForwardActionToSieve(a: FilterAction, reqs: Set<string>): string | null {
+  if (FORWARD_ACTION_TYPES.has(a.type)) {
+    const dest = a.forwardTo || a.target || ""
+    return dest ? `redirect ${sieveQuote(dest)};` : null
+  }
+  const msgAct = MESSAGE_ACTION_SIEVE[a.type]
+  if (!msgAct) return null
+  reqs.add(msgAct.req)
+  return `${msgAct.req} ${sieveQuote(a.message || msgAct.fallback)};`
 }
 
 function actionToSieve(a: FilterAction, reqs: Set<string>, folderLabelById: Record<string, string>): string | null {
-  const target = a.target ? (folderLabelById[a.target] ?? a.target) : ""
-  switch (a.type) {
-    case "moveToFolder":
-    case "copyToFolder":
-      if (!target) return null
-      reqs.add("fileinto")
-      if (a.type === "copyToFolder") {
-        reqs.add("copy")
-        return `fileinto :copy ${sieveQuote(target)};`
-      }
-      return `fileinto ${sieveQuote(target)};`
-    case "markRead":
-      reqs.add("imap4flags")
-      return `addflag "\\\\Seen";`
-    case "flag":
-      reqs.add("imap4flags")
-      return `addflag "\\\\Flagged";`
-    case "forward":
-    case "redirect":
-    case "forwardAsAttachment":
-      return (a.forwardTo || a.target) ? `redirect ${sieveQuote(a.forwardTo || a.target || "")};` : null
-    case "reject":
-      reqs.add("reject")
-      return `reject ${sieveQuote(a.message || "Message refused")};`
-    case "vacation":
-      reqs.add("vacation")
-      return `vacation ${sieveQuote(a.message || "Out of office")};`
-    case "delete":
-      return "discard;"
-    case "stop":
-      return "stop;"
-    default:
-      return null
+  if (a.type === "moveToFolder" || a.type === "copyToFolder") {
+    return folderActionToSieve(a, reqs, resolveActionTarget(a.target, folderLabelById))
   }
+  const simple = SIMPLE_ACTION_SIEVE[a.type]
+  if (simple) {
+    if (simple.req) reqs.add(simple.req)
+    return simple.line
+  }
+  return messageOrForwardActionToSieve(a, reqs)
+}
+
+function combineCondList(items: string[], op: "allof" | "anyof", negate: boolean): string | null {
+  if (items.length === 0) return null
+  const body = items.length === 1 ? items[0] : `${op} (${items.join(", ")})`
+  return negate ? `not ${body}` : body
 }
 
 // draftToSievePreview generates an RFC 5228 Sieve script preview from a visual
@@ -204,11 +233,10 @@ export function draftToSievePreview(draft: FilterInput, folderLabelById: Record<
   const conds = draft.conditions.map((c) => condToSieve(c, reqs)).filter((s): s is string => s !== null)
   const excs = (draft.exceptions ?? []).map((c) => condToSieve(c, reqs)).filter((s): s is string => s !== null)
   const acts = draft.actions.map((a) => actionToSieve(a, reqs, folderLabelById)).filter((s): s is string => s !== null)
-  const parts: string[] = []
-  if (conds.length === 1) parts.push(conds[0])
-  else if (conds.length > 1) parts.push(`${draft.matchAll ? "allof" : "anyof"} (${conds.join(", ")})`)
-  if (excs.length === 1) parts.push(`not ${excs[0]}`)
-  else if (excs.length > 1) parts.push(`not anyof (${excs.join(", ")})`)
+  const parts = [
+    combineCondList(conds, draft.matchAll ? "allof" : "anyof", false),
+    combineCondList(excs, "anyof", true),
+  ].filter((p): p is string => p !== null)
   const expr = parts.length === 0 ? "false" : parts.length === 1 ? parts[0] : `allof (${parts.join(", ")})`
   const reqLine = reqs.size > 0 ? `require [${Array.from(reqs).sort().map(sieveQuote).join(", ")}];\n` : ""
   const nameComment = draft.name.trim() ? `# ${draft.name.trim()}\n` : ""

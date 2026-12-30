@@ -59,6 +59,29 @@ function renderRow(overrides: Partial<typeof baseEmail> = {}) {
   return container
 }
 
+function findSpanStartingWith(container: HTMLElement, prefix: string): HTMLSpanElement | undefined {
+  return Array.from(container.querySelectorAll("span")).find((el) => el.textContent?.startsWith(prefix))
+}
+
+function assertTruncatedSpan(el: HTMLSpanElement | undefined): void {
+  expect(el?.className).toContain("truncate")
+  expect(el?.className).toContain("min-w-0")
+}
+
+function assertRowLinkClipped(container: HTMLElement): void {
+  const link = container.querySelector("a")
+  expect(link?.className).toContain("overflow-hidden")
+  expect(link?.className).toContain("min-w-0")
+}
+
+function assertRowIconsAndIdleActions(container: HTMLElement): void {
+  const clip = container.querySelector("svg.lucide-paperclip")
+  expect(clip?.getAttribute("class")).toContain("shrink-0")
+  const snoozeBtn = container.querySelector('button[title="snoozed.snooze"]')
+  expect(snoozeBtn?.parentElement?.className).toContain("hidden")
+  expect(snoozeBtn?.parentElement?.className).toContain("group-hover:flex")
+}
+
 describe("EmailRow layout and sender formatting", () => {
   afterEach(() => {
     document.body.innerHTML = ""
@@ -68,30 +91,18 @@ describe("EmailRow layout and sender formatting", () => {
     // Source: screenshot showed wrapped subject words, paperclip/date collision on row 4,
     // duplicate sender text, and permanently reserved blank action button width.
     const container = renderRow()
-    const link = container.querySelector("a")
-    expect(link?.className).toContain("overflow-hidden")
-    expect(link?.className).toContain("min-w-0")
+    assertRowLinkClipped(container)
 
-    const subjectSpan = Array.from(container.querySelectorAll("span")).find((el) =>
-      el.textContent?.startsWith("Report Domain:"),
-    )
-    expect(subjectSpan?.className).toContain("truncate")
-    expect(subjectSpan?.className).toContain("min-w-0")
+    const subjectSpan = findSpanStartingWith(container, "Report Domain:")
+    assertTruncatedSpan(subjectSpan)
     expect(subjectSpan?.parentElement?.className).toContain("min-w-0")
     expect(subjectSpan?.parentElement?.className).toContain("overflow-hidden")
 
-    const senderSpan = Array.from(container.querySelectorAll("span")).find((el) =>
-      el.textContent?.includes("notifications@mail.hermesdns.com"),
-    )
+    const senderSpan = findSpanStartingWith(container, "notifications@mail.hermesdns.com")
     expect(senderSpan?.textContent).toBe("notifications@mail.hermesdns.com")
     expect(senderSpan?.className).toContain("truncate")
 
-    const clip = container.querySelector("svg.lucide-paperclip")
-    expect(clip?.getAttribute("class")).toContain("shrink-0")
-
-    const snoozeBtn = container.querySelector('button[title="snoozed.snooze"]')
-    expect(snoozeBtn?.parentElement?.className).toContain("hidden")
-    expect(snoozeBtn?.parentElement?.className).toContain("group-hover:flex")
+    assertRowIconsAndIdleActions(container)
   })
 
   it("keeps subject and preview on single truncated lines when preview is present", () => {

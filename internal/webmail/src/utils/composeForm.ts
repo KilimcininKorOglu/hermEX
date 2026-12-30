@@ -181,13 +181,9 @@ export interface SmimeRequest {
 // carry a browser signature, and a browser key has to be unlocked to sign.
 export function smimeBlock(r: SmimeRequest): string | null {
   if (!r.sign && !r.encrypt) return null
-  if (r.protocol === "openpgp") {
-    if (r.scheduled) return "compose.openpgpNoSchedule"
-    if (r.browserKey && r.sign && !r.unlocked) return "compose.openpgpLocked"
-    return null
-  }
-  if (r.scheduled) return "compose.smimeNoSchedule"
-  if (r.browserKey && r.sign && !r.unlocked) return "compose.smimeLocked"
+  const prefix = r.protocol === "openpgp" ? "compose.openpgp" : "compose.smime"
+  if (r.scheduled) return `${prefix}NoSchedule`
+  if (r.browserKey && r.sign && !r.unlocked) return `${prefix}Locked`
   return null
 }
 

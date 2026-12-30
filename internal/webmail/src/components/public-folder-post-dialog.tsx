@@ -131,15 +131,17 @@ export function PublicFolderPostDialog({
     }
   }
 
+  const buildMergedPostPayload = (modeType: "mine" | "merge", choices?: Record<string, ConflictFieldChoice>) => {
+    const mine = { subject: subject.trim(), body: sanitizeHTML(body) }
+    if (modeType !== "merge" || !conflict?.currentItem || !choices) return mine
+    return applyConflictMerge({ subject: conflict.currentItem.subject || "", body: conflict.currentItem.body || "" }, mine, choices)
+  }
+
   const resolvePostConflict = async (modeType: "mine" | "merge", currentEtag: string, choices?: Record<string, ConflictFieldChoice>) => {
     if (!targetMessage) return
     setConflictBusy(true)
     try {
-      const cleanBody = sanitizeHTML(body)
-      const mine = { subject: subject.trim(), body: cleanBody }
-      const merged = modeType === "merge" && conflict?.currentItem && choices
-        ? applyConflictMerge({ subject: conflict.currentItem.subject || "", body: conflict.currentItem.body || "" }, mine, choices)
-        : mine
+      const merged = buildMergedPostPayload(modeType, choices)
       const targetUid = conflict?.currentItem?.id || targetMessage.id
       const res = await api.updatePublicPost(folderId, targetUid, {
         subject: merged.subject,

@@ -68,6 +68,74 @@ function isSafeExternalHTTPS(raw: string): boolean {
   }
 }
 
+function CardAuthBadge({ authVerified }: { authVerified: boolean }) {
+  const { t } = useI18n()
+  if (authVerified) {
+    return (
+      <Badge variant="outline" className="gap-1 border-emerald-500/40 text-emerald-700 dark:text-emerald-300">
+        <ShieldCheck className="h-3 w-3" />
+        {t("emailDetail.cardAuthVerified")}
+      </Badge>
+    )
+  }
+  return (
+    <Badge variant="outline" className="gap-1 border-amber-500/50 text-amber-800 dark:text-amber-300">
+      <ShieldAlert className="h-3 w-3" />
+      {t("emailDetail.cardAuthUnverified")}
+    </Badge>
+  )
+}
+
+function CardActionButtons({
+  card,
+  authVerified,
+  allowExternalActions,
+  copied,
+  addingCal,
+  addedCal,
+  onCopy,
+  onAddCalendar,
+  onActionClick,
+}: {
+  card: StructuredCard
+  authVerified: boolean
+  allowExternalActions: boolean
+  copied: boolean
+  addingCal: boolean
+  addedCal: boolean
+  onCopy: () => void
+  onAddCalendar: (cal: StructuredCardCalendar) => void
+  onActionClick: (action: StructuredCardAction) => void
+}) {
+  const { t } = useI18n()
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-2 border-t pt-3">
+      {card.code && (
+        <Button variant="outline" size="sm" onClick={onCopy} className="gap-1.5">
+          {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+          <span>
+            {card.codeKey ? `${t(`emailDetail.cardCode_${card.codeKey}`)}: ` : ""}
+            <span className="font-mono">{card.code}</span>
+          </span>
+        </Button>
+      )}
+      {card.calendar && (
+        <Button variant="outline" size="sm" disabled={addingCal || addedCal} onClick={() => onAddCalendar(card.calendar!)} className="gap-1.5">
+          {addedCal ? <Check className="h-3.5 w-3.5" /> : <CalendarPlus className="h-3.5 w-3.5" />}
+          <span>{addedCal ? t("emailDetail.cardAddedToCalendar") : t("emailDetail.cardAddToCalendar")}</span>
+        </Button>
+      )}
+      {allowExternalActions && card.actions?.map((act) => (
+        <Button key={act.url} variant={authVerified ? "default" : "outline"} size="sm" onClick={() => onActionClick(act)} className="gap-1.5">
+          <span>{act.label || defaultActionLabel(t, act.kind)}</span>
+          <span className="text-[11px] opacity-80">({act.domain})</span>
+          <ExternalLink className="h-3 w-3" />
+        </Button>
+      ))}
+    </div>
+  )
+}
+
 function StructuredCardItem({
   card,
   authVerified,
@@ -143,22 +211,8 @@ function StructuredCardItem({
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          {card.status && (
-            <Badge variant="secondary" className="text-xs">
-              {formatCardStatus(card.status)}
-            </Badge>
-          )}
-          {authVerified ? (
-            <Badge variant="outline" className="gap-1 border-emerald-500/40 text-emerald-700 dark:text-emerald-300">
-              <ShieldCheck className="h-3 w-3" />
-              {t("emailDetail.cardAuthVerified")}
-            </Badge>
-          ) : (
-            <Badge variant="outline" className="gap-1 border-amber-500/50 text-amber-800 dark:text-amber-300">
-              <ShieldAlert className="h-3 w-3" />
-              {t("emailDetail.cardAuthUnverified")}
-            </Badge>
-          )}
+          {card.status && <Badge variant="secondary" className="text-xs">{formatCardStatus(card.status)}</Badge>}
+          <CardAuthBadge authVerified={authVerified} />
         </div>
       </div>
 
@@ -173,43 +227,17 @@ function StructuredCardItem({
         </dl>
       )}
 
-      <div className="mt-3 flex flex-wrap items-center gap-2 border-t pt-3">
-        {card.code && (
-          <Button variant="outline" size="sm" onClick={() => void handleCopy()} className="gap-1.5">
-            {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-            <span>
-              {card.codeKey ? `${t(`emailDetail.cardCode_${card.codeKey}`)}: ` : ""}
-              <span className="font-mono">{card.code}</span>
-            </span>
-          </Button>
-        )}
-        {card.calendar && (
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={addingCal || addedCal}
-            onClick={() => void handleAddCalendar(card.calendar!)}
-            className="gap-1.5"
-          >
-            {addedCal ? <Check className="h-3.5 w-3.5" /> : <CalendarPlus className="h-3.5 w-3.5" />}
-            <span>{addedCal ? t("emailDetail.cardAddedToCalendar") : t("emailDetail.cardAddToCalendar")}</span>
-          </Button>
-        )}
-        {allowExternalActions &&
-          card.actions?.map((act) => (
-            <Button
-              key={act.url}
-              variant={authVerified ? "default" : "outline"}
-              size="sm"
-              onClick={() => handleActionClick(act)}
-              className="gap-1.5"
-            >
-              <span>{act.label || defaultActionLabel(t, act.kind)}</span>
-              <span className="text-[11px] opacity-80">({act.domain})</span>
-              <ExternalLink className="h-3 w-3" />
-            </Button>
-          ))}
-      </div>
+      <CardActionButtons
+        card={card}
+        authVerified={authVerified}
+        allowExternalActions={allowExternalActions}
+        copied={copied}
+        addingCal={addingCal}
+        addedCal={addedCal}
+        onCopy={() => void handleCopy()}
+        onAddCalendar={(cal) => void handleAddCalendar(cal)}
+        onActionClick={handleActionClick}
+      />
     </div>
   )
 }

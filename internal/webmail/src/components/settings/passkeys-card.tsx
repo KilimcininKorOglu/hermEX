@@ -15,6 +15,123 @@ import { formatWhen } from "@/utils/date"
 import { createPasskeyCredential, isWebAuthnSupported } from "@/utils/webauthn"
 import api, { type WebAuthnCredentialInfo } from "@/utils/api"
 
+function formatCredentialUsage(lastUsedAt: number, t: (k: string, p?: Record<string, string>) => string): string {
+  return lastUsedAt > 0 ? t("settings.passkeys.lastUsed", { when: formatWhen(lastUsedAt * 1000, t) }) : t("settings.passkeys.neverUsed")
+}
+
+function credentialBadgeKey(cred: WebAuthnCredentialInfo): string {
+  return cred.backupState || cred.backupEligible ? "settings.passkeys.syncedBadge" : "settings.passkeys.hardwareBadge"
+}
+
+function PasskeyRow({
+  cred,
+  busy,
+  onRename,
+  onDelete,
+}: {
+  cred: WebAuthnCredentialInfo
+  busy: boolean
+  onRename: (cred: WebAuthnCredentialInfo) => void
+  onDelete: (cred: WebAuthnCredentialInfo) => void
+}) {
+  const { t } = useI18n()
+  return (
+    <li className="flex items-center justify-between gap-3 px-4 py-2.5">
+      <div>
+        <div className="flex items-center gap-2">
+          <p className="text-sm font-medium">{cred.name}</p>
+          <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">{t(credentialBadgeKey(cred))}</span>
+        </div>
+        <p className="text-xs text-muted-foreground">{formatCredentialUsage(cred.lastUsedAt, t)}</p>
+      </div>
+      <div className="flex items-center gap-1">
+        <Button variant="ghost" size="icon" aria-label={t("settings.passkeys.rename")} onClick={() => onRename(cred)} disabled={busy}>
+          <Pencil className="h-4 w-4" />
+        </Button>
+        <Button variant="ghost" size="icon" aria-label={t("settings.passkeys.delete")} onClick={() => onDelete(cred)} disabled={busy}>
+          <Trash2 className="h-4 w-4" />
+        </Button>
+      </div>
+    </li>
+  )
+}
+
+function PasskeysHeader({
+  anySecondFactor,
+  recoveryRemaining,
+  busy,
+  supported,
+  onOpenRegen,
+  onOpenAdd,
+}: {
+  anySecondFactor: boolean
+  recoveryRemaining: number
+  busy: boolean
+  supported: boolean
+  onOpenRegen: () => void
+  onOpenAdd: () => void
+}) {
+  const { t } = useI18n()
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex items-center gap-4">
+        <div className="rounded-full bg-primary/10 p-2">
+          <Fingerprint className="h-5 w-5 text-primary" />
+        </div>
+        <div>
+          <h3 className="font-semibold">{t("settings.passkeys.title")}</h3>
+          <p className="text-sm text-muted-foreground">
+            {anySecondFactor
+              ? t("settings.passkeys.activeDescription", { count: String(recoveryRemaining) })
+              : t("settings.passkeys.description")}
+          </p>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        {anySecondFactor && (
+          <Button variant="outline" onClick={onOpenRegen} disabled={busy}>
+            <RefreshCw className="mr-1.5 h-4 w-4" />
+            {t("settings.passkeys.regenerateCodes")}
+          </Button>
+        )}
+        <Button variant="outline" onClick={onOpenAdd} disabled={busy || !supported}>
+          {t("settings.passkeys.add")}
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+function RecoveryCodesDialog({
+  codes,
+  onClose,
+}: {
+  codes: string[]
+  onClose: () => void
+}) {
+  const { t } = useI18n()
+  return (
+    <Dialog open={codes.length > 0} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{t("settings.twoFactor.recoveryTitle")}</DialogTitle>
+          <DialogDescription>{t("settings.twoFactor.recoveryDescription")}</DialogDescription>
+        </DialogHeader>
+        <div className="grid grid-cols-2 gap-2">
+          {codes.map((c) => (
+            <code key={c} className="select-all rounded bg-muted px-2 py-1 text-center text-sm">
+              {c}
+            </code>
+          ))}
+        </div>
+        <DialogFooter>
+          <Button onClick={onClose}>{t("settings.twoFactor.savedThem")}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
 // PasskeysCard manages FIDO2 passkeys and hardware security keys plus shared
 // recovery codes under Settings.
 export function PasskeysCard() {
@@ -135,83 +252,27 @@ export function PasskeysCard() {
 
   return (
     <div className="rounded-lg border bg-card p-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-4">
-          <div className="rounded-full bg-primary/10 p-2">
-            <Fingerprint className="h-5 w-5 text-primary" />
-          </div>
-          <div>
-            <h3 className="font-semibold">{t("settings.passkeys.title")}</h3>
-            <p className="text-sm text-muted-foreground">
-              {anySecondFactor
-                ? t("settings.passkeys.activeDescription", { count: String(recoveryRemaining) })
-                : t("settings.passkeys.description")}
-            </p>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {anySecondFactor && (
-            <Button variant="outline" onClick={() => setRegenOpen(true)} disabled={busy}>
-              <RefreshCw className="mr-1.5 h-4 w-4" />
-              {t("settings.passkeys.regenerateCodes")}
-            </Button>
-          )}
-          <Button variant="outline" onClick={() => setAddOpen(true)} disabled={busy || !supported}>
-            {t("settings.passkeys.add")}
-          </Button>
-        </div>
-      </div>
+      <PasskeysHeader
+        anySecondFactor={anySecondFactor}
+        recoveryRemaining={recoveryRemaining}
+        busy={busy}
+        supported={supported}
+        onOpenRegen={() => setRegenOpen(true)}
+        onOpenAdd={() => setAddOpen(true)}
+      />
 
-      {!supported && (
-        <p className="mt-3 text-xs text-muted-foreground">{t("settings.passkeys.unsupported")}</p>
-      )}
+      {!supported && <p className="mt-3 text-xs text-muted-foreground">{t("settings.passkeys.unsupported")}</p>}
 
       {credentials.length > 0 && (
         <ul className="mt-4 divide-y rounded-lg border">
           {credentials.map((cred) => (
-            <li key={cred.id} className="flex items-center justify-between gap-3 px-4 py-2.5">
-              <div>
-                <div className="flex items-center gap-2">
-                  <p className="text-sm font-medium">{cred.name}</p>
-                  <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
-                    {cred.backupState || cred.backupEligible
-                      ? t("settings.passkeys.syncedBadge")
-                      : t("settings.passkeys.hardwareBadge")}
-                  </span>
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  {cred.lastUsedAt > 0
-                    ? t("settings.passkeys.lastUsed", { when: formatWhen(cred.lastUsedAt * 1000, t) })
-                    : t("settings.passkeys.neverUsed")}
-                </p>
-              </div>
-              <div className="flex items-center gap-1">
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label={t("settings.passkeys.rename")}
-                  onClick={() => {
-                    setRenameTarget(cred)
-                    setRenameValue(cred.name)
-                  }}
-                  disabled={busy}
-                >
-                  <Pencil className="h-4 w-4" />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label={t("settings.passkeys.delete")}
-                  onClick={() => {
-                    setDeleteTarget(cred)
-                    setDeletePassword("")
-                  }}
-                  disabled={busy}
-                >
-                  <Trash2 className="h-4 w-4" />
-                </Button>
-              </div>
-            </li>
+            <PasskeyRow
+              key={cred.id}
+              cred={cred}
+              busy={busy}
+              onRename={(c) => { setRenameTarget(c); setRenameValue(c.name) }}
+              onDelete={(c) => { setDeleteTarget(c); setDeletePassword("") }}
+            />
           ))}
         </ul>
       )}
@@ -332,24 +393,7 @@ export function PasskeysCard() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={recoveryCodes.length > 0} onOpenChange={(open) => !open && setRecoveryCodes([])}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t("settings.twoFactor.recoveryTitle")}</DialogTitle>
-            <DialogDescription>{t("settings.twoFactor.recoveryDescription")}</DialogDescription>
-          </DialogHeader>
-          <div className="grid grid-cols-2 gap-2">
-            {recoveryCodes.map((c) => (
-              <code key={c} className="select-all rounded bg-muted px-2 py-1 text-center text-sm">
-                {c}
-              </code>
-            ))}
-          </div>
-          <DialogFooter>
-            <Button onClick={() => setRecoveryCodes([])}>{t("settings.twoFactor.savedThem")}</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <RecoveryCodesDialog codes={recoveryCodes} onClose={() => setRecoveryCodes([])} />
     </div>
   )
 }

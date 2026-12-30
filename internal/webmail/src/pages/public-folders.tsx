@@ -196,6 +196,53 @@ function FolderNameDialog({
   )
 }
 
+function PublicMessageToolbar({
+  canReply,
+  canEdit,
+  canDelete,
+  onReply,
+  onEdit,
+  onHistory,
+  onMoveOrCopy,
+  onDelete,
+}: {
+  canReply: boolean
+  canEdit: boolean
+  canDelete: boolean
+  onReply: () => void
+  onEdit: () => void
+  onHistory: () => void
+  onMoveOrCopy: () => void
+  onDelete: () => void
+}) {
+  const { t } = useI18n()
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2 bg-muted/20">
+      {canReply && (
+        <Button variant="outline" size="sm" onClick={onReply}>
+          <Reply className="mr-1.5 h-3.5 w-3.5" />{t("publicFolders.replyPost")}
+        </Button>
+      )}
+      {canEdit && (
+        <Button variant="outline" size="sm" onClick={onEdit}>
+          <Edit3 className="mr-1.5 h-3.5 w-3.5" />{t("publicFolders.editPost")}
+        </Button>
+      )}
+      <Button variant="outline" size="sm" onClick={onHistory}>
+        <History className="mr-1.5 h-3.5 w-3.5" />{t("versioning.history")}
+      </Button>
+      <Button variant="outline" size="sm" onClick={onMoveOrCopy}>
+        <ArrowRightLeft className="mr-1.5 h-3.5 w-3.5" />{canDelete ? t("publicFolders.move") : t("publicFolders.copy")}
+      </Button>
+      {canDelete && (
+        <Button variant="outline" size="sm" className="text-destructive hover:text-destructive" onClick={onDelete}>
+          <Trash2 className="mr-1.5 h-3.5 w-3.5" />{t("common.delete")}
+        </Button>
+      )}
+    </div>
+  )
+}
+
 function PublicMessageView({
   folder,
   message,
@@ -216,9 +263,8 @@ function PublicMessageView({
   onMoveOrCopy: () => void
 }) {
   const { t } = useI18n()
-  const body = message.bodyType === "text" ? escapeTextBody(message.body) : message.body
   const isPlain = message.bodyType === "text"
-  const canReply = message.canReply ?? folder.can_post
+  const body = isPlain ? escapeTextBody(message.body) : message.body
   const attachments = message.attachments ?? []
 
   return (
@@ -226,34 +272,16 @@ function PublicMessageView({
       <BackHeader onBack={onBack}>
         <h1 className="font-semibold truncate">{message.subject || t("common.noSubject")}</h1>
       </BackHeader>
-      <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2 bg-muted/20">
-        {canReply && (
-          <Button variant="outline" size="sm" onClick={onReply}>
-            <Reply className="mr-1.5 h-3.5 w-3.5" />
-            {t("publicFolders.replyPost")}
-          </Button>
-        )}
-        {message.canEdit && (
-          <Button variant="outline" size="sm" onClick={onEdit}>
-            <Edit3 className="mr-1.5 h-3.5 w-3.5" />
-            {t("publicFolders.editPost")}
-          </Button>
-        )}
-        <Button variant="outline" size="sm" onClick={onHistory}>
-          <History className="mr-1.5 h-3.5 w-3.5" />
-          {t("versioning.history")}
-        </Button>
-        <Button variant="outline" size="sm" onClick={onMoveOrCopy}>
-          <ArrowRightLeft className="mr-1.5 h-3.5 w-3.5" />
-          {message.canDelete ? t("publicFolders.move") : t("publicFolders.copy")}
-        </Button>
-        {message.canDelete && (
-          <Button variant="outline" size="sm" className="text-destructive hover:text-destructive" onClick={onDelete}>
-            <Trash2 className="mr-1.5 h-3.5 w-3.5" />
-            {t("common.delete")}
-          </Button>
-        )}
-      </div>
+      <PublicMessageToolbar
+        canReply={message.canReply ?? folder.can_post}
+        canEdit={Boolean(message.canEdit)}
+        canDelete={Boolean(message.canDelete)}
+        onReply={onReply}
+        onEdit={onEdit}
+        onHistory={onHistory}
+        onMoveOrCopy={onMoveOrCopy}
+        onDelete={onDelete}
+      />
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
         <div className="text-sm text-muted-foreground space-y-1">
           <div>
@@ -261,19 +289,12 @@ function PublicMessageView({
             {message.fromName && <span> &lt;{message.from}&gt;</span>}
             {message.date && <span> · {formatAbsolute(message.date)}</span>}
           </div>
-          {message.creator && (
-            <div className="text-xs">{t("publicFolders.postedBy", { creator: message.creator })}</div>
-          )}
+          {message.creator && <div className="text-xs">{t("publicFolders.postedBy", { creator: message.creator })}</div>}
         </div>
         {attachments.length > 0 && (
           <div className="flex flex-wrap gap-2">
             {attachments.map((att) => (
-              <a
-                key={att.index}
-                href={api.publicAttachmentUrl(folder.id, message.id, att.index, "attachment")}
-                download={att.filename}
-                className="inline-flex items-center gap-1.5 rounded-md border bg-muted/40 px-2.5 py-1.5 text-xs hover:bg-accent"
-              >
+              <a key={att.index} href={api.publicAttachmentUrl(folder.id, message.id, att.index, "attachment")} download={att.filename} className="inline-flex items-center gap-1.5 rounded-md border bg-muted/40 px-2.5 py-1.5 text-xs hover:bg-accent">
                 <Download className="h-3.5 w-3.5" />
                 <span>{att.filename}</span>
               </a>
@@ -369,6 +390,77 @@ function useFolderList() {
  * editing, soft deletion, move/copy, subfolder creation, and ACL management
  * for the caller's domain public folders.
  */
+function PublicFolderView({
+  activeFolder,
+  messages,
+  msgLoading,
+  msgFailed,
+  onBack,
+  onNewPost,
+  onNewSubfolder,
+  onOpenAcl,
+  onRename,
+  onDeleteFolder,
+  onOpenMessage,
+}: {
+  activeFolder: PublicFolder
+  messages: Mail[]
+  msgLoading: boolean
+  msgFailed: boolean
+  onBack: () => void
+  onNewPost: () => void
+  onNewSubfolder: () => void
+  onOpenAcl: () => void
+  onRename: () => void
+  onDeleteFolder: () => void
+  onOpenMessage: (m: Mail) => void
+}) {
+  const { t } = useI18n()
+  return (
+    <div className="flex flex-col h-full">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
+        <div className="flex items-center gap-2 min-w-0">
+          <button onClick={onBack} className="p-1 rounded hover:bg-accent" aria-label={t("common.back")} title={t("common.back")}>
+            <ChevronLeft className="h-5 w-5" />
+          </button>
+          <FolderOpen className="h-5 w-5 text-muted-foreground shrink-0" />
+          <h1 className="font-semibold truncate">{activeFolder.name}</h1>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {activeFolder.can_post && (
+            <Button size="sm" onClick={onNewPost}>
+              <Plus className="mr-1.5 h-4 w-4" />{t("publicFolders.newPost")}
+            </Button>
+          )}
+          {activeFolder.can_create_subfolder && (
+            <Button variant="outline" size="sm" onClick={onNewSubfolder}>
+              <FolderPlus className="mr-1.5 h-4 w-4" />{t("publicFolders.newSubfolder")}
+            </Button>
+          )}
+          {activeFolder.can_manage_acl && (
+            <>
+              <Button variant="outline" size="sm" onClick={onOpenAcl}>
+                <Shield className="mr-1.5 h-4 w-4" />{t("publicFolders.permissions")}
+              </Button>
+              <Button variant="outline" size="sm" onClick={onRename}>
+                <Pencil className="mr-1.5 h-4 w-4" />{t("publicFolders.renameFolder")}
+              </Button>
+              <Button variant="outline" size="sm" className="text-destructive hover:text-destructive" onClick={onDeleteFolder}>
+                <Trash2 className="mr-1.5 h-4 w-4" />{t("publicFolders.deleteFolder")}
+              </Button>
+            </>
+          )}
+        </div>
+      </div>
+      <div className="flex-1 overflow-y-auto">
+        <ListBody loading={msgLoading} failed={msgFailed} empty={messages.length === 0} icon={MailIcon} emptyText={t("publicFolders.emptyFolder")}>
+          {messages.map((m) => (<MessageRow key={m.id} m={m} onOpen={onOpenMessage} />))}
+        </ListBody>
+      </div>
+    </div>
+  )
+}
+
 export function PublicFoldersPage() {
   const { t } = useI18n()
   const confirm = useConfirm()
@@ -477,70 +569,19 @@ export function PublicFoldersPage() {
           onMoveOrCopy={() => setMoveOpen(true)}
         />
       ) : activeFolder ? (
-        <div className="flex flex-col h-full">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
-            <div className="flex items-center gap-2 min-w-0">
-              <button
-                onClick={() => setFolder(null)}
-                className="p-1 rounded hover:bg-accent"
-                aria-label={t("common.back")}
-                title={t("common.back")}
-              >
-                <ChevronLeft className="h-5 w-5" />
-              </button>
-              <FolderOpen className="h-5 w-5 text-muted-foreground shrink-0" />
-              <h1 className="font-semibold truncate">{activeFolder.name}</h1>
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {activeFolder.can_post && (
-                <Button size="sm" onClick={() => setPostDialog({ open: true, mode: "new", target: null })}>
-                  <Plus className="mr-1.5 h-4 w-4" />
-                  {t("publicFolders.newPost")}
-                </Button>
-              )}
-              {activeFolder.can_create_subfolder && (
-                <Button variant="outline" size="sm" onClick={() => setSubfolderOpen(true)}>
-                  <FolderPlus className="mr-1.5 h-4 w-4" />
-                  {t("publicFolders.newSubfolder")}
-                </Button>
-              )}
-              {activeFolder.can_manage_acl && (
-                <>
-                  <Button variant="outline" size="sm" onClick={() => setAclOpen(true)}>
-                    <Shield className="mr-1.5 h-4 w-4" />
-                    {t("publicFolders.permissions")}
-                  </Button>
-                  <Button variant="outline" size="sm" onClick={() => setRenameOpen(true)}>
-                    <Pencil className="mr-1.5 h-4 w-4" />
-                    {t("publicFolders.renameFolder")}
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="text-destructive hover:text-destructive"
-                    onClick={() => void handleDeleteCurrentFolder()}
-                  >
-                    <Trash2 className="mr-1.5 h-4 w-4" />
-                    {t("publicFolders.deleteFolder")}
-                  </Button>
-                </>
-              )}
-            </div>
-          </div>
-          <div className="flex-1 overflow-y-auto">
-            <ListBody
-              loading={msgLoading}
-              failed={msgFailed}
-              empty={messages.length === 0}
-              icon={MailIcon}
-              emptyText={t("publicFolders.emptyFolder")}
-            >
-              {messages.map((m) => (
-                <MessageRow key={m.id} m={m} onOpen={openMessage} />
-              ))}
-            </ListBody>
-          </div>
-        </div>
+        <PublicFolderView
+          activeFolder={activeFolder}
+          messages={messages}
+          msgLoading={msgLoading}
+          msgFailed={msgFailed}
+          onBack={() => setFolder(null)}
+          onNewPost={() => setPostDialog({ open: true, mode: "new", target: null })}
+          onNewSubfolder={() => setSubfolderOpen(true)}
+          onOpenAcl={() => setAclOpen(true)}
+          onRename={() => setRenameOpen(true)}
+          onDeleteFolder={() => void handleDeleteCurrentFolder()}
+          onOpenMessage={openMessage}
+        />
       ) : (
         <div className="flex flex-col h-full">
           <div className="flex items-center gap-3 border-b px-4 py-3">

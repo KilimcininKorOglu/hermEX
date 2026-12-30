@@ -844,6 +844,102 @@ function usePhoto(editing: Contact | null, t: TFunc) {
   return { photo, reset }
 }
 
+function ContactPageDialogs({
+  showAddDialog,
+  setShowAddDialog,
+  editingContact,
+  formData,
+  setFormData,
+  allCategories,
+  photo,
+  t,
+  onSave,
+  setHistoryOpen,
+  conflict,
+  setConflict,
+  conflictBusy,
+  onReload,
+  onResolveConflict,
+  historyOpen,
+  owner,
+  readOnly,
+  deleteTarget,
+  setDeleteTarget,
+  onDelete,
+  showImportDialog,
+  setShowImportDialog,
+  showDedupWizard,
+  setShowDedupWizard,
+  dedupSettings,
+}: {
+  showAddDialog: boolean
+  setShowAddDialog: (v: boolean) => void
+  editingContact: Contact | null
+  formData: ContactForm
+  setFormData: React.Dispatch<React.SetStateAction<ContactForm>>
+  allCategories: CategoryOption[]
+  photo: ReturnType<typeof usePhoto>["photo"]
+  t: (k: string) => string
+  onSave: () => void
+  setHistoryOpen: (v: boolean) => void
+  conflict: ConflictPayload<ApiContact> | null
+  setConflict: (c: ConflictPayload<ApiContact> | null) => void
+  conflictBusy: boolean
+  onReload: () => Promise<void>
+  onResolveConflict: (mode: "mine" | "merge", etag: string, choices?: Record<string, ConflictFieldChoice>) => void
+  historyOpen: boolean
+  owner: string
+  readOnly: boolean
+  deleteTarget: Contact | null
+  setDeleteTarget: (c: Contact | null) => void
+  onDelete: () => void
+  showImportDialog: boolean
+  setShowImportDialog: (v: boolean) => void
+  showDedupWizard: boolean
+  setShowDedupWizard: (v: boolean) => void
+  dedupSettings: ContactDedupSettings | null
+}) {
+  return (
+    <>
+      <ContactDialog
+        open={showAddDialog}
+        onOpenChange={setShowAddDialog}
+        editing={editingContact}
+        form={formData}
+        setForm={setFormData}
+        categories={allCategories}
+        photo={photo}
+        t={t}
+        onSave={onSave}
+        onOpenHistory={() => setHistoryOpen(true)}
+      />
+      <ConflictResolutionDialog
+        open={conflict !== null}
+        onOpenChange={(open) => { if (!open) setConflict(null) }}
+        conflict={conflict}
+        busy={conflictBusy}
+        onKeepServer={() => { setConflict(null); setShowAddDialog(false); void onReload() }}
+        onKeepMine={(currentEtag) => onResolveConflict("mine", currentEtag)}
+        onMerge={(choices, currentEtag) => onResolveConflict("merge", currentEtag, choices)}
+      />
+      <VersionHistoryDialog
+        open={historyOpen}
+        onOpenChange={setHistoryOpen}
+        kind="contact"
+        itemId={editingContact?.id ?? null}
+        owner={owner || undefined}
+        currentEtag={editingContact?.etag}
+        canRestore={!readOnly}
+        onRestored={() => { setShowAddDialog(false); void onReload() }}
+        onConflict={(c) => setConflict(c as ConflictPayload<ApiContact>)}
+      />
+      <DeleteContactDialog target={deleteTarget} t={t} onCancel={() => setDeleteTarget(null)} onConfirm={onDelete} />
+      <ContactImportDialog open={showImportDialog} onOpenChange={setShowImportDialog} onImported={onReload} />
+      <ContactDedupWizard open={showDedupWizard} owner={owner || undefined} readOnly={readOnly} settings={dedupSettings} onOpenChange={setShowDedupWizard} onChanged={onReload} />
+    </>
+  )
+}
+
 export function ContactsPage() {
   const { t } = useI18n()
   const { owner, workspaces, activeWorkspace, readOnly, setOwner } = useWorkspaceOwner()
@@ -1126,68 +1222,33 @@ export function ContactsPage() {
 
       <ContactsFooter count={filteredContacts.length} t={t} />
 
-      <ContactDialog
-        open={showAddDialog}
-        onOpenChange={setShowAddDialog}
-        editing={editingContact}
-        form={formData}
-        setForm={setFormData}
-        categories={allCategories}
+      <ContactPageDialogs
+        showAddDialog={showAddDialog}
+        setShowAddDialog={setShowAddDialog}
+        editingContact={editingContact}
+        formData={formData}
+        setFormData={setFormData}
+        allCategories={allCategories}
         photo={photo}
         t={t}
         onSave={() => void handleSave()}
-        onOpenHistory={() => setHistoryOpen(true)}
-      />
-
-      <ConflictResolutionDialog
-        open={conflict !== null}
-        onOpenChange={(open) => { if (!open) setConflict(null) }}
+        setHistoryOpen={setHistoryOpen}
         conflict={conflict}
-        busy={conflictBusy}
-        onKeepServer={() => {
-          setConflict(null)
-          setShowAddDialog(false)
-          void loadContacts()
-        }}
-        onKeepMine={(currentEtag) => void resolveContactConflict("mine", currentEtag)}
-        onMerge={(choices, currentEtag) => void resolveContactConflict("merge", currentEtag, choices)}
-      />
-
-      <VersionHistoryDialog
-        open={historyOpen}
-        onOpenChange={setHistoryOpen}
-        kind="contact"
-        itemId={editingContact?.id ?? null}
-        owner={owner || undefined}
-        currentEtag={editingContact?.etag}
-        canRestore={!readOnly}
-        onRestored={() => {
-          setShowAddDialog(false)
-          void loadContacts()
-        }}
-        onConflict={(c) => setConflict(c as ConflictPayload<ApiContact>)}
-      />
-
-      <DeleteContactDialog
-        target={deleteTarget}
-        t={t}
-        onCancel={() => setDeleteTarget(null)}
-        onConfirm={() => void handleDelete()}
-      />
-
-      <ContactImportDialog
-        open={showImportDialog}
-        onOpenChange={setShowImportDialog}
-        onImported={loadContacts}
-      />
-
-      <ContactDedupWizard
-        open={showDedupWizard}
-        owner={owner || undefined}
+        setConflict={setConflict}
+        conflictBusy={conflictBusy}
+        onReload={loadContacts}
+        onResolveConflict={(mode, etag, choices) => void resolveContactConflict(mode, etag, choices)}
+        historyOpen={historyOpen}
+        owner={owner}
         readOnly={readOnly}
-        settings={dedupSettings}
-        onOpenChange={setShowDedupWizard}
-        onChanged={loadContacts}
+        deleteTarget={deleteTarget}
+        setDeleteTarget={setDeleteTarget}
+        onDelete={() => void handleDelete()}
+        showImportDialog={showImportDialog}
+        setShowImportDialog={setShowImportDialog}
+        showDedupWizard={showDedupWizard}
+        setShowDedupWizard={setShowDedupWizard}
+        dedupSettings={dedupSettings}
       />
     </div>
   )

@@ -156,12 +156,12 @@ export interface SSOProviderSummary {
   matched?: boolean
 }
 
-export interface SSOProvidersResponse {
+interface SSOProvidersResponse {
   providers: SSOProviderSummary[]
   password_login_disabled: boolean
 }
 
-export interface LogoutResponse {
+interface LogoutResponse {
   ok?: boolean
   logout_url?: string
 }
@@ -241,7 +241,7 @@ export interface MailAuth {
   bimi?: string
 }
 
-export interface MailBlockedTracker {
+interface MailBlockedTracker {
   domain?: string
   reason: string
 }
@@ -260,7 +260,7 @@ export interface MailPrivacyInfo {
 
 export type StructuredCardType = "flight" | "lodging" | "parcel" | "event" | "invoice"
 
-export interface StructuredCardField {
+interface StructuredCardField {
   key: string
   value: string
 }
@@ -307,7 +307,7 @@ export interface VotingOption {
   useUSHeaders?: boolean
 }
 
-export interface VotingPreset {
+interface VotingPreset {
   key: string
   options: string[]
 }
@@ -323,14 +323,14 @@ export interface VotingPolicy {
   presets: VotingPreset[]
 }
 
-export interface VotingOptionCount {
+interface VotingOptionCount {
   id: number
   label: string
   count: number
   percent: number
 }
 
-export interface VotingResponseItem {
+interface VotingResponseItem {
   voterEmail: string
   optionId: number
   optionLabel: string
@@ -361,7 +361,7 @@ export interface MailVotingInfo {
   summary?: VotingSummary
 }
 
-export interface MailVoteResult {
+interface MailVoteResult {
   ok: boolean
   optionId: number
   optionLabel: string
@@ -379,7 +379,7 @@ export interface MeetingPollSlot {
   hold_event_id: number
 }
 
-export interface MeetingPollParticipant {
+interface MeetingPollParticipant {
   id: number
   poll_id: string
   email: string
@@ -430,7 +430,7 @@ export interface MeetingPollListResponse {
   allowAutoSchedule: boolean
 }
 
-export interface CreateMeetingPollInput {
+interface CreateMeetingPollInput {
   title: string
   description?: string
   location?: string
@@ -444,7 +444,7 @@ export interface CreateMeetingPollInput {
   participants: { email: string; name?: string; required: boolean }[]
 }
 
-export interface PublicPollSlotView {
+interface PublicPollSlotView {
   id: number
   startAt: number
   endAt: number
@@ -515,7 +515,7 @@ export interface SubscriptionItem {
   blocked: boolean
 }
 
-export interface SubscriptionsResponse {
+interface SubscriptionsResponse {
   enabled: boolean
   requireDkim: boolean
   items: SubscriptionItem[]
@@ -527,7 +527,7 @@ export interface SubscriptionsResponse {
   }
 }
 
-export interface UnsubscribeRequest {
+interface UnsubscribeRequest {
   key?: string
   messageId?: string
   archiveExisting?: boolean
@@ -537,7 +537,7 @@ export interface UnsubscribeRequest {
   includeSpam?: boolean
 }
 
-export interface UnsubscribeResult {
+interface UnsubscribeResult {
   ok: boolean
   key: string
   status: string
@@ -552,7 +552,7 @@ export interface UnsubscribeResult {
   error?: string
 }
 
-export interface SubscriptionBulkResult {
+interface SubscriptionBulkResult {
   ok: boolean
   action: string
   affectedMessages: number
@@ -580,7 +580,7 @@ export interface MaskedEmailItem {
   deleted_at: number
 }
 
-export interface MaskedEmailsResponse {
+interface MaskedEmailsResponse {
   enabled: boolean
   maxPerUser: number
   used: number
@@ -609,7 +609,7 @@ export interface AliasRequestItem {
   decidedAt: number
 }
 
-export interface AliasRequestsResponse {
+interface AliasRequestsResponse {
   enabled: boolean
   allowTemporary: boolean
   maxPendingPerUser: number
@@ -619,13 +619,13 @@ export interface AliasRequestsResponse {
   requests: AliasRequestItem[]
 }
 
-export interface AliasRequestCreateInput {
+interface AliasRequestCreateInput {
   alias: string
   reason: string
   durationDays: number
 }
 
-export interface MaskedEmailCreateInput {
+interface MaskedEmailCreateInput {
   domain?: string
   prefix?: string
   format?: 'words' | 'alnum'
@@ -635,7 +635,7 @@ export interface MaskedEmailCreateInput {
   url?: string
 }
 
-export interface MaskedEmailUpdateInput {
+interface MaskedEmailUpdateInput {
   state?: MaskedEmailState
   for_domain?: string
   description?: string
@@ -670,7 +670,7 @@ export interface MailMergeSource {
   members: number
 }
 
-export interface MailMergePreviewRow {
+interface MailMergePreviewRow {
   email: string
   renderedSubject: string
   renderedBody: string
@@ -685,7 +685,7 @@ export interface MailMergePreviewResponse {
   samples: MailMergePreviewRow[]
 }
 
-export interface MailMergeRecipient {
+interface MailMergeRecipient {
   id: number
   row_index: number
   recipient_email: string
@@ -760,13 +760,13 @@ export interface PublicACLEntry {
   is_default: boolean
 }
 
-export interface PublicFolderACLResponse {
+interface PublicFolderACLResponse {
   fid: number
   is_owner: boolean
   acl: PublicACLEntry[]
 }
 
-export interface PublicPostPayload {
+interface PublicPostPayload {
   subject: string
   body: string
   is_html?: boolean
@@ -777,7 +777,7 @@ export interface PublicPostPayload {
   expectedChangeKey?: string
 }
 
-export interface MovePublicMessagePayload {
+interface MovePublicMessagePayload {
   target_type: 'public' | 'mailbox'
   target_folder_id?: number
   target_mailbox_folder?: string
@@ -895,7 +895,7 @@ export interface SensitivityLabelItem {
   isBuiltin?: boolean
 }
 
-export interface SensitivityLabelsResponse {
+interface SensitivityLabelsResponse {
   enabled: boolean
   requireLabel: boolean
   defaultLabelId?: string
@@ -931,20 +931,20 @@ export interface IRMTemplateItem {
   isBuiltin?: boolean
 }
 
-export interface IRMTemplatesResponse {
+interface IRMTemplatesResponse {
   enabled: boolean
   watermarkEnabled: boolean
   templates: IRMTemplateItem[]
 }
 
-export interface DLPCheckMatch {
+interface DLPCheckMatch {
   type: string
   source: string
   masked_preview: string
   count: number
 }
 
-export interface DLPCheckFinding {
+interface DLPCheckFinding {
   rule_id: number
   rule_name: string
   action: 'block' | 'warn' | 'moderate' | 'audit'
@@ -1008,7 +1008,7 @@ export interface CalendarEvent {
   expectedChangeKey?: string
 }
 
-export interface SeriesConflictItem {
+interface SeriesConflictItem {
   start: string
   end: string
 }
@@ -1023,12 +1023,12 @@ export interface SeriesTargetConflict {
   conflicts: SeriesConflictItem[]
 }
 
-export interface SeriesConflictsResponse {
+interface SeriesConflictsResponse {
   horizonDays: number
   results: SeriesTargetConflict[]
 }
 
-export interface TimezonePreviewParticipantResult {
+interface TimezonePreviewParticipantResult {
   email?: string
   timezone: string
   localStart: string
@@ -1038,7 +1038,7 @@ export interface TimezonePreviewParticipantResult {
   shiftMinutes?: number
 }
 
-export interface TimezonePreviewOccurrence {
+interface TimezonePreviewOccurrence {
   startUtc: string
   endUtc: string
   hasDstShift: boolean
@@ -1140,7 +1140,7 @@ export interface CateringCatalogItem {
   sort_order: number
 }
 
-export interface RoomServiceRequest {
+interface RoomServiceRequest {
   id: number
   room_email: string
   event_uid: string
@@ -1158,7 +1158,7 @@ export interface RoomServiceRequest {
   created_at: number
 }
 
-export interface BusyInterval {
+interface BusyInterval {
   start: string // RFC3339 UTC
   end: string // RFC3339 UTC
   status?: number
@@ -1196,7 +1196,7 @@ export interface TimeSuggestion {
 
 export type CalendarImportMode = 'skip' | 'update' | 'duplicate'
 
-export interface CalendarImportItem {
+interface CalendarImportItem {
   uid: string
   summary: string
   start?: string
@@ -1259,7 +1259,7 @@ export interface CalendarPublicLink {
   createdAt: number
 }
 
-export interface PublicCalendarEvent {
+interface PublicCalendarEvent {
   uid?: string
   subject?: string
   location?: string
@@ -1412,7 +1412,7 @@ export interface ForwardSettings {
   maxForwardDays: number
 }
 
-export interface ForwardSettingsInput {
+interface ForwardSettingsInput {
   forwardType: number
   destination: string
   expiresAt: number
@@ -1515,7 +1515,7 @@ export interface SMIMECertInfo {
   hasVault?: boolean
 }
 
-export interface SMIMELifecycleCert {
+interface SMIMELifecycleCert {
   id: number
   username: string
   profile_id: number
@@ -1548,7 +1548,7 @@ export interface SMIMELifecycleStatus {
   cert?: SMIMELifecycleCert
 }
 
-export interface OpenPGPKeyMeta {
+interface OpenPGPKeyMeta {
   fingerprint: string
   keyId: string
   algorithm: string
@@ -1582,7 +1582,7 @@ export interface AutocryptPeer {
   fingerprint?: string
 }
 
-export interface AutocryptRecommendResponse {
+interface AutocryptRecommendResponse {
   recommendation: 'disable' | 'discourage' | 'available' | 'encrypt'
   preferEncrypt: 'nopreference' | 'mutual'
   recipients: Array<{
@@ -1766,7 +1766,7 @@ export interface QuickStep {
   actions: QuickStepAction[]
 }
 
-export interface QuickStepRunResult {
+interface QuickStepRunResult {
   processed: number
   moved_to?: string
   draft_id?: string
@@ -1921,7 +1921,7 @@ export interface SieveScriptSummary {
   updatedAt: number
 }
 
-export interface SieveScriptDetail extends SieveScriptSummary {
+interface SieveScriptDetail extends SieveScriptSummary {
   script: string
 }
 
@@ -1945,7 +1945,7 @@ export interface CalendarAttachment {
   recurrenceId?: string
 }
 
-export interface SieveValidationResult {
+interface SieveValidationResult {
   valid: boolean
   error?: string
 }
@@ -1959,7 +1959,7 @@ export interface RuleConversionWarning {
   message: string
 }
 
-export interface ConvertedRuleSummary {
+interface ConvertedRuleSummary {
   name: string
   enabled: boolean
   stopProcessing?: boolean
@@ -1967,7 +1967,7 @@ export interface ConvertedRuleSummary {
   actionCount: number
 }
 
-export interface RulesToSieveRequest {
+interface RulesToSieveRequest {
   scriptName?: string
   dryRun?: boolean
   activate?: boolean
@@ -1986,7 +1986,7 @@ export interface RulesToSieveResponse {
   warnings?: RuleConversionWarning[] | null
 }
 
-export interface SieveToRulesRequest {
+interface SieveToRulesRequest {
   script?: string
   scriptName?: string
   mode?: 'replace' | 'append'
@@ -2007,7 +2007,7 @@ export interface SieveToRulesResponse {
   warnings?: RuleConversionWarning[] | null
 }
 
-export interface RuleConversionOutcome<T> {
+interface RuleConversionOutcome<T> {
   data: T
   strictBlocked: boolean
 }
@@ -2031,13 +2031,13 @@ export interface RuleTestResponse {
   matches: RuleTestMatch[]
 }
 
-export interface FilterTestRequest {
+interface FilterTestRequest {
   filter: FilterInput
   folder?: string
   limit?: number
 }
 
-export interface SieveTestRequest {
+interface SieveTestRequest {
   script: string
   folder?: string
   limit?: number
@@ -2065,12 +2065,12 @@ export interface UndoSendSettings {
   delaySeconds: UndoSendDelay
 }
 
-export interface UndoSendResult {
+interface UndoSendResult {
   ok: boolean
   draftId?: string
 }
 
-export interface PendingUndoSendItem {
+interface PendingUndoSendItem {
   id: string
   kind: string
   recipients: string[]
@@ -2241,7 +2241,7 @@ export interface RetentionPolicyResponse {
   folderRetention: Record<string, FolderRetention>
 }
 
-export interface RetentionSetPayload {
+interface RetentionSetPayload {
   policyTag?: string | null
   archiveTag?: string | null
   clear?: boolean
@@ -2430,7 +2430,7 @@ export interface ItemRevisionMeta {
   createdAt: number
 }
 
-export interface RevisionFieldDiff {
+interface RevisionFieldDiff {
   field: string
   old: string
   new: string
@@ -2441,7 +2441,7 @@ export interface ItemRevision extends ItemRevisionMeta {
   diffs?: RevisionFieldDiff[]
 }
 
-export interface ItemRevisionsResponse {
+interface ItemRevisionsResponse {
   revisions: ItemRevisionMeta[]
   etag?: string
   changeKey?: string
@@ -2468,7 +2468,7 @@ function revisionBasePath(kind: RevisionItemKind, id: string, folderId?: number,
 
 export type ContactDuplicatePolicy = 'skip' | 'update' | 'create'
 
-export interface ContactImportError {
+interface ContactImportError {
   index: number
   name?: string
   error: string
@@ -2531,6 +2531,52 @@ class API {
     return url + ownerQuery(this.mailboxOwner, url.includes('?') ? '&' : '?')
   }
 
+  private shouldRedirectOn401(endpoint: string): boolean {
+    const isPasswordPrompt =
+      endpoint.startsWith('/account/webauthn') || endpoint === '/account/2fa/recovery-codes'
+    return !endpoint.startsWith('/auth/') && !isPasswordPrompt
+  }
+
+  private redirectToLogin(): void {
+    if (window.location.pathname === '/login') return
+    const path = typeof window.location.pathname === 'string' ? window.location.pathname : ''
+    const search = typeof window.location.search === 'string' ? window.location.search : ''
+    const next = `${path}${search}`
+    const safe =
+      next.startsWith('/') &&
+      !next.startsWith('//') &&
+      !next.includes('\\') &&
+      next !== '/' &&
+      next !== '/inbox'
+        ? next
+        : ''
+    window.location.href = safe ? `/login?next=${encodeURIComponent(safe)}` : '/login'
+  }
+
+  private async throwIfConflictResponse(response: Response): Promise<void> {
+    const ct = response.headers.get('content-type') || ''
+    if (!ct.includes('application/json')) return
+    const body = await response.json() as Partial<ConflictPayload>
+    if (!body || (!body.currentEtag && !Array.isArray(body.conflicts))) return
+    throw new ConflictError({
+      error: body.error || 'conflict',
+      currentEtag: body.currentEtag || '',
+      currentChangeKey: body.currentChangeKey || '',
+      currentItem: body.currentItem,
+      lastEditor: body.lastEditor,
+      lastModified: body.lastModified,
+      conflicts: Array.isArray(body.conflicts) ? body.conflicts : [],
+    })
+  }
+
+  private async parseResponseBody<T>(response: Response): Promise<T> {
+    const contentType = response.headers.get('content-type')
+    if (contentType && contentType.includes('application/json')) {
+      return await response.json() as T
+    }
+    return await response.text() as unknown as T
+  }
+
   async request<T = unknown>(endpoint: string, options: RequestOptions = {}): Promise<T> {
     const url = API_URL + endpoint
 
@@ -2557,43 +2603,17 @@ class API {
         // A 401 on an auth endpoint (login/refresh/logout) is a real result the
         // caller must handle (e.g. show "invalid credentials"); only a 401 on a
         // normal API call means the session expired, so bounce to /login then.
-        const isPasswordPrompt =
-          endpoint.startsWith('/account/webauthn') || endpoint === '/account/2fa/recovery-codes'
-        if (response.status === 401 && !endpoint.startsWith('/auth/') && !isPasswordPrompt) {
-          if (window.location.pathname !== '/login') {
-            const path = typeof window.location.pathname === 'string' ? window.location.pathname : ''
-            const search = typeof window.location.search === 'string' ? window.location.search : ''
-            const next = `${path}${search}`
-            const safe = next.startsWith('/') && !next.startsWith('//') && !next.includes('\\') && next !== '/' && next !== '/inbox' ? next : ''
-            window.location.href = safe ? `/login?next=${encodeURIComponent(safe)}` : '/login'
-          }
+        if (response.status === 401 && this.shouldRedirectOn401(endpoint)) {
+          this.redirectToLogin()
           return null as T
         }
         if (response.status === 409) {
-          const ct = response.headers.get('content-type') || ''
-          if (ct.includes('application/json')) {
-            const body = await response.json() as Partial<ConflictPayload>
-            if (body && (body.currentEtag || Array.isArray(body.conflicts))) {
-              throw new ConflictError({
-                error: body.error || 'conflict',
-                currentEtag: body.currentEtag || '',
-                currentChangeKey: body.currentChangeKey || '',
-                currentItem: body.currentItem,
-                lastEditor: body.lastEditor,
-                lastModified: body.lastModified,
-                conflicts: Array.isArray(body.conflicts) ? body.conflicts : [],
-              })
-            }
-          }
+          await this.throwIfConflictResponse(response)
         }
         throw new Error(`HTTP ${response.status}`)
       }
 
-      const contentType = response.headers.get('content-type')
-      if (contentType && contentType.includes('application/json')) {
-        return await response.json() as T
-      }
-      return await response.text() as unknown as T
+      return await this.parseResponseBody<T>(response)
     } catch (error) {
       console.error('API error:', error)
       throw error
@@ -3900,6 +3920,24 @@ class API {
     return this.get<{ thread?: Thread }>(`/threads/${id}`)
   }
 
+  private buildSubscriptionQuery(params?: {
+    q?: string
+    status?: string
+    sort?: string
+    includeArchive?: boolean
+    includeSpam?: boolean
+  }): string {
+    if (!params) return ''
+    const qs = new URLSearchParams()
+    if (params.q) qs.set('q', params.q)
+    if (params.status) qs.set('status', params.status)
+    if (params.sort) qs.set('sort', params.sort)
+    if (params.includeArchive) qs.set('includeArchive', '1')
+    if (params.includeSpam) qs.set('includeSpam', '1')
+    const raw = qs.toString()
+    return raw ? `?${raw}` : ''
+  }
+
   // Newsletter & RFC 8058 Subscriptions
   async getSubscriptions(params?: {
     q?: string
@@ -3908,14 +3946,7 @@ class API {
     includeArchive?: boolean
     includeSpam?: boolean
   }): Promise<SubscriptionsResponse> {
-    const qs = new URLSearchParams()
-    if (params?.q) qs.set('q', params.q)
-    if (params?.status) qs.set('status', params.status)
-    if (params?.sort) qs.set('sort', params.sort)
-    if (params?.includeArchive) qs.set('includeArchive', '1')
-    if (params?.includeSpam) qs.set('includeSpam', '1')
-    const suffix = qs.toString() ? `?${qs.toString()}` : ''
-    return this.get<SubscriptionsResponse>(`/subscriptions${suffix}`)
+    return this.get<SubscriptionsResponse>(`/subscriptions${this.buildSubscriptionQuery(params)}`)
   }
 
   async unsubscribeSender(req: UnsubscribeRequest): Promise<UnsubscribeResult> {
@@ -4915,25 +4946,29 @@ class API {
     return this.get<ItemRevision>(base)
   }
 
+  private revisionItemPath(
+    kind: RevisionItemKind,
+    id: string,
+    revId: number,
+    suffix: string,
+    opts?: { owner?: string; folderId?: number },
+  ): string {
+    const enc = encodeURIComponent(id)
+    if (kind === 'contact') return withOwnerQuery(`/contacts/${enc}/revisions/${revId}${suffix}`, opts?.owner)
+    if (kind === 'event') return withOwnerQuery(`/calendar/events/${enc}/revisions/${revId}${suffix}`, opts?.owner)
+    if (kind === 'task') return withOwnerQuery(`/tasks/${enc}/revisions/${revId}${suffix}`, opts?.owner)
+    return `/public-folders/${opts?.folderId ?? 0}/messages/${enc}/revisions/${revId}${suffix}`
+  }
+
   async restoreItemRevision(
     kind: RevisionItemKind,
     id: string,
     revId: number,
     opts?: { owner?: string; folderId?: number; expectedEtag?: string },
   ): Promise<RestoreRevisionResponse> {
-    const enc = encodeURIComponent(id)
-    const base = kind === 'contact'
-      ? withOwnerQuery(`/contacts/${enc}/revisions/${revId}/restore`, opts?.owner)
-      : kind === 'event'
-        ? withOwnerQuery(`/calendar/events/${enc}/revisions/${revId}/restore`, opts?.owner)
-        : kind === 'task'
-          ? withOwnerQuery(`/tasks/${enc}/revisions/${revId}/restore`, opts?.owner)
-          : `/public-folders/${opts?.folderId ?? 0}/messages/${enc}/revisions/${revId}/restore`
-    return this.post<RestoreRevisionResponse>(
-      base,
-      opts?.expectedEtag ? { expectedEtag: opts.expectedEtag } : {},
-      ifMatchHeader(opts?.expectedEtag),
-    )
+    const base = this.revisionItemPath(kind, id, revId, '/restore', opts)
+    const body = opts?.expectedEtag ? { expectedEtag: opts.expectedEtag } : {}
+    return this.post<RestoreRevisionResponse>(base, body, ifMatchHeader(opts?.expectedEtag))
   }
 
   // Team workspace bundles
@@ -5218,7 +5253,7 @@ class API {
   }
 }
 
-export interface QuarantineSummary {
+interface QuarantineSummary {
   spam_count: number
   av_count: number
   av_policy: 'admin_only' | 'request_release' | string
@@ -5252,7 +5287,7 @@ export interface PortalAVItem {
   decision_reason: string
 }
 
-export interface MailReportResult {
+interface MailReportResult {
   ok: boolean
   report_id: number
   report_type: string
@@ -5270,18 +5305,18 @@ export interface DocumentPreviewOnlyOffice {
   config: Record<string, unknown>
 }
 
-export interface DocumentPreviewEMLHeader {
+interface DocumentPreviewEMLHeader {
   name: string
   value: string
 }
 
-export interface DocumentPreviewEMLAttachment {
+interface DocumentPreviewEMLAttachment {
   filename: string
   contentType: string
   size: number
 }
 
-export interface DocumentPreviewEML {
+interface DocumentPreviewEML {
   from?: string
   to?: string
   cc?: string
@@ -5291,7 +5326,7 @@ export interface DocumentPreviewEML {
   attachments?: DocumentPreviewEMLAttachment[]
 }
 
-export interface DocumentPreviewICSEvent {
+interface DocumentPreviewICSEvent {
   uid: string
   summary: string
   location?: string
@@ -5300,7 +5335,7 @@ export interface DocumentPreviewICSEvent {
   allDay?: boolean
 }
 
-export interface DocumentPreviewVCFContact {
+interface DocumentPreviewVCFContact {
   name: string
   emails?: string[]
   phones?: string[]
@@ -5348,13 +5383,13 @@ export interface GalleryAttachmentItem {
   previewable: boolean
 }
 
-export interface GalleryPolicy {
+interface GalleryPolicy {
   enabled: boolean
   maxFileBytes: number
   onlyoffice: boolean
 }
 
-export interface ConversationAttachmentsResponse {
+interface ConversationAttachmentsResponse {
   subject: string
   total: number
   items: GalleryAttachmentItem[]
@@ -5363,7 +5398,7 @@ export interface ConversationAttachmentsResponse {
 
 export type RecurringScheduleKind = 'daily' | 'weekdays' | 'weekly' | 'monthly' | 'yearly' | 'cron'
 
-export interface RecurringMailSettings {
+interface RecurringMailSettings {
   enabled: boolean
   max_rules_per_user: number
   min_interval_minutes: number
@@ -5448,7 +5483,7 @@ export interface RecurringMailRun {
   updated_at: number
 }
 
-export interface RecurringMailPreview {
+interface RecurringMailPreview {
   cronExpr: string
   timezone: string
   nextRuns: string[]
@@ -5500,7 +5535,7 @@ export interface ContactDedupSettings {
   undo_retention_days: number
 }
 
-export interface ContactDedupView {
+interface ContactDedupView {
   id: number
   folder_id: number
   folder_name: string
@@ -5537,7 +5572,7 @@ export interface ContactEnrichSuggestion {
   changes: { field: string; value: string; source: string; photo_b64?: string }[]
 }
 
-export interface StorageFolderBreakdown {
+interface StorageFolderBreakdown {
   folderId: number
   slug: string
   name: string
@@ -5620,7 +5655,7 @@ export interface StorageLargestAttachment {
   smimeProtected: boolean
 }
 
-export interface StorageMessageRef {
+interface StorageMessageRef {
   id: string
   folderId: number
   folder: string
@@ -5640,7 +5675,7 @@ export interface StorageOldestConversation {
   messages: StorageMessageRef[]
 }
 
-export interface StorageCleanupResult {
+interface StorageCleanupResult {
   ok: boolean
   processed: number
   skipped: number
@@ -5675,7 +5710,7 @@ export interface MobilePushDevice {
   last_error?: string
 }
 
-export interface MailTipOOF {
+interface MailTipOOF {
   message: string
   start?: number
   end?: number
@@ -5697,11 +5732,11 @@ export interface MailTipItem {
   scope?: number
 }
 
-export interface MailTipsResponse {
+interface MailTipsResponse {
   items: MailTipItem[]
 }
 
-export interface RegisterMobilePushPayload {
+interface RegisterMobilePushPayload {
   provider: 'apns' | 'fcm' | 'unifiedpush'
   device_name?: string
   device_token: string
@@ -5733,7 +5768,7 @@ export interface DeviceSetupInfo {
   urls: Record<string, string>
 }
 
-export interface MobileConfigDownloadParams {
+interface MobileConfigDownloadParams {
   mode: 'suite' | 'eas'
   components?: string[]
   auth?: 'auto' | 'password' | 'oauth2'
@@ -5747,7 +5782,7 @@ export type SenderMacroAction =
   | 'archive_block_unsubscribe'
   | 'delete_block'
 
-export interface SenderMacroRequest {
+interface SenderMacroRequest {
   senderEmail: string
   messageId?: string
   action: SenderMacroAction
@@ -5796,17 +5831,17 @@ export interface RSSFeed {
   added?: number
 }
 
-export interface RSSFeedListResponse {
+interface RSSFeedListResponse {
   feeds: RSSFeed[]
   settings: RSSSettings
 }
 
-export interface RSSRefreshResponse {
+interface RSSRefreshResponse {
   feed: RSSFeed
   added: number
 }
 
-export interface RSSRefreshAllResponse {
+interface RSSRefreshAllResponse {
   feeds: RSSFeed[]
   added: number
 }
@@ -5822,7 +5857,7 @@ export interface TeamOOOSettings {
   maxLeaveDays: number
 }
 
-export interface TeamOOOSourceItem {
+interface TeamOOOSourceItem {
   id: string
   label: string
   count?: number
@@ -5847,7 +5882,7 @@ export interface TeamOOOEntry {
   requestId?: number
 }
 
-export interface TeamOOOMemberRow {
+interface TeamOOOMemberRow {
   email: string
   displayName: string
   entries: TeamOOOEntry[]
@@ -5864,7 +5899,7 @@ export interface TeamOOOBoard {
 
 export type KanbanColumn = 'todo' | 'waiting' | 'done'
 
-export interface KanbanSettings {
+interface KanbanSettings {
   enabled: boolean
   syncFollowupFlag: boolean
   includeFlagged: boolean
@@ -5898,7 +5933,7 @@ export interface KanbanBoard {
   truncated?: boolean
 }
 
-export interface KanbanMoveResponse {
+interface KanbanMoveResponse {
   ok: boolean
   id: string
   column: KanbanColumn | 'none'

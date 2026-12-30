@@ -36,6 +36,28 @@ function actionSummary(a: QuickStepAction, t: (k: string) => string): string {
   return label
 }
 
+function parseCSVList(raw: string): string[] {
+  return raw.split(",").map((s) => s.trim()).filter(Boolean)
+}
+
+function ActionDraftFields({
+  action,
+  onChange,
+  t,
+}: {
+  action: QuickStepAction
+  onChange: (next: QuickStepAction) => void
+  t: (k: string) => string
+}) {
+  return (
+    <div className="space-y-2">
+      <Input value={(action.recipients ?? []).join(", ")} onChange={(e) => onChange({ ...action, recipients: parseCSVList(e.target.value) })} placeholder={t("settings.quickSteps.recipientsPlaceholder")} />
+      <Input value={action.subject ?? ""} onChange={(e) => onChange({ ...action, subject: e.target.value })} placeholder={t("settings.quickSteps.subjectPlaceholder")} />
+      <Textarea rows={2} value={action.body ?? ""} onChange={(e) => onChange({ ...action, body: e.target.value })} placeholder={t("settings.quickSteps.bodyPlaceholder")} />
+    </div>
+  )
+}
+
 function ActionRowEditor({
   action,
   onChange,
@@ -58,10 +80,7 @@ function ActionRowEditor({
           value={action.type}
           onChange={(e) => {
             const typ = e.target.value as QuickStepActionType
-            onChange({
-              type: typ,
-              folder_slug: typ === "move" || typ === "copy" ? "archive" : undefined,
-            })
+            onChange({ type: typ, folder_slug: typ === "move" || typ === "copy" ? "archive" : undefined })
           }}
           className="h-9 flex-1 rounded-md border border-input bg-background px-2 text-sm"
           aria-label={t("settings.quickSteps.actionTypeAria")}
@@ -87,42 +106,9 @@ function ActionRowEditor({
         </Button>
       </div>
       {needsCategories && (
-        <Input
-          value={(action.categories ?? []).join(", ")}
-          onChange={(e) =>
-            onChange({
-              ...action,
-              categories: e.target.value.split(",").map((s) => s.trim()).filter(Boolean),
-            })
-          }
-          placeholder={t("settings.quickSteps.categoriesPlaceholder")}
-        />
+        <Input value={(action.categories ?? []).join(", ")} onChange={(e) => onChange({ ...action, categories: parseCSVList(e.target.value) })} placeholder={t("settings.quickSteps.categoriesPlaceholder")} />
       )}
-      {needsDraft && (
-        <div className="space-y-2">
-          <Input
-            value={(action.recipients ?? []).join(", ")}
-            onChange={(e) =>
-              onChange({
-                ...action,
-                recipients: e.target.value.split(",").map((s) => s.trim()).filter(Boolean),
-              })
-            }
-            placeholder={t("settings.quickSteps.recipientsPlaceholder")}
-          />
-          <Input
-            value={action.subject ?? ""}
-            onChange={(e) => onChange({ ...action, subject: e.target.value })}
-            placeholder={t("settings.quickSteps.subjectPlaceholder")}
-          />
-          <Textarea
-            rows={2}
-            value={action.body ?? ""}
-            onChange={(e) => onChange({ ...action, body: e.target.value })}
-            placeholder={t("settings.quickSteps.bodyPlaceholder")}
-          />
-        </div>
-      )}
+      {needsDraft && <ActionDraftFields action={action} onChange={onChange} t={t} />}
     </div>
   )
 }

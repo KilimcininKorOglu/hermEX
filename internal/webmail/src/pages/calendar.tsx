@@ -712,18 +712,108 @@ function useCalendarEditor(loadCalendars: () => Promise<void>, owner: string) {
 
 type CalendarEditor = ReturnType<typeof useCalendarEditor>
 
+function CalendarPageDialogs({
+  data,
+  editor,
+  calEditor,
+  freeBusy,
+  userEmail,
+  owner,
+  readOnly,
+  shareCal,
+  setShareCal,
+  importOpen,
+  setImportOpen,
+  subOpen,
+  setSubOpen,
+  holidaysOpen,
+  setHolidaysOpen,
+  publicShareOpen,
+  setPublicShareOpen,
+}: {
+  data: ReturnType<typeof useCalendarData>
+  editor: EventEditor
+  calEditor: CalendarEditor
+  freeBusy: ReturnType<typeof useFreeBusy>
+  userEmail: string
+  owner: string
+  readOnly: boolean
+  shareCal: Calendar | null
+  setShareCal: (c: Calendar | null) => void
+  importOpen: boolean
+  setImportOpen: (v: boolean) => void
+  subOpen: boolean
+  setSubOpen: (v: boolean) => void
+  holidaysOpen: boolean
+  setHolidaysOpen: (v: boolean) => void
+  publicShareOpen: boolean
+  setPublicShareOpen: (v: boolean) => void
+}) {
+  const { t } = useI18n()
+  const reloadCalendarsAndEvents = async () => {
+    await data.loadCalendars()
+    await data.load()
+  }
+  return (
+    <>
+      <EventDialog editor={editor} calendars={data.calendars} rooms={data.rooms} categories={data.allCategories} sensitivityLabels={data.sensitivityLabels} userEmail={userEmail} />
+      <ConflictResolutionDialog
+        open={editor.conflict !== null}
+        onOpenChange={(open) => { if (!open) editor.setConflict(null) }}
+        conflict={editor.conflict}
+        busy={editor.conflictBusy}
+        onKeepServer={() => { editor.setConflict(null); editor.setDialogOpen(false); void editor.load() }}
+        onKeepMine={(currentEtag) => void editor.resolveConflict("mine", currentEtag)}
+        onMerge={(choices, currentEtag) => void editor.resolveConflict("merge", currentEtag, choices)}
+      />
+      <VersionHistoryDialog
+        open={editor.historyOpen}
+        onOpenChange={editor.setHistoryOpen}
+        kind="event"
+        itemId={editor.editingUID}
+        owner={owner || undefined}
+        currentEtag={editor.editingETag}
+        canRestore={!readOnly}
+        onRestored={() => { editor.setDialogOpen(false); void editor.load() }}
+        onConflict={(c) => editor.setConflict(c as ConflictPayload<CalendarEvent>)}
+      />
+      <FreeBusyDialog
+        freeBusy={freeBusy}
+        userEmail={userEmail}
+        onScheduleSlot={(startISO, endISO) => {
+          freeBusy.setOpen(false)
+          editor.openCreate()
+          editor.setForm((prev) => ({ ...prev, allDay: false, start: isoToLocalInput(startISO), end: isoToLocalInput(endISO), attendees: freeBusy.emails }))
+        }}
+      />
+      <CalendarImportDialog open={importOpen} onOpenChange={setImportOpen} calendars={data.calendars} onImported={data.load} />
+      <CalendarSubscriptionDialog open={subOpen} onOpenChange={setSubOpen} onChanged={reloadCalendarsAndEvents} />
+      <CalendarHolidaysDialog open={holidaysOpen} onOpenChange={setHolidaysOpen} onChanged={reloadCalendarsAndEvents} />
+      <CalendarPublicShareDialog open={publicShareOpen} onOpenChange={setPublicShareOpen} calendars={data.calendars} />
+      <EventDeleteDialog editor={editor} />
+      <CalendarDialog calEditor={calEditor} />
+      <ConfirmDeleteDialog
+        open={calEditor.deleteTarget !== null}
+        title={t("calendar.deleteCalendar")}
+        description={t("calendar.deleteCalendarConfirm", { name: calEditor.deleteTarget?.name ?? "" })}
+        busy={calEditor.busy}
+        onCancel={() => calEditor.setDeleteTarget(null)}
+        onConfirm={calEditor.confirmDelete}
+      />
+      {shareCal && (
+        <ShareFolderDialog open onOpenChange={(open) => { if (!open) setShareCal(null) }} folderName={shareCal.id} folderLabel={shareCal.name} owner={userEmail} isOwner={true} />
+      )}
+    </>
+  )
+}
+
 export function CalendarPage() {
   const { t } = useI18n()
   const { user } = useAuth()
   const { grid, saveGrid } = useGridSettings()
   const { owner, workspaces, activeWorkspace, readOnly, setOwner } = useWorkspaceOwner()
-  // View toggle: agenda list, day/week/work-week time grid, or month grid. cursor
-  // is the displayed month (month view) or the anchor day (day/week/work-week).
   const [view, setView] = useState<CalendarView>("list")
   const [cursor, setCursor] = useState(() => todayGridDay())
-  // sideBySide renders each visible calendar in its own day/week grid (columns)
-  // instead of overlaying them in one shared grid; only meaningful with 2+ visible
-  // calendars, so the toggle is hidden otherwise.
   const [sideBySide, setSideBySide] = useState(false)
   const [shareCal, setShareCal] = useState<Calendar | null>(null)
   const [importOpen, setImportOpen] = useState(false)
@@ -736,8 +826,6 @@ export function CalendarPage() {
   const calEditor = useCalendarEditor(data.loadCalendars, owner)
 
   const dayNames = weekdayNames(t)
-  // weekdayLabels rotated to start on firstDayOfWeek, so the month-grid header
-  // and the time-grid day header columns align with monthMatrix/weekDays.
   const weekdayLabels = [...dayNames.slice(grid.firstDayOfWeek), ...dayNames.slice(0, grid.firstDayOfWeek)]
   const visibleCalendars = data.overlayCalendars.filter((c) => data.visibleCalendarIds.has(c.id))
   const shownEvents = shownEventsOf(data.events, data.overlayCalendars, data.visibleCalendarIds)
@@ -755,9 +843,7 @@ export function CalendarPage() {
         onCursor={setCursor}
         onAvailability={freeBusy.show}
         onImport={() => setImportOpen(true)}
-        onExport={() => {
-          window.location.assign(api.exportCalendarICSUrl(data.calendars[0]?.id ?? "calendar"))
-        }}
+        onExport={() => { window.location.assign(api.exportCalendarICSUrl(data.calendars[0]?.id ?? "calendar")) }}
         onSubscriptions={() => setSubOpen(true)}
         onHolidays={() => setHolidaysOpen(true)}
         onPublicShare={() => setPublicShareOpen(true)}
@@ -796,98 +882,25 @@ export function CalendarPage() {
         sideBySide={sideBySide}
         visibleCalendars={visibleCalendars}
       />
-      <EventDialog editor={editor} calendars={data.calendars} rooms={data.rooms} categories={data.allCategories} sensitivityLabels={data.sensitivityLabels} userEmail={user?.email ?? ""} />
-      <ConflictResolutionDialog
-        open={editor.conflict !== null}
-        onOpenChange={(open) => { if (!open) editor.setConflict(null) }}
-        conflict={editor.conflict}
-        busy={editor.conflictBusy}
-        onKeepServer={() => {
-          editor.setConflict(null)
-          editor.setDialogOpen(false)
-          void editor.load()
-        }}
-        onKeepMine={(currentEtag) => void editor.resolveConflict("mine", currentEtag)}
-        onMerge={(choices, currentEtag) => void editor.resolveConflict("merge", currentEtag, choices)}
-      />
-      <VersionHistoryDialog
-        open={editor.historyOpen}
-        onOpenChange={editor.setHistoryOpen}
-        kind="event"
-        itemId={editor.editingUID}
-        owner={owner || undefined}
-        currentEtag={editor.editingETag}
-        canRestore={!readOnly}
-        onRestored={() => {
-          editor.setDialogOpen(false)
-          void editor.load()
-        }}
-        onConflict={(c) => editor.setConflict(c as ConflictPayload<CalendarEvent>)}
-      />
-      <FreeBusyDialog
+      <CalendarPageDialogs
+        data={data}
+        editor={editor}
+        calEditor={calEditor}
         freeBusy={freeBusy}
         userEmail={user?.email ?? ""}
-        onScheduleSlot={(startISO, endISO) => {
-          freeBusy.setOpen(false)
-          editor.openCreate()
-          editor.setForm((prev) => ({
-            ...prev,
-            allDay: false,
-            start: isoToLocalInput(startISO),
-            end: isoToLocalInput(endISO),
-            attendees: freeBusy.emails,
-          }))
-        }}
+        owner={owner}
+        readOnly={readOnly}
+        shareCal={shareCal}
+        setShareCal={setShareCal}
+        importOpen={importOpen}
+        setImportOpen={setImportOpen}
+        subOpen={subOpen}
+        setSubOpen={setSubOpen}
+        holidaysOpen={holidaysOpen}
+        setHolidaysOpen={setHolidaysOpen}
+        publicShareOpen={publicShareOpen}
+        setPublicShareOpen={setPublicShareOpen}
       />
-      <CalendarImportDialog
-        open={importOpen}
-        onOpenChange={setImportOpen}
-        calendars={data.calendars}
-        onImported={data.load}
-      />
-      <CalendarSubscriptionDialog
-        open={subOpen}
-        onOpenChange={setSubOpen}
-        onChanged={async () => {
-          await data.loadCalendars()
-          await data.load()
-        }}
-      />
-      <CalendarHolidaysDialog
-        open={holidaysOpen}
-        onOpenChange={setHolidaysOpen}
-        onChanged={async () => {
-          await data.loadCalendars()
-          await data.load()
-        }}
-      />
-      <CalendarPublicShareDialog
-        open={publicShareOpen}
-        onOpenChange={setPublicShareOpen}
-        calendars={data.calendars}
-      />
-      <EventDeleteDialog editor={editor} />
-      <CalendarDialog calEditor={calEditor} />
-      <ConfirmDeleteDialog
-        open={calEditor.deleteTarget !== null}
-        title={t("calendar.deleteCalendar")}
-        description={t("calendar.deleteCalendarConfirm", { name: calEditor.deleteTarget?.name ?? "" })}
-        busy={calEditor.busy}
-        onCancel={() => calEditor.setDeleteTarget(null)}
-        onConfirm={calEditor.confirmDelete}
-      />
-      {shareCal && (
-        <ShareFolderDialog
-          open
-          onOpenChange={(open) => {
-            if (!open) setShareCal(null)
-          }}
-          folderName={shareCal.id}
-          folderLabel={shareCal.name}
-          owner={user?.email ?? ""}
-          isOwner={true}
-        />
-      )}
     </div>
   )
 }
@@ -1424,6 +1437,97 @@ function isoToLocalInput(iso: string): string {
   return `${get("year")}-${get("month")}-${get("day")}T${hh}:${get("minute")}`
 }
 
+function eventAssistantProps(form: EventForm, userEmail: string) {
+  const start = form.start || ""
+  const end = form.end || ""
+  return {
+    date: start.slice(0, 10) || zonedDayKey(new Date()),
+    startHM: start.includes("T") ? start.slice(11, 16) : undefined,
+    endHM: end.includes("T") ? end.slice(11, 16) : undefined,
+    attendees: Array.from(new Set([
+      ...(userEmail ? [userEmail] : []),
+      ...parseAttendees(form.attendees),
+      ...parseAttendees(form.optionalAttendees),
+    ])),
+  }
+}
+
+function EventDialogDetails({
+  editor,
+  calendars,
+  rooms,
+  categories,
+  sensitivityLabels,
+  allAttendees,
+  tracking,
+  update,
+}: {
+  editor: EventEditor
+  calendars: Calendar[]
+  rooms: Room[]
+  categories: CategoryOption[]
+  sensitivityLabels: SensitivityLabelItem[]
+  allAttendees: string[]
+  tracking: NonNullable<EventEditor["editingTracking"]>
+  update: (patch: Partial<EventForm>) => void
+}) {
+  const { t } = useI18n()
+  const { form, setForm } = editor
+  const roomEmails = splitRooms(form.attendees, rooms).selectedRooms
+  return (
+    <div className="space-y-4 py-2">
+      <div className="space-y-2">
+        <Label htmlFor="ev-summary">{t("calendar.title")}</Label>
+        <Input id="ev-summary" value={form.summary} onChange={(e) => update({ summary: e.target.value })} placeholder={t("calendar.titlePlaceholder")} />
+      </div>
+      {calendars.length > 1 && <CalendarField form={form} update={update} calendars={calendars} />}
+      <div className="flex items-center justify-between">
+        <Label htmlFor="ev-allday">{t("calendar.allDay")}</Label>
+        <Switch id="ev-allday" checked={form.allDay} onCheckedChange={(checked) => update({ allDay: checked })} />
+      </div>
+      <EventOptionFields form={form} update={update} sensitivityLabels={sensitivityLabels} />
+      {categories.length > 0 && (
+        <div className="space-y-2">
+          <Label>{t("calendar.categories")}</Label>
+          <CategoryChips
+            categories={categories}
+            selected={form.categories}
+            onToggle={(name, on) => setForm((prev) => ({ ...prev, categories: toggledCategories(prev.categories, name, on) }))}
+          />
+        </div>
+      )}
+      {tracking.length > 0 && <TrackingList tracking={tracking} />}
+      <EventTimeFields form={form} update={update} />
+      <AttendeeFields form={form} update={update} rooms={rooms} />
+      {rooms.length > 0 && <RoomPicker form={form} setForm={setForm} rooms={rooms} />}
+      <SeriesConflictPanel
+        start={form.start}
+        end={form.end}
+        allDay={form.allDay}
+        recurrence={form.recurrence}
+        timezone={form.timezone}
+        exDates={form.exDates}
+        targets={roomEmails.map((r) => r.email)}
+        excludeUid={editor.editingUID ?? undefined}
+        onExcludeDates={(dates) => update({ exDates: Array.from(new Set([...form.exDates, ...dates])) })}
+      />
+      <TimezoneDSTPreview
+        start={form.start}
+        end={form.end}
+        allDay={form.allDay}
+        recurrence={form.recurrence}
+        timezone={form.timezone}
+        exDates={form.exDates}
+        participants={allAttendees}
+      />
+      {!editor.editingUID && rooms.length > 0 && (
+        <RoomServicePicker selectedRooms={roomEmails} items={editor.roomServices} onChange={editor.setRoomServices} />
+      )}
+      {editor.editingUID && <CalendarAttachments eventUid={editor.editingUID} disabled={editor.busy} />}
+    </div>
+  )
+}
+
 function EventDialog({ editor, calendars, rooms, categories, sensitivityLabels, userEmail }: {
   editor: EventEditor
   calendars: Calendar[]
@@ -1437,18 +1541,9 @@ function EventDialog({ editor, calendars, rooms, categories, sensitivityLabels, 
   const [tab, setTab] = useState<"details" | "assistant">("details")
   const update = (patch: Partial<EventForm>) => setForm((prev) => ({ ...prev, ...patch }))
   const tracking = editor.editingUID ? editor.editingTracking ?? [] : []
-  const assistantDate = (form.start || "").slice(0, 10) || zonedDayKey(new Date())
-  const assistantStartHM = form.start && form.start.includes("T") ? form.start.slice(11, 16) : undefined
-  const assistantEndHM = form.end && form.end.includes("T") ? form.end.slice(11, 16) : undefined
-  const allAttendees = Array.from(new Set([
-    ...(userEmail ? [userEmail] : []),
-    ...parseAttendees(form.attendees),
-    ...parseAttendees(form.optionalAttendees),
-  ]))
+  const assistant = eventAssistantProps(form, userEmail)
   return (
     <Dialog open={editor.dialogOpen} onOpenChange={(next) => { if (!next) setTab("details"); editor.setDialogOpen(next) }}>
-      {/* The event form is taller than a laptop viewport; scroll it so its
-          buttons stay reachable. */}
       <DialogContent className={tab === "assistant" ? "max-w-4xl max-h-[85vh] overflow-y-auto" : "max-h-[85vh] overflow-y-auto"}>
         <DialogHeader>
           <DialogTitle>{editor.editingUID ? t("calendar.editEvent") : t("calendar.newEvent")}</DialogTitle>
@@ -1465,86 +1560,31 @@ function EventDialog({ editor, calendars, rooms, categories, sensitivityLabels, 
         {tab === "assistant" ? (
           <div className="py-2">
             <SchedulingAssistant
-              attendees={allAttendees}
-              date={assistantDate}
+              attendees={assistant.attendees}
+              date={assistant.date}
               durationMinutes={30}
-              selectedStartTime={assistantStartHM}
-              selectedEndTime={assistantEndHM}
+              selectedStartTime={assistant.startHM}
+              selectedEndTime={assistant.endHM}
               onDateChange={(d) => {
-                const startT = assistantStartHM ?? "09:00"
-                const endT = assistantEndHM ?? "09:30"
-                update({ allDay: false, start: `${d}T${startT}`, end: `${d}T${endT}` })
+                update({ allDay: false, start: `${d}T${assistant.startHM ?? "09:00"}`, end: `${d}T${assistant.endHM ?? "09:30"}` })
               }}
               onSelectSlot={(startISO, endISO) => {
-                update({
-                  allDay: false,
-                  start: isoToLocalInput(startISO),
-                  end: isoToLocalInput(endISO),
-                })
+                update({ allDay: false, start: isoToLocalInput(startISO), end: isoToLocalInput(endISO) })
                 setTab("details")
               }}
             />
           </div>
         ) : (
-        <div className="space-y-4 py-2">
-          <div className="space-y-2">
-            <Label htmlFor="ev-summary">{t("calendar.title")}</Label>
-            <Input
-              id="ev-summary"
-              value={form.summary}
-              onChange={(e) => update({ summary: e.target.value })}
-              placeholder={t("calendar.titlePlaceholder")}
-            />
-          </div>
-          {calendars.length > 1 && <CalendarField form={form} update={update} calendars={calendars} />}
-          <div className="flex items-center justify-between">
-            <Label htmlFor="ev-allday">{t("calendar.allDay")}</Label>
-            <Switch id="ev-allday" checked={form.allDay} onCheckedChange={(checked) => update({ allDay: checked })} />
-          </div>
-          <EventOptionFields form={form} update={update} sensitivityLabels={sensitivityLabels} />
-          {categories.length > 0 && (
-            <div className="space-y-2">
-              <Label>{t("calendar.categories")}</Label>
-              <CategoryChips
-                categories={categories}
-                selected={form.categories}
-                onToggle={(name, on) => setForm((prev) => ({ ...prev, categories: toggledCategories(prev.categories, name, on) }))}
-              />
-            </div>
-          )}
-          {tracking.length > 0 && <TrackingList tracking={tracking} />}
-          <EventTimeFields form={form} update={update} />
-          <AttendeeFields form={form} update={update} rooms={rooms} />
-          {rooms.length > 0 && <RoomPicker form={form} setForm={setForm} rooms={rooms} />}
-          <SeriesConflictPanel
-            start={form.start}
-            end={form.end}
-            allDay={form.allDay}
-            recurrence={form.recurrence}
-            timezone={form.timezone}
-            exDates={form.exDates}
-            targets={splitRooms(form.attendees, rooms).selectedRooms.map((r) => r.email)}
-            excludeUid={editor.editingUID ?? undefined}
-            onExcludeDates={(dates) => update({ exDates: Array.from(new Set([...form.exDates, ...dates])) })}
+          <EventDialogDetails
+            editor={editor}
+            calendars={calendars}
+            rooms={rooms}
+            categories={categories}
+            sensitivityLabels={sensitivityLabels}
+            allAttendees={assistant.attendees}
+            tracking={tracking}
+            update={update}
           />
-          <TimezoneDSTPreview
-            start={form.start}
-            end={form.end}
-            allDay={form.allDay}
-            recurrence={form.recurrence}
-            timezone={form.timezone}
-            exDates={form.exDates}
-            participants={allAttendees}
-          />
-          {!editor.editingUID && rooms.length > 0 && (
-            <RoomServicePicker
-              selectedRooms={splitRooms(form.attendees, rooms).selectedRooms}
-              items={editor.roomServices}
-              onChange={editor.setRoomServices}
-            />
-          )}
-          {editor.editingUID && <CalendarAttachments eventUid={editor.editingUID} disabled={editor.busy} />}
-        </div>
         )}
         <DialogFooter className="flex justify-between gap-2 sm:justify-between">
           <div>
@@ -1556,12 +1596,8 @@ function EventDialog({ editor, calendars, rooms, categories, sensitivityLabels, 
             )}
           </div>
           <div className="flex gap-2">
-            <Button variant="outline" onClick={() => editor.setDialogOpen(false)} disabled={editor.busy}>
-              {t("common.cancel")}
-            </Button>
-            <Button onClick={() => void editor.submit(rooms)} disabled={editor.busy}>
-              {editor.editingUID ? t("common.save") : t("common.create")}
-            </Button>
+            <Button variant="outline" onClick={() => editor.setDialogOpen(false)} disabled={editor.busy}>{t("common.cancel")}</Button>
+            <Button onClick={() => void editor.submit(rooms)} disabled={editor.busy}>{editor.editingUID ? t("common.save") : t("common.create")}</Button>
           </div>
         </DialogFooter>
       </DialogContent>

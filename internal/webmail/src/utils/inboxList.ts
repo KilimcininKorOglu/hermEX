@@ -69,42 +69,59 @@ function listChordAction(profile: ShortcutProfile, chord: string | null, key: st
   return null
 }
 
+const EXTENDED_KEYS: Record<ShortcutProfile, Record<string, ListShortcutAction>> = {
+  gmail: {
+    e: { type: "archive" },
+    "#": { type: "delete" },
+    s: { type: "star" },
+    x: { type: "select" },
+    I: { type: "markRead" },
+    U: { type: "markUnread" },
+  },
+  outlook: {
+    e: { type: "archive" },
+    Delete: { type: "delete" },
+    Backspace: { type: "delete" },
+    s: { type: "star" },
+    x: { type: "select" },
+    q: { type: "markRead" },
+    u: { type: "markUnread" },
+  },
+  vim: {
+    d: { type: "chord", chord: "d" },
+    e: { type: "chord", chord: "e" },
+    g: { type: "chord", chord: "g" },
+    G: { type: "bottom" },
+    E: { type: "archive" },
+    x: { type: "delete" },
+    m: { type: "star" },
+    v: { type: "select" },
+    " ": { type: "select" },
+    I: { type: "markRead" },
+    u: { type: "markUnread" },
+  },
+  hermex: {
+    "#": { type: "delete" },
+    u: { type: "markUnread" },
+    U: { type: "markUnread" },
+  },
+}
+
 function profileExtendedListAction(profile: ShortcutProfile, key: string): ListShortcutAction | null {
   if (key === "B") return { type: "senderCleanup" }
-  if (profile === "gmail") {
-    if (key === "e") return { type: "archive" }
-    if (key === "#") return { type: "delete" }
-    if (key === "s") return { type: "star" }
-    if (key === "x") return { type: "select" }
-    if (key === "I") return { type: "markRead" }
-    if (key === "U") return { type: "markUnread" }
-    return null
-  }
-  if (profile === "outlook") {
-    if (key === "e") return { type: "archive" }
-    if (key === "Delete" || key === "Backspace") return { type: "delete" }
-    if (key === "s") return { type: "star" }
-    if (key === "x") return { type: "select" }
-    if (key === "q") return { type: "markRead" }
-    if (key === "u") return { type: "markUnread" }
-    return null
-  }
-  if (profile === "vim") {
-    if (key === "d") return { type: "chord", chord: "d" }
-    if (key === "e") return { type: "chord", chord: "e" }
-    if (key === "g") return { type: "chord", chord: "g" }
-    if (key === "G") return { type: "bottom" }
-    if (key === "E") return { type: "archive" }
-    if (key === "x") return { type: "delete" }
-    if (key === "m") return { type: "star" }
-    if (key === "v" || key === " ") return { type: "select" }
-    if (key === "I") return { type: "markRead" }
-    if (key === "u") return { type: "markUnread" }
-    return null
-  }
-  if (key === "#") return { type: "delete" }
-  if (key === "u" || key === "U") return { type: "markUnread" }
-  return null
+  return EXTENDED_KEYS[profile]?.[key] ?? null
+}
+
+function isOpenKey(profile: ShortcutProfile, key: string): boolean {
+  if (key === "Enter") return true
+  if (key === "o") return profile === "gmail" || profile === "vim"
+  return key === "l" && profile === "vim"
+}
+
+function basicListAction(profile: ShortcutProfile, key: string): ListShortcutAction | null {
+  if (key === "j" || key === "ArrowDown") return { type: "next" }
+  if (key === "k" || key === "ArrowUp") return { type: "prev" }
+  return isOpenKey(profile, key) ? { type: "open" } : null
 }
 
 // listShortcutAction maps a key press to a message-list action using mode,
@@ -120,11 +137,8 @@ export function listShortcutAction(
     const ch = listChordAction(profile, chord, key)
     if (ch) return ch
   }
-  if (key === "j" || key === "ArrowDown") return { type: "next" }
-  if (key === "k" || key === "ArrowUp") return { type: "prev" }
-  if (key === "Enter") return { type: "open" }
-  if ((profile === "gmail" || profile === "vim") && key === "o") return { type: "open" }
-  if (profile === "vim" && key === "l") return { type: "open" }
+  const basic = basicListAction(profile, key)
+  if (basic) return basic
   if (mode !== "extended") return null
   return profileExtendedListAction(profile, key)
 }

@@ -27,6 +27,440 @@ function barColorClass(pct: number): string {
   return "bg-primary"
 }
 
+function StorageOverviewCard({
+  overview,
+  thresholds,
+  canArchiveOnline,
+  busy,
+  onRunAction,
+}: {
+  overview: StorageOverview
+  thresholds: number[]
+  canArchiveOnline: boolean
+  busy: boolean
+  onRunAction: (payload: Parameters<typeof api.runStorageCleanup>[0], confirmKey?: string) => void
+}) {
+  const { t } = useI18n()
+  return (
+    <section className="rounded-xl border bg-card p-5 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <HardDrive className="h-5 w-5 text-primary" />
+          <span className="text-lg font-semibold">
+            {overview.effectiveLimitBytes > 0
+              ? t("storage.usedOfLimit", {
+                  used: formatStorageBytes(overview.usedBytes),
+                  limit: formatStorageBytes(overview.effectiveLimitBytes),
+                  pct: String(overview.percent),
+                })
+              : t("storage.unlimitedUsed", { used: formatStorageBytes(overview.usedBytes) })}
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {thresholds.map((thr) => (
+            <Badge key={thr} variant={overview.percent >= thr && overview.effectiveLimitBytes > 0 ? "destructive" : "secondary"}>
+              %{thr}
+            </Badge>
+          ))}
+          {canArchiveOnline && <Badge variant="outline">{t("storage.onlineArchiveReady")}</Badge>}
+        </div>
+      </div>
+      {overview.effectiveLimitBytes > 0 && (
+        <div className="space-y-1">
+          <Progress value={Math.min(overview.percent, 100)} className={`h-3 [&>div]:${barColorClass(overview.percent)}`} />
+          <p className="text-xs text-muted-foreground">
+            {t("storage.remaining", {
+              size: formatStorageBytes(overview.remainingBytes),
+              messages: String(overview.totalMessages),
+              attachments: formatStorageBytes(overview.attachmentBytes),
+            })}
+          </p>
+        </div>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="outline" disabled={busy || overview.trashMessages === 0} onClick={() => onRunAction({ action: "empty_trash" }, "storage.confirmEmptyTrash")}>
+          <Trash2 className="mr-1.5 h-4 w-4" />
+          {t("storage.emptyTrash", { size: formatStorageBytes(overview.trashBytes) })}
+        </Button>
+        <Button size="sm" variant="outline" disabled={busy || overview.junkMessages === 0} onClick={() => onRunAction({ action: "empty_junk" }, "storage.confirmEmptyJunk")}>
+          <ShieldAlert className="mr-1.5 h-4 w-4" />
+          {t("storage.emptyJunk", { size: formatStorageBytes(overview.junkBytes) })}
+        </Button>
+        <Button size="sm" variant="destructive" disabled={busy || (overview.trashMessages === 0 && overview.junkMessages === 0)} onClick={() => onRunAction({ action: "empty_trash_and_junk" }, "storage.confirmEmptyBoth")}>
+          {t("storage.emptyBoth")}
+        </Button>
+      </div>
+    </section>
+  )
+}
+
+function StorageFoldersSection({
+  folders,
+  folderFilter,
+  onSelect,
+}: {
+  folders: StorageOverview["folders"]
+  folderFilter: string
+  onSelect: (slug: string) => void
+}) {
+  const { t } = useI18n()
+  if (!folders || folders.length === 0) return null
+  return (
+    <section className="rounded-xl border bg-card p-5 space-y-3">
+      <h3 className="text-sm font-semibold">{t("storage.byFolder")}</h3>
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+        {folders.map((f) => (
+          <button
+            key={f.folderId}
+            type="button"
+            onClick={() => onSelect(folderFilter === f.slug ? "all" : f.slug)}
+            className={`rounded-lg border p-3 text-left transition hover:bg-muted/50 ${folderFilter === f.slug ? "border-primary bg-primary/5" : ""}`}
+          >
+            <div className="font-medium text-sm truncate">{f.name || f.slug}</div>
+            <div className="text-xs text-muted-foreground">{formatStorageBytes(f.totalBytes)} · {f.messageCount}</div>
+          </button>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+function StorageMessagesTab({
+  messages,
+  loading,
+  busy,
+  selectedIDs,
+  canArchiveOnline,
+  onToggleID,
+  onRunAction,
+}: {
+  messages: StorageLargestMessage[]
+  loading: boolean
+  busy: boolean
+  selectedIDs: string[]
+  canArchiveOnline: boolean
+  onToggleID: (id: string) => void
+  onRunAction: (payload: Parameters<typeof api.runStorageCleanup>[0], confirmKey?: string) => void
+}) {
+  const { t } = useI18n()
+  return (
+    <div className="space-y-3">
+      {selectedIDs.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => onRunAction({ action: "archive", ids: selectedIDs, fallbackLocalArchive: !canArchiveOnline })}>
+            <Archive className="mr-1.5 h-4 w-4" />{t("storage.archiveSelected", { count: String(selectedIDs.length) })}
+          </Button>
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => onRunAction({ action: "trash", ids: selectedIDs })}>
+            {t("storage.trashSelected")}
+          </Button>
+          <Button size="sm" variant="destructive" disabled={busy} onClick={() => onRunAction({ action: "delete_permanent", ids: selectedIDs }, "storage.confirmPermanentDelete")}>
+            {t("storage.deletePermanentSelected")}
+          </Button>
+        </div>
+      )}
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b text-left text-xs text-muted-foreground">
+              <th className="py-2 pr-2 w-8" />
+              <th className="py-2 pr-3">{t("storage.colSubject")}</th>
+              <th className="py-2 pr-3">{t("storage.colFolder")}</th>
+              <th className="py-2 pr-3">{t("storage.colDate")}</th>
+              <th className="py-2 pr-3 text-right">{t("storage.colSize")}</th>
+              <th className="py-2 text-right">{t("storage.colActions")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {messages.map((m) => (
+              <tr key={m.id} className="border-b last:border-0">
+                <td className="py-2 pr-2"><Checkbox checked={selectedIDs.includes(m.id)} onCheckedChange={() => onToggleID(m.id)} /></td>
+                <td className="py-2 pr-3">
+                  <div className="font-medium truncate max-w-xs">{m.subject || t("storage.noSubject")}</div>
+                  <div className="text-xs text-muted-foreground truncate max-w-xs">{m.from}</div>
+                </td>
+                <td className="py-2 pr-3 text-xs">{m.folderName || m.folder}</td>
+                <td className="py-2 pr-3 text-xs whitespace-nowrap">{m.date ? formatAbsolute(m.date) : ""}</td>
+                <td className="py-2 pr-3 text-right font-medium whitespace-nowrap">{formatStorageBytes(m.sizeBytes)}</td>
+                <td className="py-2 text-right whitespace-nowrap space-x-1">
+                  <Button size="sm" variant="ghost" disabled={busy} onClick={() => onRunAction({ action: "archive", ids: [m.id], fallbackLocalArchive: !canArchiveOnline })}>{t("storage.archive")}</Button>
+                  <Button size="sm" variant="ghost" disabled={busy} onClick={() => onRunAction({ action: "trash", ids: [m.id] })}>{t("storage.trash")}</Button>
+                  <Button size="sm" variant="ghost" className="text-destructive" disabled={busy} onClick={() => onRunAction({ action: "delete_permanent", ids: [m.id] }, "storage.confirmPermanentDelete")}>{t("storage.deletePermanent")}</Button>
+                </td>
+              </tr>
+            ))}
+            {!loading && messages.length === 0 && (
+              <tr><td colSpan={6} className="py-6 text-center text-muted-foreground">{t("storage.empty")}</td></tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
+function StorageAttachmentsTab({
+  attachments,
+  loading,
+  busy,
+  selectedAtts,
+  canArchiveOnline,
+  attKey,
+  onToggleAtt,
+  parseAttSelections,
+  onRunAction,
+}: {
+  attachments: StorageLargestAttachment[]
+  loading: boolean
+  busy: boolean
+  selectedAtts: string[]
+  canArchiveOnline: boolean
+  attKey: (a: StorageLargestAttachment) => string
+  onToggleAtt: (key: string) => void
+  parseAttSelections: () => { id: string; attachNum: number }[]
+  onRunAction: (payload: Parameters<typeof api.runStorageCleanup>[0], confirmKey?: string) => void
+}) {
+  const { t } = useI18n()
+  return (
+    <div className="space-y-3">
+      {selectedAtts.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="destructive" disabled={busy} onClick={() => onRunAction({ action: "strip_attachments", attachments: parseAttSelections() }, "storage.confirmStripAttachments")}>
+            {t("storage.stripSelected", { count: String(selectedAtts.length) })}
+          </Button>
+        </div>
+      )}
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b text-left text-xs text-muted-foreground">
+              <th className="py-2 pr-2 w-8" />
+              <th className="py-2 pr-3">{t("storage.colFilename")}</th>
+              <th className="py-2 pr-3">{t("storage.colSubject")}</th>
+              <th className="py-2 pr-3 text-right">{t("storage.colSize")}</th>
+              <th className="py-2 text-right">{t("storage.colActions")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {attachments.map((a) => {
+              const key = attKey(a)
+              return (
+                <tr key={key} className="border-b last:border-0">
+                  <td className="py-2 pr-2"><Checkbox disabled={!a.strippable} checked={selectedAtts.includes(key)} onCheckedChange={() => onToggleAtt(key)} /></td>
+                  <td className="py-2 pr-3">
+                    <div className="font-medium truncate max-w-xs">{a.filename}</div>
+                    <div className="text-xs text-muted-foreground">{a.contentType}</div>
+                  </td>
+                  <td className="py-2 pr-3">
+                    <div className="truncate max-w-xs">{a.subject || t("storage.noSubject")}</div>
+                    <div className="text-xs text-muted-foreground">{a.from}</div>
+                  </td>
+                  <td className="py-2 pr-3 text-right font-medium whitespace-nowrap">{formatStorageBytes(a.sizeBytes)}</td>
+                  <td className="py-2 text-right whitespace-nowrap space-x-1">
+                    {a.strippable ? (
+                      <Button size="sm" variant="outline" disabled={busy} onClick={() => onRunAction({ action: "strip_attachments", attachments: [{ id: a.id, attachNum: a.attachNum }] }, "storage.confirmStripAttachments")}>{t("storage.stripKeepMail")}</Button>
+                    ) : (
+                      <Badge variant="secondary">{t("storage.smimeProtected")}</Badge>
+                    )}
+                    <Button size="sm" variant="ghost" disabled={busy} onClick={() => onRunAction({ action: "archive", ids: [a.id], fallbackLocalArchive: !canArchiveOnline })}>{t("storage.archive")}</Button>
+                  </td>
+                </tr>
+              )
+            })}
+            {!loading && attachments.length === 0 && (
+              <tr><td colSpan={5} className="py-6 text-center text-muted-foreground">{t("storage.empty")}</td></tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
+function StorageConversationsTab({
+  conversations,
+  loading,
+  busy,
+  canArchiveOnline,
+  onRunAction,
+}: {
+  conversations: StorageOldestConversation[]
+  loading: boolean
+  busy: boolean
+  canArchiveOnline: boolean
+  onRunAction: (payload: Parameters<typeof api.runStorageCleanup>[0], confirmKey?: string) => void
+}) {
+  const { t } = useI18n()
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="border-b text-left text-xs text-muted-foreground">
+            <th className="py-2 pr-3">{t("storage.colSubject")}</th>
+            <th className="py-2 pr-3">{t("storage.colCount")}</th>
+            <th className="py-2 pr-3">{t("storage.colLastActivity")}</th>
+            <th className="py-2 pr-3 text-right">{t("storage.colSize")}</th>
+            <th className="py-2 text-right">{t("storage.colActions")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {conversations.map((c) => {
+            const ids = c.messages.map((r) => r.id)
+            return (
+              <tr key={c.key} className="border-b last:border-0">
+                <td className="py-2 pr-3">
+                  <div className="font-medium truncate max-w-xs">{c.subject}</div>
+                  <div className="text-xs text-muted-foreground truncate max-w-xs">{c.participants.join(", ")}</div>
+                </td>
+                <td className="py-2 pr-3 text-xs">{c.messageCount}</td>
+                <td className="py-2 pr-3 text-xs whitespace-nowrap">{c.newestDate ? formatAbsolute(c.newestDate) : ""}</td>
+                <td className="py-2 pr-3 text-right font-medium whitespace-nowrap">{formatStorageBytes(c.totalBytes)}</td>
+                <td className="py-2 text-right whitespace-nowrap space-x-1">
+                  <Button size="sm" variant="ghost" disabled={busy} onClick={() => onRunAction({ action: "archive", ids, fallbackLocalArchive: !canArchiveOnline })}>{t("storage.archive")}</Button>
+                  <Button size="sm" variant="ghost" disabled={busy} onClick={() => onRunAction({ action: "trash", ids })}>{t("storage.trash")}</Button>
+                  <Button size="sm" variant="ghost" className="text-destructive" disabled={busy} onClick={() => onRunAction({ action: "delete_permanent", ids }, "storage.confirmPermanentDelete")}>{t("storage.deletePermanent")}</Button>
+                </td>
+              </tr>
+            )
+          })}
+          {!loading && conversations.length === 0 && (
+            <tr><td colSpan={5} className="py-6 text-center text-muted-foreground">{t("storage.empty")}</td></tr>
+          )}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function StorageTabHeader({
+  tab,
+  olderDays,
+  convSort,
+  onTabChange,
+  onOlderDaysChange,
+  onConvSortChange,
+}: {
+  tab: StorageTab
+  olderDays: number
+  convSort: "oldest" | "size"
+  onTabChange: (tab: StorageTab) => void
+  onOlderDaysChange: (days: number) => void
+  onConvSortChange: (sort: "oldest" | "size") => void
+}) {
+  const { t } = useI18n()
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant={tab === "messages" ? "default" : "outline"} onClick={() => onTabChange("messages")}>
+          <FileText className="mr-1.5 h-4 w-4" />
+          {t("storage.tabMessages")}
+        </Button>
+        <Button size="sm" variant={tab === "attachments" ? "default" : "outline"} onClick={() => onTabChange("attachments")}>
+          <Paperclip className="mr-1.5 h-4 w-4" />
+          {t("storage.tabAttachments")}
+        </Button>
+        <Button size="sm" variant={tab === "conversations" ? "default" : "outline"} onClick={() => onTabChange("conversations")}>
+          <MessagesSquare className="mr-1.5 h-4 w-4" />
+          {t("storage.tabConversations")}
+        </Button>
+      </div>
+
+      {tab === "conversations" && (
+        <div className="flex items-center gap-2 text-sm">
+          <select
+            className="h-8 rounded-md border bg-background px-2 text-xs"
+            value={olderDays}
+            onChange={(e) => onOlderDaysChange(Number(e.target.value))}
+          >
+            <option value={90}>{t("storage.older90")}</option>
+            <option value={180}>{t("storage.older180")}</option>
+            <option value={365}>{t("storage.older365")}</option>
+            <option value={730}>{t("storage.older730")}</option>
+            <option value={0}>{t("storage.olderAll")}</option>
+          </select>
+          <select
+            className="h-8 rounded-md border bg-background px-2 text-xs"
+            value={convSort}
+            onChange={(e) => onConvSortChange(e.target.value === "size" ? "size" : "oldest")}
+          >
+            <option value="oldest">{t("storage.sortOldest")}</option>
+            <option value="size">{t("storage.sortSize")}</option>
+          </select>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function StorageTabPanel({
+  tab,
+  messages,
+  attachments,
+  conversations,
+  loading,
+  busy,
+  selectedIDs,
+  selectedAtts,
+  canArchiveOnline,
+  attKey,
+  onToggleID,
+  onToggleAtt,
+  parseAttSelections,
+  onRunAction,
+}: {
+  tab: StorageTab
+  messages: StorageLargestMessage[]
+  attachments: StorageLargestAttachment[]
+  conversations: StorageOldestConversation[]
+  loading: boolean
+  busy: boolean
+  selectedIDs: string[]
+  selectedAtts: string[]
+  canArchiveOnline: boolean
+  attKey: (a: StorageLargestAttachment) => string
+  onToggleID: (id: string) => void
+  onToggleAtt: (key: string) => void
+  parseAttSelections: () => { id: string; attachNum: number }[]
+  onRunAction: (payload: Parameters<typeof api.runStorageCleanup>[0], confirmKey?: string) => void
+}) {
+  if (tab === "messages") {
+    return (
+      <StorageMessagesTab
+        messages={messages}
+        loading={loading}
+        busy={busy}
+        selectedIDs={selectedIDs}
+        canArchiveOnline={canArchiveOnline}
+        onToggleID={onToggleID}
+        onRunAction={onRunAction}
+      />
+    )
+  }
+  if (tab === "attachments") {
+    return (
+      <StorageAttachmentsTab
+        attachments={attachments}
+        loading={loading}
+        busy={busy}
+        selectedAtts={selectedAtts}
+        canArchiveOnline={canArchiveOnline}
+        attKey={attKey}
+        onToggleAtt={onToggleAtt}
+        parseAttSelections={parseAttSelections}
+        onRunAction={onRunAction}
+      />
+    )
+  }
+  return (
+    <StorageConversationsTab
+      conversations={conversations}
+      loading={loading}
+      busy={busy}
+      canArchiveOnline={canArchiveOnline}
+      onRunAction={onRunAction}
+    />
+  )
+}
+
 export function StoragePage() {
   const { t } = useI18n()
   const confirm = useConfirm()
@@ -140,308 +574,47 @@ export function StoragePage() {
       </div>
 
       {overview && (
-        <section className="rounded-xl border bg-card p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <HardDrive className="h-5 w-5 text-primary" />
-              <span className="text-lg font-semibold">
-                {overview.effectiveLimitBytes > 0
-                  ? t("storage.usedOfLimit", {
-                      used: formatStorageBytes(overview.usedBytes),
-                      limit: formatStorageBytes(overview.effectiveLimitBytes),
-                      pct: String(overview.percent),
-                    })
-                  : t("storage.unlimitedUsed", { used: formatStorageBytes(overview.usedBytes) })}
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {thresholds.map((thr) => (
-                <Badge key={thr} variant={overview.percent >= thr && overview.effectiveLimitBytes > 0 ? "destructive" : "secondary"}>
-                  %{thr}
-                </Badge>
-              ))}
-              {canArchiveOnline && <Badge variant="outline">{t("storage.onlineArchiveReady")}</Badge>}
-            </div>
-          </div>
-
-          {overview.effectiveLimitBytes > 0 && (
-            <div className="space-y-1">
-              <Progress value={Math.min(overview.percent, 100)} className={`h-3 [&>div]:${barColorClass(overview.percent)}`} />
-              <p className="text-xs text-muted-foreground">
-                {t("storage.remaining", {
-                  size: formatStorageBytes(overview.remainingBytes),
-                  messages: String(overview.totalMessages),
-                  attachments: formatStorageBytes(overview.attachmentBytes),
-                })}
-              </p>
-            </div>
-          )}
-
-          <div className="flex flex-wrap gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy || overview.trashMessages === 0}
-              onClick={() => void runAction({ action: "empty_trash" }, "storage.confirmEmptyTrash")}
-            >
-              <Trash2 className="mr-1.5 h-4 w-4" />
-              {t("storage.emptyTrash", { size: formatStorageBytes(overview.trashBytes) })}
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy || overview.junkMessages === 0}
-              onClick={() => void runAction({ action: "empty_junk" }, "storage.confirmEmptyJunk")}
-            >
-              <ShieldAlert className="mr-1.5 h-4 w-4" />
-              {t("storage.emptyJunk", { size: formatStorageBytes(overview.junkBytes) })}
-            </Button>
-            <Button
-              size="sm"
-              variant="destructive"
-              disabled={busy || (overview.trashMessages === 0 && overview.junkMessages === 0)}
-              onClick={() => void runAction({ action: "empty_trash_and_junk" }, "storage.confirmEmptyBoth")}
-            >
-              {t("storage.emptyBoth")}
-            </Button>
-          </div>
-        </section>
+        <StorageOverviewCard
+          overview={overview}
+          thresholds={thresholds}
+          canArchiveOnline={canArchiveOnline}
+          busy={busy}
+          onRunAction={(payload, key) => void runAction(payload, key)}
+        />
       )}
 
-      {overview?.folders && overview.folders.length > 0 && (
-        <section className="rounded-xl border bg-card p-5 space-y-3">
-          <h3 className="text-sm font-semibold">{t("storage.byFolder")}</h3>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-            {overview.folders.map((f) => (
-              <button
-                key={f.folderId}
-                type="button"
-                onClick={() => setFolderFilter(folderFilter === f.slug ? "all" : f.slug)}
-                className={`rounded-lg border p-3 text-left transition hover:bg-muted/50 ${
-                  folderFilter === f.slug ? "border-primary bg-primary/5" : ""
-                }`}
-              >
-                <div className="font-medium text-sm truncate">{f.name || f.slug}</div>
-                <div className="text-xs text-muted-foreground">
-                  {formatStorageBytes(f.totalBytes)} · {f.messageCount}
-                </div>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
+      <StorageFoldersSection
+        folders={overview?.folders ?? null}
+        folderFilter={folderFilter}
+        onSelect={(slug) => setFolderFilter(slug)}
+      />
 
       <section className="rounded-xl border bg-card p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant={tab === "messages" ? "default" : "outline"} onClick={() => setTab("messages")}>
-              <FileText className="mr-1.5 h-4 w-4" />
-              {t("storage.tabMessages")}
-            </Button>
-            <Button size="sm" variant={tab === "attachments" ? "default" : "outline"} onClick={() => setTab("attachments")}>
-              <Paperclip className="mr-1.5 h-4 w-4" />
-              {t("storage.tabAttachments")}
-            </Button>
-            <Button size="sm" variant={tab === "conversations" ? "default" : "outline"} onClick={() => setTab("conversations")}>
-              <MessagesSquare className="mr-1.5 h-4 w-4" />
-              {t("storage.tabConversations")}
-            </Button>
-          </div>
+        <StorageTabHeader
+          tab={tab}
+          olderDays={olderDays}
+          convSort={convSort}
+          onTabChange={setTab}
+          onOlderDaysChange={setOlderDays}
+          onConvSortChange={setConvSort}
+        />
 
-          {tab === "conversations" && (
-            <div className="flex items-center gap-2 text-sm">
-              <select
-                className="h-8 rounded-md border bg-background px-2 text-xs"
-                value={olderDays}
-                onChange={(e) => setOlderDays(Number(e.target.value))}
-              >
-                <option value={90}>{t("storage.older90")}</option>
-                <option value={180}>{t("storage.older180")}</option>
-                <option value={365}>{t("storage.older365")}</option>
-                <option value={730}>{t("storage.older730")}</option>
-                <option value={0}>{t("storage.olderAll")}</option>
-              </select>
-              <select
-                className="h-8 rounded-md border bg-background px-2 text-xs"
-                value={convSort}
-                onChange={(e) => setConvSort(e.target.value === "size" ? "size" : "oldest")}
-              >
-                <option value="oldest">{t("storage.sortOldest")}</option>
-                <option value="size">{t("storage.sortSize")}</option>
-              </select>
-            </div>
-          )}
-        </div>
-
-        {tab === "messages" && (
-          <div className="space-y-3">
-            {selectedIDs.length > 0 && (
-              <div className="flex flex-wrap gap-2">
-                <Button size="sm" variant="outline" disabled={busy} onClick={() => void runAction({ action: "archive", ids: selectedIDs, fallbackLocalArchive: !canArchiveOnline })}>
-                  <Archive className="mr-1.5 h-4 w-4" />
-                  {t("storage.archiveSelected", { count: String(selectedIDs.length) })}
-                </Button>
-                <Button size="sm" variant="outline" disabled={busy} onClick={() => void runAction({ action: "trash", ids: selectedIDs })}>
-                  {t("storage.trashSelected")}
-                </Button>
-                <Button size="sm" variant="destructive" disabled={busy} onClick={() => void runAction({ action: "delete_permanent", ids: selectedIDs }, "storage.confirmPermanentDelete")}>
-                  {t("storage.deletePermanentSelected")}
-                </Button>
-              </div>
-            )}
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b text-left text-xs text-muted-foreground">
-                    <th className="py-2 pr-2 w-8" />
-                    <th className="py-2 pr-3">{t("storage.colSubject")}</th>
-                    <th className="py-2 pr-3">{t("storage.colFolder")}</th>
-                    <th className="py-2 pr-3">{t("storage.colDate")}</th>
-                    <th className="py-2 pr-3 text-right">{t("storage.colSize")}</th>
-                    <th className="py-2 text-right">{t("storage.colActions")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {messages.map((m) => (
-                    <tr key={m.id} className="border-b last:border-0">
-                      <td className="py-2 pr-2">
-                        <Checkbox checked={selectedIDs.includes(m.id)} onCheckedChange={() => toggleID(m.id)} />
-                      </td>
-                      <td className="py-2 pr-3">
-                        <div className="font-medium truncate max-w-xs">{m.subject || t("storage.noSubject")}</div>
-                        <div className="text-xs text-muted-foreground truncate max-w-xs">{m.from}</div>
-                      </td>
-                      <td className="py-2 pr-3 text-xs">{m.folderName || m.folder}</td>
-                      <td className="py-2 pr-3 text-xs whitespace-nowrap">{m.date ? formatAbsolute(m.date) : ""}</td>
-                      <td className="py-2 pr-3 text-right font-medium whitespace-nowrap">{formatStorageBytes(m.sizeBytes)}</td>
-                      <td className="py-2 text-right whitespace-nowrap space-x-1">
-                        <Button size="sm" variant="ghost" disabled={busy} onClick={() => void runAction({ action: "archive", ids: [m.id], fallbackLocalArchive: !canArchiveOnline })}>
-                          {t("storage.archive")}
-                        </Button>
-                        <Button size="sm" variant="ghost" disabled={busy} onClick={() => void runAction({ action: "trash", ids: [m.id] })}>
-                          {t("storage.trash")}
-                        </Button>
-                        <Button size="sm" variant="ghost" className="text-destructive" disabled={busy} onClick={() => void runAction({ action: "delete_permanent", ids: [m.id] }, "storage.confirmPermanentDelete")}>
-                          {t("storage.deletePermanent")}
-                        </Button>
-                      </td>
-                    </tr>
-                  ))}
-                  {!loading && messages.length === 0 && (
-                    <tr><td colSpan={6} className="py-6 text-center text-muted-foreground">{t("storage.empty")}</td></tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
-
-        {tab === "attachments" && (
-          <div className="space-y-3">
-            {selectedAtts.length > 0 && (
-              <div className="flex flex-wrap gap-2">
-                <Button size="sm" variant="destructive" disabled={busy} onClick={() => void runAction({ action: "strip_attachments", attachments: parseAttSelections() }, "storage.confirmStripAttachments")}>
-                  {t("storage.stripSelected", { count: String(selectedAtts.length) })}
-                </Button>
-              </div>
-            )}
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b text-left text-xs text-muted-foreground">
-                    <th className="py-2 pr-2 w-8" />
-                    <th className="py-2 pr-3">{t("storage.colFilename")}</th>
-                    <th className="py-2 pr-3">{t("storage.colSubject")}</th>
-                    <th className="py-2 pr-3 text-right">{t("storage.colSize")}</th>
-                    <th className="py-2 text-right">{t("storage.colActions")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {attachments.map((a) => {
-                    const key = attKey(a)
-                    return (
-                      <tr key={key} className="border-b last:border-0">
-                        <td className="py-2 pr-2">
-                          <Checkbox disabled={!a.strippable} checked={selectedAtts.includes(key)} onCheckedChange={() => toggleAtt(key)} />
-                        </td>
-                        <td className="py-2 pr-3">
-                          <div className="font-medium truncate max-w-xs">{a.filename}</div>
-                          <div className="text-xs text-muted-foreground">{a.contentType}</div>
-                        </td>
-                        <td className="py-2 pr-3">
-                          <div className="truncate max-w-xs">{a.subject || t("storage.noSubject")}</div>
-                          <div className="text-xs text-muted-foreground">{a.from}</div>
-                        </td>
-                        <td className="py-2 pr-3 text-right font-medium whitespace-nowrap">{formatStorageBytes(a.sizeBytes)}</td>
-                        <td className="py-2 text-right whitespace-nowrap space-x-1">
-                          {a.strippable ? (
-                            <Button size="sm" variant="outline" disabled={busy} onClick={() => void runAction({ action: "strip_attachments", attachments: [{ id: a.id, attachNum: a.attachNum }] }, "storage.confirmStripAttachments")}>
-                              {t("storage.stripKeepMail")}
-                            </Button>
-                          ) : (
-                            <Badge variant="secondary">{t("storage.smimeProtected")}</Badge>
-                          )}
-                          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void runAction({ action: "archive", ids: [a.id], fallbackLocalArchive: !canArchiveOnline })}>
-                            {t("storage.archive")}
-                          </Button>
-                        </td>
-                      </tr>
-                    )
-                  })}
-                  {!loading && attachments.length === 0 && (
-                    <tr><td colSpan={5} className="py-6 text-center text-muted-foreground">{t("storage.empty")}</td></tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
-
-        {tab === "conversations" && (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b text-left text-xs text-muted-foreground">
-                  <th className="py-2 pr-3">{t("storage.colSubject")}</th>
-                  <th className="py-2 pr-3">{t("storage.colCount")}</th>
-                  <th className="py-2 pr-3">{t("storage.colLastActivity")}</th>
-                  <th className="py-2 pr-3 text-right">{t("storage.colSize")}</th>
-                  <th className="py-2 text-right">{t("storage.colActions")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {conversations.map((c) => {
-                  const ids = c.messages.map((r) => r.id)
-                  return (
-                    <tr key={c.key} className="border-b last:border-0">
-                      <td className="py-2 pr-3">
-                        <div className="font-medium truncate max-w-xs">{c.subject}</div>
-                        <div className="text-xs text-muted-foreground truncate max-w-xs">{c.participants.join(", ")}</div>
-                      </td>
-                      <td className="py-2 pr-3 text-xs">{c.messageCount}</td>
-                      <td className="py-2 pr-3 text-xs whitespace-nowrap">{c.newestDate ? formatAbsolute(c.newestDate) : ""}</td>
-                      <td className="py-2 pr-3 text-right font-medium whitespace-nowrap">{formatStorageBytes(c.totalBytes)}</td>
-                      <td className="py-2 text-right whitespace-nowrap space-x-1">
-                        <Button size="sm" variant="ghost" disabled={busy} onClick={() => void runAction({ action: "archive", ids, fallbackLocalArchive: !canArchiveOnline })}>
-                          {t("storage.archive")}
-                        </Button>
-                        <Button size="sm" variant="ghost" disabled={busy} onClick={() => void runAction({ action: "trash", ids })}>
-                          {t("storage.trash")}
-                        </Button>
-                        <Button size="sm" variant="ghost" className="text-destructive" disabled={busy} onClick={() => void runAction({ action: "delete_permanent", ids }, "storage.confirmPermanentDelete")}>
-                          {t("storage.deletePermanent")}
-                        </Button>
-                      </td>
-                    </tr>
-                  )
-                })}
-                {!loading && conversations.length === 0 && (
-                  <tr><td colSpan={5} className="py-6 text-center text-muted-foreground">{t("storage.empty")}</td></tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        )}
+        <StorageTabPanel
+          tab={tab}
+          messages={messages}
+          attachments={attachments}
+          conversations={conversations}
+          loading={loading}
+          busy={busy}
+          selectedIDs={selectedIDs}
+          selectedAtts={selectedAtts}
+          canArchiveOnline={canArchiveOnline}
+          attKey={attKey}
+          onToggleID={toggleID}
+          onToggleAtt={toggleAtt}
+          parseAttSelections={parseAttSelections}
+          onRunAction={(p, k) => void runAction(p, k)}
+        />
       </section>
     </div>
   )

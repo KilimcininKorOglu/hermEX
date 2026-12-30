@@ -16,6 +16,43 @@ const ssoErrorKeyMap: Record<string, string> = {
   sso_failed: 'login.ssoErrorFailed',
 }
 
+function SSOProviderLinks({
+  providers,
+  passwordDisabled,
+  nextQuery,
+}: {
+  providers: SSOProviderSummary[]
+  passwordDisabled: boolean
+  nextQuery: string
+}) {
+  const { t } = useI18n()
+  if (providers.length === 0) return null
+  return (
+    <div className="mt-4 pt-4 border-t border-black/10 dark:border-white/10 space-y-2">
+      {!passwordDisabled && (
+        <p className="text-xs uppercase tracking-wider opacity-60">{t('login.orContinueWith')}</p>
+      )}
+      <div className="flex flex-col gap-2">
+        {providers.map((prov) => (
+          <a
+            key={prov.slug}
+            href={`/api/v1/auth/sso/${encodeURIComponent(prov.slug)}/login${nextQuery}`}
+            className={`badge-link inline-flex items-center justify-center gap-2 ${prov.matched ? 'font-semibold ring-1 ring-current' : ''}`}
+          >
+            <KeyRound className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{t('login.signInWithSSO', { provider: prov.name })}</span>
+          </a>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function loginBadgeState(loading: boolean, error: string): 'pending' | 'refused' | undefined {
+  if (loading) return 'pending'
+  return error ? 'refused' : undefined
+}
+
 // LoginPage is the first sign-in step: email/password, passwordless passkey,
 // and external OIDC/OAuth2/SAML SSO providers when configured.
 export function LoginPage() {
@@ -73,12 +110,9 @@ export function LoginPage() {
     e.preventDefault()
     setError('')
     setLoading(true)
-
     try {
       const success = await login(email, password)
-      if (!success) {
-        setError(t('login.invalidCredentials'))
-      }
+      if (!success) setError(t('login.invalidCredentials'))
     } catch {
       setError(t('login.connectionError'))
     } finally {
@@ -91,9 +125,7 @@ export function LoginPage() {
     setLoading(true)
     try {
       const success = await loginWithPasskey()
-      if (!success) {
-        setError(t('login.passkeyFailed'))
-      }
+      if (!success) setError(t('login.passkeyFailed'))
     } catch {
       setError(t('login.passkeyFailed'))
     } finally {
@@ -104,49 +136,22 @@ export function LoginPage() {
   const nextQuery = nextTarget !== '/inbox' ? `?next=${encodeURIComponent(nextTarget)}` : ''
 
   return (
-    <SignInBadge branding={branding} state={loading ? 'pending' : error ? 'refused' : undefined}>
-      {error && (
-        <p className="badge-error mb-3" role="alert">
-          {error}
-        </p>
-      )}
+    <SignInBadge branding={branding} state={loginBadgeState(loading, error)}>
+      {error && <p className="badge-error mb-3" role="alert">{error}</p>}
       {!passwordDisabled ? (
         <form onSubmit={handleSubmit} className="badge-form">
           <label htmlFor="email" className="badge-field">
             {t('login.emailAddress')}
-            <input
-              id="email"
-              type="email"
-              autoComplete="username webauthn"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder={t('login.emailPlaceholder')}
-              required
-              autoFocus
-            />
+            <input id="email" type="email" autoComplete="username webauthn" value={email} onChange={(e) => setEmail(e.target.value)} placeholder={t('login.emailPlaceholder')} required autoFocus />
           </label>
           <label htmlFor="password" className="badge-field">
             {t('login.password')}
-            <input
-              id="password"
-              type="password"
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-            />
+            <input id="password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
           </label>
           <div className="flex flex-wrap items-center gap-3">
-            <button type="submit" disabled={loading} className="badge-submit">
-              {loading ? t('login.signingIn') : t('login.signIn')}
-            </button>
+            <button type="submit" disabled={loading} className="badge-submit">{loading ? t('login.signingIn') : t('login.signIn')}</button>
             {canPasskey && (
-              <button
-                type="button"
-                disabled={loading}
-                onClick={() => void handlePasskeyLogin()}
-                className="badge-link"
-              >
+              <button type="button" disabled={loading} onClick={() => void handlePasskeyLogin()} className="badge-link">
                 {t('login.signInPasskey')}
               </button>
             )}
@@ -155,25 +160,7 @@ export function LoginPage() {
       ) : (
         <p className="text-sm opacity-80 mb-3">{t('login.passwordDisabledBySSO')}</p>
       )}
-      {ssoProviders.length > 0 && (
-        <div className="mt-4 pt-4 border-t border-black/10 dark:border-white/10 space-y-2">
-          {!passwordDisabled && (
-            <p className="text-xs uppercase tracking-wider opacity-60">{t('login.orContinueWith')}</p>
-          )}
-          <div className="flex flex-col gap-2">
-            {ssoProviders.map((prov) => (
-              <a
-                key={prov.slug}
-                href={`/api/v1/auth/sso/${encodeURIComponent(prov.slug)}/login${nextQuery}`}
-                className={`badge-link inline-flex items-center justify-center gap-2 ${prov.matched ? 'font-semibold ring-1 ring-current' : ''}`}
-              >
-                <KeyRound className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>{t('login.signInWithSSO', { provider: prov.name })}</span>
-              </a>
-            ))}
-          </div>
-        </div>
-      )}
+      <SSOProviderLinks providers={ssoProviders} passwordDisabled={passwordDisabled} nextQuery={nextQuery} />
     </SignInBadge>
   )
 }

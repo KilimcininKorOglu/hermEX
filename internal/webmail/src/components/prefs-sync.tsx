@@ -52,14 +52,26 @@ function readBrowserChoices(): BrowserChoices {
   }
 }
 
+function adoptThemeIfUnset(stored: StoredPrefs, browser: BrowserChoices, appearanceTheme: string | undefined): Theme | undefined {
+  const oldTheme = isTheme(appearanceTheme) ? appearanceTheme : browser.theme
+  if (!isTheme(stored.theme) && isTheme(oldTheme)) return oldTheme
+  return undefined
+}
+
+function adoptLocaleIfUnset(stored: StoredPrefs, browser: BrowserChoices): string | undefined {
+  if (!stored.locale && browser.locale && SUPPORTED_LOCALES.includes(browser.locale)) return browser.locale
+  return undefined
+}
+
 // adoptions lists the choices this browser made before the users record stored
 // them: the theme from the old appearance record or the cookie, the language and
 // a dismissed banner from their cookies. The record wins wherever it holds one.
 export function adoptions(stored: StoredPrefs, browser: BrowserChoices, appearanceTheme: string | undefined): Partial<UserPrefs> {
   const out: Partial<UserPrefs> = {}
-  const oldTheme = isTheme(appearanceTheme) ? appearanceTheme : browser.theme
-  if (!isTheme(stored.theme) && isTheme(oldTheme)) out.theme = oldTheme
-  if (!stored.locale && browser.locale && SUPPORTED_LOCALES.includes(browser.locale)) out.locale = browser.locale
+  const theme = adoptThemeIfUnset(stored, browser, appearanceTheme)
+  const locale = adoptLocaleIfUnset(stored, browser)
+  if (theme) out.theme = theme
+  if (locale) out.locale = locale
   if (stored.showWelcomeBanner !== false && browser.bannerDismissed) out.show_welcome_banner = false
   if (stored.highContrast !== true && browser.highContrast) out.high_contrast = true
   return out
@@ -87,6 +99,10 @@ function syncTarget(isAuthenticated: boolean, user: { email?: string; secondFact
   return synced === user.email ? null : user.email
 }
 
+function hasValidStoredLocale(stored: StoredPrefs, browser: BrowserChoices): boolean {
+  return Boolean(stored.locale) || !adoptions(stored, browser, undefined).locale
+}
+
 // applyStored applies the users record's theme, language and banner state. A
 // language this browser chose before the record stored one is left for the
 // adoption to write, so the page does not flip to the browser default first.
@@ -99,7 +115,7 @@ function applyStored(
 ) {
   if (isTheme(stored.theme)) applyStoredTheme(stored.theme)
   if (typeof stored.highContrast === "boolean") applyStoredHighContrast(stored.highContrast)
-  if (stored.locale || !adoptions(stored, browser, undefined).locale) applyStoredLocale(stored.locale ?? "")
+  if (hasValidStoredLocale(stored, browser)) applyStoredLocale(stored.locale ?? "")
   if (stored.showWelcomeBanner === false) setCookie(WELCOME_COOKIE, "1")
 }
 

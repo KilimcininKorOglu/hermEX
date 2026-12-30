@@ -68,20 +68,40 @@ export interface BodyView {
   pgpInline?: boolean
 }
 
-function openpgpViewFields(result: Mail, view: BodyView): Partial<EmailDetail> {
-  const pgpSigned = view.pgpSigned ?? result.pgpSigned
-  const pgpVerified = view.pgpVerified ?? result.pgpVerified
-  const pgpSignedBy = view.pgpSignedBy ?? result.pgpSignedBy
-  const pgpKeyFingerprint = view.pgpKeyFingerprint ?? result.pgpKeyFingerprint
-  const pgpInline = view.pgpInline ?? result.pgpInline
-  return {
-    ...(pgpSigned !== undefined ? { pgpSigned } : {}),
-    ...(result.pgpEncrypted !== undefined ? { pgpEncrypted: result.pgpEncrypted } : {}),
-    ...(pgpVerified !== undefined ? { pgpVerified } : {}),
-    ...(pgpSignedBy !== undefined ? { pgpSignedBy } : {}),
-    ...(pgpKeyFingerprint !== undefined ? { pgpKeyFingerprint } : {}),
-    ...(pgpInline !== undefined ? { pgpInline } : {}),
+function pickDefined<T extends Record<string, unknown>>(obj: T): Partial<T> {
+  const out: Partial<T> = {}
+  for (const k of Object.keys(obj) as Array<keyof T>) {
+    if (obj[k] !== undefined) out[k] = obj[k]
   }
+  return out
+}
+
+function openpgpViewFields(result: Mail, view: BodyView): Partial<EmailDetail> {
+  return pickDefined({
+    pgpSigned: view.pgpSigned ?? result.pgpSigned,
+    pgpEncrypted: result.pgpEncrypted,
+    pgpVerified: view.pgpVerified ?? result.pgpVerified,
+    pgpSignedBy: view.pgpSignedBy ?? result.pgpSignedBy,
+    pgpKeyFingerprint: view.pgpKeyFingerprint ?? result.pgpKeyFingerprint,
+    pgpInline: view.pgpInline ?? result.pgpInline,
+  })
+}
+
+function extraDetailFields(result: Mail): Partial<EmailDetail> {
+  return pickDefined({
+    auth: result.auth,
+    unsubscribe: result.unsubscribe,
+    privacy: result.privacy,
+    structuredCards: result.structuredCards,
+    voting: result.voting,
+    irm: result.irm,
+    sensitivityLabel: result.sensitivityLabel,
+    external: result.external ? true : undefined,
+    becAlert: result.becAlert,
+    becReason: result.becReason,
+    becTarget: result.becTarget,
+    becAction: result.becAction,
+  })
 }
 
 // emailDetailOf builds the reading view's model from the API message and the
@@ -119,18 +139,7 @@ export function emailDetailOf(result: Mail, view: BodyView): EmailDetail {
     ...openpgpViewFields(result, view),
     annotatable: !!result.annotatable,
     receiptRequested: !!result.receiptRequested,
-    ...(result.auth ? { auth: result.auth } : {}),
-    ...(result.unsubscribe ? { unsubscribe: result.unsubscribe } : {}),
-    ...(result.privacy ? { privacy: result.privacy } : {}),
-    ...(result.structuredCards ? { structuredCards: result.structuredCards } : {}),
-    ...(result.voting ? { voting: result.voting } : {}),
-    ...(result.irm ? { irm: result.irm } : {}),
-    ...(result.sensitivityLabel ? { sensitivityLabel: result.sensitivityLabel } : {}),
-    ...(result.external ? { external: true } : {}),
-    ...(result.becAlert ? { becAlert: result.becAlert } : {}),
-    ...(result.becReason ? { becReason: result.becReason } : {}),
-    ...(result.becTarget ? { becTarget: result.becTarget } : {}),
-    ...(result.becAction ? { becAction: result.becAction } : {}),
+    ...extraDetailFields(result),
   }
 }
 
@@ -236,6 +245,13 @@ function isTypingTarget(el: HTMLElement | null): boolean {
   return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)
 }
 
+function isShortcutBlocked(
+  e: { metaKey: boolean; ctrlKey: boolean; altKey: boolean; target: EventTarget | null },
+  mode: string,
+): boolean {
+  return mode === "off" || e.metaKey || e.ctrlKey || e.altKey || isTypingTarget(e.target as HTMLElement | null)
+}
+
 // readerShortcut maps a key press to a reading-view action under the shortcut
 // mode and profile. A key typed into a field, a key with a modifier, and every
 // key in the "off" mode map to nothing.
@@ -244,8 +260,7 @@ export function readerShortcut(
   mode: string,
   profile = "hermex",
 ): ReaderAction | null {
-  if (mode === "off" || isTypingTarget(e.target as HTMLElement | null)) return null
-  if (e.metaKey || e.ctrlKey || e.altKey) return null
+  if (isShortcutBlocked(e, mode)) return null
   const basic = profile === "vim" ? VIM_BASIC_KEYS : BASIC_KEYS
   const extended = mode === "extended" ? extendedKeysFor(profile)[e.key] : undefined
   return basic[e.key] ?? extended ?? null

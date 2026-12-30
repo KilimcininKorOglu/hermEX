@@ -105,7 +105,7 @@ export function parseCSSColor(value: string): RGB | null {
 /**
  * Formats an RGB color as a CSS hex or rgba string.
  */
-export function formatRGB(c: RGB): string {
+function formatRGB(c: RGB): string {
   if (c.a < 0.999) {
     return `rgba(${clampByte(c.r)}, ${clampByte(c.g)}, ${clampByte(c.b)}, ${Number(c.a.toFixed(3))})`
   }
@@ -121,7 +121,7 @@ function channelToLinear(v: number): number {
 /**
  * Computes WCAG 2.2 relative luminance (0 = black, 1 = white).
  */
-export function relativeLuminance(c: RGB): number {
+function relativeLuminance(c: RGB): number {
   return 0.2126 * channelToLinear(c.r) + 0.7152 * channelToLinear(c.g) + 0.0722 * channelToLinear(c.b)
 }
 
@@ -195,23 +195,27 @@ function looksLikeLogoOrChart(el: Element): boolean {
   return LOGO_HINT_RE.test(alt) || LOGO_HINT_RE.test(cls) || LOGO_SRC_RE.test(src)
 }
 
+function isPlainBgValue(val: string): boolean {
+  return Boolean(val) && !val.includes('url(') && !val.includes('gradient(')
+}
+
+function rawElementBackground(el: HTMLElement, legacyBg: string): string {
+  if (el.style.backgroundColor) return el.style.backgroundColor
+  if (isPlainBgValue(el.style.background)) return el.style.background
+  return legacyBg
+}
+
 function adaptElementBackground(el: HTMLElement, depth: number): { bg: RGB; changed: boolean } | null {
-  const inlineBg = el.style.backgroundColor || (!el.style.background.includes('url(') && !el.style.background.includes('gradient(') ? el.style.background : '')
   const legacyBg = el.getAttribute('bgcolor') || ''
-  const raw = inlineBg || legacyBg
-  if (!raw) return null
-  const parsed = parseCSSColor(raw)
+  const parsed = parseCSSColor(rawElementBackground(el, legacyBg))
   if (!parsed) return null
   const mapped = mapLightBackground(parsed, depth)
-  if (mapped) {
-    el.style.backgroundColor = formatRGB(mapped)
-    if (el.style.background && !el.style.background.includes('url(') && !el.style.background.includes('gradient(')) {
-      el.style.background = formatRGB(mapped)
-    }
-    if (legacyBg) el.removeAttribute('bgcolor')
-    return { bg: mapped, changed: true }
-  }
-  return { bg: parsed, changed: false }
+  if (!mapped) return { bg: parsed, changed: false }
+  const formatted = formatRGB(mapped)
+  el.style.backgroundColor = formatted
+  if (isPlainBgValue(el.style.background)) el.style.background = formatted
+  if (legacyBg) el.removeAttribute('bgcolor')
+  return { bg: mapped, changed: true }
 }
 
 function adaptElementForeground(el: HTMLElement, effectiveBg: RGB): boolean {
@@ -244,31 +248,35 @@ function adaptElementBorders(el: HTMLElement): boolean {
   return changed
 }
 
-function visitEmailNode(el: HTMLElement, parentBg: RGB, depth: number): boolean {
-  const tag = el.tagName.toUpperCase()
-  if (isMediaOrLogoTag(tag)) {
-    el.setAttribute('data-hermex-dark-media', 'true')
-    if (looksLikeLogoOrChart(el) && relativeLuminance(parentBg) < 0.25) {
-      el.setAttribute('data-hermex-dark-plate', 'true')
-    }
-    return false
-  }
+function visitEmailChildren(el: HTMLElement, effectiveBg: RGB, nextDepth: number): boolean {
   let changed = false
-  let effectiveBg = parentBg
-  const bgRes = adaptElementBackground(el, depth)
-  if (bgRes) {
-    effectiveBg = bgRes.bg
-    changed = bgRes.changed
-  }
-  if (adaptElementForeground(el, effectiveBg)) changed = true
-  if (adaptElementBorders(el)) changed = true
-  const nextDepth = bgRes?.changed ? depth + 1 : depth
   for (const child of Array.from(el.children)) {
     if (child instanceof HTMLElement && visitEmailNode(child, effectiveBg, nextDepth)) {
       changed = true
     }
   }
   return changed
+}
+
+function markDarkMediaNode(el: HTMLElement, parentBg: RGB): void {
+  el.setAttribute('data-hermex-dark-media', 'true')
+  if (looksLikeLogoOrChart(el) && relativeLuminance(parentBg) < 0.25) {
+    el.setAttribute('data-hermex-dark-plate', 'true')
+  }
+}
+
+function visitEmailNode(el: HTMLElement, parentBg: RGB, depth: number): boolean {
+  if (isMediaOrLogoTag(el.tagName.toUpperCase())) {
+    markDarkMediaNode(el, parentBg)
+    return false
+  }
+  const bgRes = adaptElementBackground(el, depth)
+  const effectiveBg = bgRes ? bgRes.bg : parentBg
+  const bgChanged = Boolean(bgRes?.changed)
+  const fgChanged = adaptElementForeground(el, effectiveBg)
+  const borderChanged = adaptElementBorders(el)
+  const childChanged = visitEmailChildren(el, effectiveBg, bgChanged ? depth + 1 : depth)
+  return bgChanged || fgChanged || borderChanged || childChanged
 }
 
 /**

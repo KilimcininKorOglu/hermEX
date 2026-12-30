@@ -26,23 +26,14 @@ function buildDayWindow(dateStr: string): { start: Date; end: Date } {
   return { start, end }
 }
 
-function slotStateFor(
-  row: UserFreeBusy,
-  slotStartMs: number,
-  slotEndMs: number,
-): "free" | "tentative" | "busy" | "oof" | "nodata" {
-  if (row.status && row.status !== "ok") return "nodata"
-  let best = 0
-  for (const b of row.busy) {
-    const bs = Date.parse(b.start)
-    const be = Date.parse(b.end)
-    if (!Number.isFinite(bs) || !Number.isFinite(be)) continue
-    if (bs < slotEndMs && be > slotStartMs) {
-      const rank = statusRank(b.busyType, b.status)
-      if (rank > best) best = rank
-    }
-  }
-  switch (best) {
+function intervalOverlapsSlot(startRaw: string, endRaw: string, slotStartMs: number, slotEndMs: number): boolean {
+  const bs = Date.parse(startRaw)
+  const be = Date.parse(endRaw)
+  return Number.isFinite(bs) && Number.isFinite(be) && bs < slotEndMs && be > slotStartMs
+}
+
+function stateFromRank(rank: number): "free" | "tentative" | "busy" | "oof" {
+  switch (rank) {
     case 3:
       return "oof"
     case 2:
@@ -54,6 +45,21 @@ function slotStateFor(
   }
 }
 
+function slotStateFor(
+  row: UserFreeBusy,
+  slotStartMs: number,
+  slotEndMs: number,
+): "free" | "tentative" | "busy" | "oof" | "nodata" {
+  if (row.status && row.status !== "ok") return "nodata"
+  let best = 0
+  for (const b of row.busy) {
+    if (!intervalOverlapsSlot(b.start, b.end, slotStartMs, slotEndMs)) continue
+    const rank = statusRank(b.busyType, b.status)
+    if (rank > best) best = rank
+  }
+  return stateFromRank(best)
+}
+
 function statusRank(busyType?: string, num?: number): number {
   if (busyType === "oof" || num === 3) return 3
   if (busyType === "busy" || num === 2) return 2
@@ -61,41 +67,42 @@ function statusRank(busyType?: string, num?: number): number {
   return 0
 }
 
+const WEEKDAY_INDEX: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 }
+
+function partValue(parts: Intl.DateTimeFormatPart[], type: Intl.DateTimeFormatPartTypes, fallback: string): string {
+  return parts.find((p) => p.type === type)?.value ?? fallback
+}
+
 function isOutsideWorkingHours(wh: WorkingHoursInfo | undefined, slotStartMs: number): boolean {
   if (!wh) return false
   try {
-    const d = new Date(slotStartMs)
-    const tz = wh.timezone || "UTC"
     const fmt = new Intl.DateTimeFormat("en-US", {
-      timeZone: tz,
+      timeZone: wh.timezone || "UTC",
       weekday: "short",
       hour: "2-digit",
       minute: "2-digit",
       hour12: false,
     })
-    const parts = fmt.formatToParts(d)
-    const wdName = parts.find((p) => p.type === "weekday")?.value ?? "Mon"
-    const wdMap: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 }
-    const wd = wdMap[wdName] ?? 1
+    const parts = fmt.formatToParts(new Date(slotStartMs))
+    const wd = WEEKDAY_INDEX[partValue(parts, "weekday", "Mon")] ?? 1
     if (!wh.workDays.includes(wd)) return true
-    const hh = Number(parts.find((p) => p.type === "hour")?.value ?? "0") % 24
-    const mm = Number(parts.find((p) => p.type === "minute")?.value ?? "0")
-    const mins = hh * 60 + mm
+    const mins = (Number(partValue(parts, "hour", "0")) % 24) * 60 + Number(partValue(parts, "minute", "0"))
     return mins < wh.startMinute || mins >= wh.endMinute
   } catch {
     return false
   }
 }
 
+function formatBusyLabel(subject?: string, location?: string): string | undefined {
+  if (subject && location) return `${subject} (${location})`
+  return subject || location || undefined
+}
+
 function slotDetailFor(row: UserFreeBusy, slotStartMs: number, slotEndMs: number): string | undefined {
   for (const b of row.busy) {
-    const bs = Date.parse(b.start)
-    const be = Date.parse(b.end)
-    if (!Number.isFinite(bs) || !Number.isFinite(be)) continue
-    if (bs < slotEndMs && be > slotStartMs && (b.subject || b.location)) {
-      if (b.subject && b.location) return `${b.subject} (${b.location})`
-      return b.subject || b.location
-    }
+    if (!intervalOverlapsSlot(b.start, b.end, slotStartMs, slotEndMs)) continue
+    const label = formatBusyLabel(b.subject, b.location)
+    if (label) return label
   }
   return undefined
 }

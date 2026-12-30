@@ -111,14 +111,159 @@ function entryLabel(entry: TeamOOOEntry, t: (k: string) => string): string {
   return t("teamOOO.statusOOO")
 }
 
+function TeamOOOBoardControls({
+  sources,
+  sourceType,
+  sourceId,
+  startDate,
+  rangeDays,
+  todayISO,
+  onUpdate,
+}: {
+  sources: TeamOOOSources
+  sourceType: SourceType
+  sourceId: string
+  startDate: string
+  rangeDays: RangeDays
+  todayISO: string
+  onUpdate: (patch: Record<string, string>) => void
+}) {
+  const { t } = useI18n()
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <select
+        aria-label={t("teamOOO.sourceLabel")}
+        className="h-9 rounded-md border bg-background px-3 text-sm"
+        value={sourceId ? `${sourceType}:${sourceId}` : ""}
+        onChange={(e) => {
+          const idx = e.target.value.indexOf(":")
+          if (idx > 0) onUpdate({ sourceType: e.target.value.slice(0, idx), sourceId: e.target.value.slice(idx + 1) })
+        }}
+      >
+        {sources.departments.length > 0 && (
+          <optgroup label={t("teamOOO.groupDepartments")}>
+            {sources.departments.map((s) => (<option key={`department:${s.id}`} value={`department:${s.id}`}>{s.label}</option>))}
+          </optgroup>
+        )}
+        {sources.groups.length > 0 && (
+          <optgroup label={t("teamOOO.groupLists")}>
+            {sources.groups.map((s) => (<option key={`group:${s.id}`} value={`group:${s.id}`}>{s.label}</option>))}
+          </optgroup>
+        )}
+        {sources.workspaces.length > 0 && (
+          <optgroup label={t("teamOOO.groupWorkspaces")}>
+            {sources.workspaces.map((s) => (<option key={`workspace:${s.id}`} value={`workspace:${s.id}`}>{s.label}</option>))}
+          </optgroup>
+        )}
+      </select>
+      <div className="flex items-center gap-1">
+        <Button variant="outline" size="icon" className="h-9 w-9" aria-label={t("teamOOO.prev")} onClick={() => onUpdate({ start: addDays(startDate, -rangeDays) })}>
+          <ChevronLeft className="h-4 w-4" />
+        </Button>
+        <Button variant="outline" size="sm" onClick={() => onUpdate({ start: todayISO })}>{t("teamOOO.today")}</Button>
+        <Button variant="outline" size="icon" className="h-9 w-9" aria-label={t("teamOOO.next")} onClick={() => onUpdate({ start: addDays(startDate, rangeDays) })}>
+          <ChevronRight className="h-4 w-4" />
+        </Button>
+      </div>
+      <select aria-label={t("teamOOO.rangeLabel")} className="h-9 rounded-md border bg-background px-3 text-sm" value={String(rangeDays)} onChange={(e) => onUpdate({ range: e.target.value })}>
+        <option value="14">{t("teamOOO.range14")}</option>
+        <option value="30">{t("teamOOO.range30")}</option>
+        <option value="90">{t("teamOOO.range90")}</option>
+      </select>
+    </div>
+  )
+}
+
+function parseTeamOOORange(raw: string | null): RangeDays {
+  const parsed = Number.parseInt(raw || "14", 10)
+  return parsed === 30 || parsed === 90 ? parsed : 14
+}
+
+function TeamOOOContent({
+  loading,
+  tab,
+  board,
+  days,
+  todayISO,
+  myRequests,
+  approvals,
+  onDecide,
+  onCancel,
+}: {
+  loading: boolean
+  tab: "board" | "requests"
+  board: TeamOOOBoard | null
+  days: string[]
+  todayISO: string
+  myRequests: LeaveRequestItem[]
+  approvals: LeaveRequestItem[]
+  onDecide: (id: number, decision: "approved" | "rejected") => Promise<void>
+  onCancel: (id: number) => Promise<void>
+}) {
+  const { t } = useI18n()
+  if (loading) {
+    return (
+      <div className="rounded-lg border bg-card p-4 space-y-3">
+        <Skeleton className="h-8 w-full" />
+        <Skeleton className="h-10 w-full" />
+        <Skeleton className="h-10 w-full" />
+      </div>
+    )
+  }
+  if (tab === "board") {
+    return <TimelineBoard board={board} days={days} todayISO={todayISO} t={t} />
+  }
+  return (
+    <RequestsView
+      myRequests={myRequests}
+      approvals={approvals}
+      onDecide={onDecide}
+      onCancel={onCancel}
+      t={t}
+    />
+  )
+}
+
+function TeamOOOTabButtons({
+  tab,
+  pendingApprovalCount,
+  onChange,
+}: {
+  tab: "board" | "requests"
+  pendingApprovalCount: number
+  onChange: (next: "board" | "requests") => void
+}) {
+  const { t } = useI18n()
+  return (
+    <div className="flex items-center gap-2">
+      <Button
+        variant={tab === "board" ? "secondary" : "ghost"}
+        size="sm"
+        onClick={() => onChange("board")}
+      >
+        {t("teamOOO.tabTimeline")}
+      </Button>
+      <Button
+        variant={tab === "requests" ? "secondary" : "ghost"}
+        size="sm"
+        onClick={() => onChange("requests")}
+      >
+        {t("teamOOO.tabRequests")}
+        {pendingApprovalCount > 0 && (
+          <Badge variant="destructive" className="ml-2">{pendingApprovalCount}</Badge>
+        )}
+      </Button>
+    </div>
+  )
+}
+
 export function TeamOOOPage() {
   const { t } = useI18n()
   const [params, setParams] = useSearchParams()
   const todayISO = useMemo(() => formatISODate(new Date()), [])
 
   const tab = params.get("tab") === "requests" ? "requests" : "board"
-  const rawRange = Number.parseInt(params.get("range") || "14", 10)
-  const rangeDays: RangeDays = rawRange === 30 || rawRange === 90 ? rawRange : 14
+  const rangeDays = parseTeamOOORange(params.get("range"))
   const startDate = params.get("start") || todayISO
   const sourceType = (params.get("sourceType") as SourceType | null) || "department"
   const sourceId = params.get("sourceId") || ""
@@ -267,105 +412,36 @@ export function TeamOOOPage() {
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <Button
-            variant={tab === "board" ? "secondary" : "ghost"}
-            size="sm"
-            onClick={() => updateParam({ tab: "board" })}
-          >
-            {t("teamOOO.tabTimeline")}
-          </Button>
-          <Button
-            variant={tab === "requests" ? "secondary" : "ghost"}
-            size="sm"
-            onClick={() => updateParam({ tab: "requests" })}
-          >
-            {t("teamOOO.tabRequests")}
-            {pendingApprovalCount > 0 && (
-              <Badge variant="destructive" className="ml-2">{pendingApprovalCount}</Badge>
-            )}
-          </Button>
-        </div>
+        <TeamOOOTabButtons
+          tab={tab}
+          pendingApprovalCount={pendingApprovalCount}
+          onChange={(next) => updateParam({ tab: next })}
+        />
 
         {tab === "board" && settings.enabled && (
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              aria-label={t("teamOOO.sourceLabel")}
-              className="h-9 rounded-md border bg-background px-3 text-sm"
-              value={sourceId ? `${sourceType}:${sourceId}` : ""}
-              onChange={(e) => {
-                const idx = e.target.value.indexOf(":")
-                if (idx > 0) {
-                  updateParam({ sourceType: e.target.value.slice(0, idx), sourceId: e.target.value.slice(idx + 1) })
-                }
-              }}
-            >
-              {sources.departments.length > 0 && (
-                <optgroup label={t("teamOOO.groupDepartments")}>
-                  {sources.departments.map((s) => (
-                    <option key={`department:${s.id}`} value={`department:${s.id}`}>{s.label}</option>
-                  ))}
-                </optgroup>
-              )}
-              {sources.groups.length > 0 && (
-                <optgroup label={t("teamOOO.groupLists")}>
-                  {sources.groups.map((s) => (
-                    <option key={`group:${s.id}`} value={`group:${s.id}`}>{s.label}</option>
-                  ))}
-                </optgroup>
-              )}
-              {sources.workspaces.length > 0 && (
-                <optgroup label={t("teamOOO.groupWorkspaces")}>
-                  {sources.workspaces.map((s) => (
-                    <option key={`workspace:${s.id}`} value={`workspace:${s.id}`}>{s.label}</option>
-                  ))}
-                </optgroup>
-              )}
-            </select>
-
-            <div className="flex items-center gap-1">
-              <Button variant="outline" size="icon" className="h-9 w-9" aria-label={t("teamOOO.prev")} onClick={() => updateParam({ start: addDays(startDate, -rangeDays) })}>
-                <ChevronLeft className="h-4 w-4" />
-              </Button>
-              <Button variant="outline" size="sm" onClick={() => updateParam({ start: todayISO })}>
-                {t("teamOOO.today")}
-              </Button>
-              <Button variant="outline" size="icon" className="h-9 w-9" aria-label={t("teamOOO.next")} onClick={() => updateParam({ start: addDays(startDate, rangeDays) })}>
-                <ChevronRight className="h-4 w-4" />
-              </Button>
-            </div>
-
-            <select
-              aria-label={t("teamOOO.rangeLabel")}
-              className="h-9 rounded-md border bg-background px-3 text-sm"
-              value={String(rangeDays)}
-              onChange={(e) => updateParam({ range: e.target.value })}
-            >
-              <option value="14">{t("teamOOO.range14")}</option>
-              <option value="30">{t("teamOOO.range30")}</option>
-              <option value="90">{t("teamOOO.range90")}</option>
-            </select>
-          </div>
+          <TeamOOOBoardControls
+            sources={sources}
+            sourceType={sourceType}
+            sourceId={sourceId}
+            startDate={startDate}
+            rangeDays={rangeDays}
+            todayISO={todayISO}
+            onUpdate={updateParam}
+          />
         )}
       </div>
 
-      {loading ? (
-        <div className="rounded-lg border bg-card p-4 space-y-3">
-          <Skeleton className="h-8 w-full" />
-          <Skeleton className="h-10 w-full" />
-          <Skeleton className="h-10 w-full" />
-        </div>
-      ) : tab === "board" ? (
-        <TimelineBoard board={board} days={days} todayISO={todayISO} t={t} />
-      ) : (
-        <RequestsView
-          myRequests={myRequests}
-          approvals={approvals}
-          onDecide={handleDecide}
-          onCancel={handleCancel}
-          t={t}
-        />
-      )}
+      <TeamOOOContent
+        loading={loading}
+        tab={tab}
+        board={board}
+        days={days}
+        todayISO={todayISO}
+        myRequests={myRequests}
+        approvals={approvals}
+        onDecide={handleDecide}
+        onCancel={handleCancel}
+      />
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent>

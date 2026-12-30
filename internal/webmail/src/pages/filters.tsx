@@ -237,6 +237,82 @@ function FilterList({
   )
 }
 
+function FilterHeaderActions({
+  activeTab,
+  importInputRef,
+  transferring,
+  running,
+  filtersCount,
+  runFolder,
+  setRunFolder,
+  onImportFile,
+  onExport,
+  onRunNow,
+  onOpenConverter,
+  onOpenCreate,
+}: {
+  activeTab: string
+  importInputRef: React.RefObject<HTMLInputElement | null>
+  transferring: boolean
+  running: boolean
+  filtersCount: number
+  runFolder: string
+  setRunFolder: (f: string) => void
+  onImportFile: (file: File) => void
+  onExport: () => void
+  onRunNow: () => void
+  onOpenConverter: () => void
+  onOpenCreate: () => void
+}) {
+  const { t } = useI18n()
+  if (activeTab !== "rules") return null
+  return (
+    <>
+      <input
+        ref={importInputRef}
+        type="file"
+        accept=".rwz"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0]
+          e.target.value = ""
+          if (file) onImportFile(file)
+        }}
+      />
+      <Button variant="outline" onClick={() => importInputRef.current?.click()} disabled={transferring} title={t("filters.importHint")}>
+        <Upload className="h-4 w-4 mr-1" />
+        {t("filters.import")}
+      </Button>
+      <Button variant="outline" onClick={onExport} disabled={transferring || filtersCount === 0} title={t("filters.exportHint")}>
+        <Download className="h-4 w-4 mr-1" />
+        {t("filters.export")}
+      </Button>
+      <Select value={runFolder} onValueChange={setRunFolder}>
+        <SelectTrigger className="w-36" title={t("filters.runFolderHint")}>
+          <SelectValue placeholder={t("filters.runFolder")} />
+        </SelectTrigger>
+        <SelectContent>
+          {RUN_FOLDERS.map((f) => (
+            <SelectItem key={f} value={f}>{t(`nav.${f}`)}</SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <Button variant="outline" onClick={onRunNow} disabled={running || filtersCount === 0} title={t("filters.runNowHint")}>
+        <Play className="h-4 w-4 mr-1" />
+        {t("filters.runNow")}
+      </Button>
+      <Button variant="outline" data-testid="filters-open-converter" onClick={onOpenConverter}>
+        <ArrowLeftRight className="h-4 w-4 mr-1" />
+        {t("filters.converter.openButton")}
+      </Button>
+      <Button onClick={onOpenCreate}>
+        <Plus className="h-4 w-4 mr-1" />
+        {t("filters.newFilter")}
+      </Button>
+    </>
+  )
+}
+
 export function FiltersPage() {
   const { t } = useI18n()
   const [filters, setFilters] = useState<Filter[]>([])
@@ -430,72 +506,20 @@ export function FiltersPage() {
         icon={FilterIcon}
         title={t("nav.filters")}
         actions={
-          activeTab === "rules" ? (
-          <>
-          <input
-            ref={importInputRef}
-            type="file"
-            accept=".rwz"
-            className="hidden"
-            onChange={(e) => {
-              const file = e.target.files?.[0]
-              e.target.value = "" // allow re-selecting the same file
-              if (file) handleImportFile(file)
-            }}
+          <FilterHeaderActions
+            activeTab={activeTab}
+            importInputRef={importInputRef}
+            transferring={transferring}
+            running={running}
+            filtersCount={filters.length}
+            runFolder={runFolder}
+            setRunFolder={setRunFolder}
+            onImportFile={(file) => void handleImportFile(file)}
+            onExport={() => void handleExport()}
+            onRunNow={() => void handleRunNow()}
+            onOpenConverter={() => setConverterOpen(true)}
+            onOpenCreate={openCreate}
           />
-          <Button
-            variant="outline"
-            onClick={() => importInputRef.current?.click()}
-            disabled={transferring}
-            title={t("filters.importHint")}
-          >
-            <Upload className="h-4 w-4 mr-1" />
-            {t("filters.import")}
-          </Button>
-          <Button
-            variant="outline"
-            onClick={handleExport}
-            disabled={transferring || filters.length === 0}
-            title={t("filters.exportHint")}
-          >
-            <Download className="h-4 w-4 mr-1" />
-            {t("filters.export")}
-          </Button>
-          <Select value={runFolder} onValueChange={setRunFolder}>
-            <SelectTrigger className="w-36" title={t("filters.runFolderHint")}>
-              <SelectValue placeholder={t("filters.runFolder")} />
-            </SelectTrigger>
-            <SelectContent>
-              {RUN_FOLDERS.map((f) => (
-                <SelectItem key={f} value={f}>
-                  {t(`nav.${f}`)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Button
-            variant="outline"
-            onClick={() => handleRunNow()}
-            disabled={running || filters.length === 0}
-            title={t("filters.runNowHint")}
-          >
-            <Play className="h-4 w-4 mr-1" />
-            {t("filters.runNow")}
-          </Button>
-          <Button
-            variant="outline"
-            data-testid="filters-open-converter"
-            onClick={() => setConverterOpen(true)}
-          >
-            <ArrowLeftRight className="h-4 w-4 mr-1" />
-            {t("filters.converter.openButton")}
-          </Button>
-          <Button onClick={openCreate}>
-            <Plus className="h-4 w-4 mr-1" />
-            {t("filters.newFilter")}
-          </Button>
-          </>
-          ) : undefined
         }
       />
 

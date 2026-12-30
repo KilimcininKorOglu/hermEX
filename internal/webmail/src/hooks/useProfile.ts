@@ -20,6 +20,40 @@ export interface QuotaInfo {
   prohibitSend: number
 }
 
+type ProfileResponse = Awaited<ReturnType<typeof api.getProfile>>
+
+function profileFieldsFromResponse(p: ProfileResponse): ProfileFields {
+  return {
+    display_name: p.display_name ?? "",
+    phonetic_display_name: p.phonetic_display_name ?? "",
+    title: p.title ?? "",
+    department: p.department ?? "",
+    office: p.office ?? "",
+    phone: p.phone ?? "",
+  }
+}
+
+function quotaInfoFromResponse(p: ProfileResponse): QuotaInfo {
+  return {
+    used: p.quota_used ?? 0,
+    limit: p.quota_limit ?? 0,
+    warn: p.quota_warn ?? 0,
+    prohibitSend: p.quota_prohibit_send ?? 0,
+  }
+}
+
+function profileFromResponse(p: ProfileResponse): {
+  fields: ProfileFields
+  quota: QuotaInfo
+  timezone: string
+} {
+  return {
+    fields: profileFieldsFromResponse(p),
+    quota: quotaInfoFromResponse(p),
+    timezone: p.timezone ?? "",
+  }
+}
+
 // useProfile owns the directory profile (shown in the GAL and on Outlook contact
 // cards), the read-only storage usage with its quota thresholds (absolute bytes,
 // 0 = disabled or unlimited), and the display time zone, all read from one
@@ -37,21 +71,10 @@ export function useProfile() {
   useEffect(() => {
     api.getProfile()
       .then((p) => {
-        setProfile({
-          display_name: p.display_name ?? "",
-          phonetic_display_name: p.phonetic_display_name ?? "",
-          title: p.title ?? "",
-          department: p.department ?? "",
-          office: p.office ?? "",
-          phone: p.phone ?? "",
-        })
-        setQuota({
-          used: p.quota_used ?? 0,
-          limit: p.quota_limit ?? 0,
-          warn: p.quota_warn ?? 0,
-          prohibitSend: p.quota_prohibit_send ?? 0,
-        })
-        setTimezone(p.timezone ?? "")
+        const parsed = profileFromResponse(p)
+        setProfile(parsed.fields)
+        setQuota(parsed.quota)
+        setTimezone(parsed.timezone)
       })
       .catch(() => undefined)
   }, [])

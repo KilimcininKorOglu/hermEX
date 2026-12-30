@@ -714,23 +714,23 @@ function useInlineReply(email: EmailDetail | null) {
     setBody((prev) => (prev ? `${prev}\n\n${rendered.body}` : rendered.body))
   }
 
+function inlineReplyTemplateCtx(email: EmailDetail | null, myProfile: { displayName?: string; firstName?: string; company?: string }, userEmail?: string) {
+  return {
+    senderName: email?.from,
+    senderEmail: email?.fromEmail,
+    email: email?.fromEmail,
+    myName: myProfile.displayName || userEmail,
+    myEmail: userEmail,
+    myFirstName: myProfile.firstName,
+    myCompany: myProfile.company,
+    subject: email?.subject,
+  }
+}
+
   const expandShortcutAt = (cursorPos: number): boolean => {
     const m = matchShortcutTrigger(body, cursorPos, [...personalTemplates, ...teamTemplates, ...sharedTemplates])
     if (!m) return false
-    const rendered = renderCannedResponse(
-      m.entry,
-      {
-        senderName: email?.from,
-        senderEmail: email?.fromEmail,
-        email: email?.fromEmail,
-        myName: myProfile.displayName || user?.email,
-        myEmail: user?.email,
-        myFirstName: myProfile.firstName,
-        myCompany: myProfile.company,
-        subject: email?.subject,
-      },
-      false
-    )
+    const rendered = renderCannedResponse(m.entry, inlineReplyTemplateCtx(email, myProfile, user?.email), false)
     if (m.entry.attachments && m.entry.attachments.length > 0) {
       toast.info(t("compose.templateAttachmentsHint"))
     }
@@ -1079,6 +1079,181 @@ function useReaderShortcuts(actions: MessageActions, onSenderCleanup: () => void
 
 // EmailDetailPage renders a single message. It reads the id from the route, or
 // from an `id` prop when embedded in the inbox preview pane (no navigation).
+function isIrmRestricted(irm: EmailDetail["irm"]): boolean {
+  return Boolean(irm?.protected && !irm.isOwner)
+}
+
+function irmBlocked(restricted: boolean, allowed: boolean | undefined): boolean {
+  return restricted && !allowed
+}
+
+function irmAllowed(restricted: boolean, allowed: boolean | undefined): boolean {
+  return !restricted || Boolean(allowed)
+}
+
+function irmFlagsOf(irm: EmailDetail["irm"]) {
+  const restricted = isIrmRestricted(irm)
+  return {
+    restricted,
+    expired: restricted && Boolean(irm?.expired),
+    blockCopy: irmBlocked(restricted, irm?.extractAllowed),
+    blockPrint: irmBlocked(restricted, irm?.printAllowed),
+    blockExport: irmBlocked(restricted, irm?.exportAllowed),
+    allowReply: irmAllowed(restricted, irm?.replyAllowed),
+  }
+}
+
+function senderAddressOf(email: EmailDetail | null): string {
+  if (!email) return ""
+  return splitAddress(email.from || "").email.trim().toLowerCase()
+}
+
+function isBlockedDetailKey(e: React.KeyboardEvent<HTMLDivElement>, blockCopy: boolean, blockPrint: boolean): boolean {
+  if (!(e.ctrlKey || e.metaKey)) return false
+  const k = e.key.toLowerCase()
+  return (blockCopy && k === "c") || (blockPrint && k === "p")
+}
+
+function shouldShowDetailAttachments(count: number, expired: boolean, blockExport: boolean, blockCopy: boolean): boolean {
+  if (count === 0 || expired) return false
+  return !blockExport || !blockCopy
+}
+
+function DetailBodySection({
+  email,
+  irm,
+  irmExpired,
+  showImages,
+  onShowImages,
+  onUpdateEmail,
+}: {
+  email: EmailDetail
+  irm: EmailDetail["irm"]
+  irmExpired: boolean
+  showImages: boolean
+  onShowImages: () => void
+  onUpdateEmail: (updater: (prev: EmailDetail) => EmailDetail) => void
+}) {
+  return (
+    <div className="relative px-6 pb-6">
+      {irm?.protected && <IrmProtectionBanner irm={irm} />}
+      {email.sensitivityLabel && <SensitivityBanner label={email.sensitivityLabel} />}
+      <ReceiptPrompt email={email} onAnswered={() => onUpdateEmail((e) => ({ ...e, receiptRequested: false }))} />
+      <SecurityWarningBanners email={email} />
+      <PrivacyProtectionBanner email={email} />
+      <UnsubscribeBanner email={email} onUpdated={(u) => onUpdateEmail((e) => ({ ...e, unsubscribe: u }))} />
+      <SmimeBanner email={email} />
+      <OpenPGPBanner email={email} />
+      <StructuredCards info={email.structuredCards} />
+      <VotingBanner messageId={email.id} voting={email.voting} onUpdated={(next) => onUpdateEmail((e) => ({ ...e, voting: next }))} />
+      {!irmExpired && <MessageBody content={email.content} showImages={showImages} onShowImages={onShowImages} />}
+      <IrmWatermarkOverlay irm={irm} />
+      {!irm?.watermarkEnabled && <SensitivityWatermarkOverlay label={email.sensitivityLabel} />}
+    </div>
+  )
+}
+
+function detailContainerClass(blockPrint: boolean): string {
+  return blockPrint ? "space-y-4 print:hidden" : "space-y-4"
+}
+
+function detailCardClass(blockCopy: boolean): string {
+  return blockCopy ? "relative overflow-hidden rounded-lg border bg-card select-none" : "relative overflow-hidden rounded-lg border bg-card"
+}
+
+function DetailOverlays({
+  galleryOpen,
+  setGalleryOpen,
+  mailId,
+  macroAction,
+  setMacroAction,
+  senderEmail,
+  embedded,
+  onDone,
+}: {
+  galleryOpen: boolean
+  setGalleryOpen: (open: boolean) => void
+  mailId: string
+  macroAction: SenderMacroAction | null
+  setMacroAction: (act: SenderMacroAction | null) => void
+  senderEmail: string
+  embedded: boolean | undefined
+  onDone: () => void
+}) {
+  return (
+    <>
+      <AttachmentGalleryDrawer open={galleryOpen} onOpenChange={setGalleryOpen} mailId={mailId} />
+      <SenderMacroDialog
+        open={macroAction !== null}
+        onOpenChange={(open) => { if (!open) setMacroAction(null) }}
+        senderEmail={senderEmail}
+        messageId={mailId}
+        initialAction={macroAction ?? "archive_block_unsubscribe"}
+        onCompleted={(res) => { if (res.unsubscribeStatus !== "manual_required" && !embedded) onDone() }}
+      />
+    </>
+  )
+}
+
+function DetailMessageCard({
+  email,
+  message,
+  prefs,
+  actions,
+  attachments,
+  notes,
+  inviteActions,
+  reply,
+  flags,
+  showAttachments,
+  itemDataOpen,
+  onCloseItemData,
+  onOpenGallery,
+}: {
+  email: EmailDetail
+  message: ReturnType<typeof useMessage>
+  prefs: ReaderPrefs
+  actions: MessageActions
+  attachments: ReturnType<typeof useAttachments>
+  notes: ReturnType<typeof useNotes>
+  inviteActions: ReturnType<typeof useInviteActions>
+  reply: ReturnType<typeof useInlineReply>
+  flags: ReturnType<typeof irmFlagsOf>
+  showAttachments: boolean
+  itemDataOpen: boolean
+  onCloseItemData: () => void
+  onOpenGallery: () => void
+}) {
+  const preventCopy = flags.blockCopy ? (e: React.SyntheticEvent) => e.preventDefault() : undefined
+  return (
+    <div
+      className={detailCardClass(flags.blockCopy)}
+      onCopy={preventCopy}
+      onCut={preventCopy}
+      onContextMenu={preventCopy}
+    >
+      <MessageHeader email={email} categoryColors={prefs.categoryColors} retentionPolicy={prefs.retentionPolicy} actions={actions} />
+      {email.annotatable && <NotesPanel notes={message.notes} editor={notes} />}
+      {message.invite && <InvitePanel email={email} invite={message.invite} actions={inviteActions} />}
+      <AnswerDialog actions={inviteActions} />
+      <Separator className="my-6" />
+      <DetailBodySection
+        email={email}
+        irm={email.irm}
+        irmExpired={flags.expired}
+        showImages={message.showImages}
+        onShowImages={() => message.setShowImages(true)}
+        onUpdateEmail={(fn) => message.setEmail((e) => (e ? fn(e) : e))}
+      />
+      {showAttachments && (
+        <AttachmentList email={email} prefs={prefs} attachments={attachments} onOpenGallery={onOpenGallery} />
+      )}
+      {reply.open && flags.allowReply && <InlineReply email={email} reply={reply} />}
+      {itemDataOpen && <ItemDataPanel email={email} onClose={onCloseItemData} />}
+    </div>
+  )
+}
+
 export function EmailDetailPage({ id: propId, embedded }: { id?: string; embedded?: boolean } = {}) {
   const params = useParams()
   const id = propId ?? params.id
@@ -1094,37 +1269,24 @@ export function EmailDetailPage({ id: propId, embedded }: { id?: string; embedde
   const [galleryOpen, setGalleryOpen] = useState(false)
   const [macroAction, setMacroAction] = useState<SenderMacroAction | null>(null)
   const navigate = useNavigate()
-  const senderEmail = email ? splitAddress(email.from || "").email.trim().toLowerCase() : ""
+  const senderEmail = senderAddressOf(email)
+  const validSender = senderEmail.includes("@")
   const openSenderMacro = (act: SenderMacroAction = "archive_block_unsubscribe") => {
-    if (senderEmail && senderEmail.includes("@")) setMacroAction(act)
+    if (validSender) setMacroAction(act)
   }
   useReaderShortcuts(actions, () => openSenderMacro())
 
   if (message.loading) return <div className="space-y-4"><LoadingSpinner /></div>
   if (!email) return <div className="space-y-4"><MessageNotFound /></div>
-  const irm = email.irm
-  const irmRestricted = Boolean(irm?.protected && !irm.isOwner)
-  const irmExpired = Boolean(irmRestricted && irm?.expired)
-  const irmBlockCopy = Boolean(irmRestricted && !irm?.extractAllowed)
-  const irmBlockPrint = Boolean(irmRestricted && !irm?.printAllowed)
-  const irmBlockExport = Boolean(irmRestricted && !irm?.exportAllowed)
+  const flags = irmFlagsOf(email.irm)
+  const showAttachments = shouldShowDetailAttachments(email.attachments.length, flags.expired, flags.blockExport, flags.blockCopy)
 
   const handleProtectedKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    const mod = e.ctrlKey || e.metaKey
-    const k = e.key.toLowerCase()
-    if (mod && irmBlockCopy && k === "c") {
-      e.preventDefault()
-    }
-    if (mod && irmBlockPrint && k === "p") {
-      e.preventDefault()
-    }
+    if (isBlockedDetailKey(e, flags.blockCopy, flags.blockPrint)) e.preventDefault()
   }
 
   return (
-    <div
-      className={irmBlockPrint ? "space-y-4 print:hidden" : "space-y-4"}
-      onKeyDown={irmRestricted ? handleProtectedKeyDown : undefined}
-    >
+    <div className={detailContainerClass(flags.blockPrint)} onKeyDown={flags.restricted ? handleProtectedKeyDown : undefined}>
       <div className="flex items-center justify-between">
         <PrimaryActions email={email} id={id} embedded={embedded} actions={actions} onReply={() => reply.setOpen((v) => !v)} />
         <SecondaryActions
@@ -1134,73 +1296,33 @@ export function EmailDetailPage({ id: propId, embedded }: { id?: string; embedde
           hasInvite={invite !== null}
           onItemData={() => setItemDataOpen((v) => !v)}
           onOpenGallery={() => setGalleryOpen(true)}
-          onSenderMacro={senderEmail.includes("@") ? openSenderMacro : undefined}
+          onSenderMacro={validSender ? openSenderMacro : undefined}
         />
       </div>
-      <div
-        className={`relative overflow-hidden rounded-lg border bg-card${irmBlockCopy ? " select-none" : ""}`}
-        onCopy={irmBlockCopy ? (e) => e.preventDefault() : undefined}
-        onCut={irmBlockCopy ? (e) => e.preventDefault() : undefined}
-        onContextMenu={irmBlockCopy ? (e) => e.preventDefault() : undefined}
-      >
-        <MessageHeader email={email} categoryColors={prefs.categoryColors} retentionPolicy={prefs.retentionPolicy} actions={actions} />
-        {/* A note links to its mail by the Message-ID; a mail without one
-            cannot carry a note, so the panel is not offered. */}
-        {email.annotatable && <NotesPanel notes={message.notes} editor={notes} />}
-        {invite && <InvitePanel email={email} invite={invite} actions={inviteActions} />}
-        <AnswerDialog actions={inviteActions} />
-        <Separator className="my-6" />
-        <div className="relative px-6 pb-6">
-          {irm?.protected && <IrmProtectionBanner irm={irm} />}
-          {email.sensitivityLabel && <SensitivityBanner label={email.sensitivityLabel} />}
-          <ReceiptPrompt email={email} onAnswered={() => setEmail((e) => e && { ...e, receiptRequested: false })} />
-          <SecurityWarningBanners email={email} />
-          <PrivacyProtectionBanner email={email} />
-          <UnsubscribeBanner email={email} onUpdated={(u) => setEmail((e) => e && { ...e, unsubscribe: u })} />
-          <SmimeBanner email={email} />
-          <OpenPGPBanner email={email} />
-          <StructuredCards info={email.structuredCards} />
-          <VotingBanner
-            messageId={email.id}
-            voting={email.voting}
-            onUpdated={(next) => setEmail((e) => (e ? { ...e, voting: next } : e))}
-          />
-          {!irmExpired && (
-            <MessageBody content={email.content} showImages={message.showImages} onShowImages={() => message.setShowImages(true)} />
-          )}
-          <IrmWatermarkOverlay irm={irm} />
-          {!irm?.watermarkEnabled && <SensitivityWatermarkOverlay label={email.sensitivityLabel} />}
-        </div>
-        {!irmExpired && !irmBlockExport && email.attachments.length > 0 && (
-          <AttachmentList
-            email={email}
-            prefs={prefs}
-            attachments={attachments}
-            onOpenGallery={() => setGalleryOpen(true)}
-          />
-        )}
-        {!irmExpired && irmBlockExport && !irmBlockCopy && email.attachments.length > 0 && (
-          <AttachmentList
-            email={email}
-            prefs={prefs}
-            attachments={attachments}
-            onOpenGallery={() => setGalleryOpen(true)}
-          />
-        )}
-        {reply.open && !irmRestricted && <InlineReply email={email} reply={reply} />}
-        {reply.open && irmRestricted && irm?.replyAllowed && <InlineReply email={email} reply={reply} />}
-        {itemDataOpen && <ItemDataPanel email={email} onClose={() => setItemDataOpen(false)} />}
-      </div>
-      <AttachmentGalleryDrawer open={galleryOpen} onOpenChange={setGalleryOpen} mailId={email.id} />
-      <SenderMacroDialog
-        open={macroAction !== null}
-        onOpenChange={(open) => { if (!open) setMacroAction(null) }}
+      <DetailMessageCard
+        email={email}
+        message={message}
+        prefs={prefs}
+        actions={actions}
+        attachments={attachments}
+        notes={notes}
+        inviteActions={inviteActions}
+        reply={reply}
+        flags={flags}
+        showAttachments={showAttachments}
+        itemDataOpen={itemDataOpen}
+        onCloseItemData={() => setItemDataOpen(false)}
+        onOpenGallery={() => setGalleryOpen(true)}
+      />
+      <DetailOverlays
+        galleryOpen={galleryOpen}
+        setGalleryOpen={setGalleryOpen}
+        mailId={email.id}
+        macroAction={macroAction}
+        setMacroAction={setMacroAction}
         senderEmail={senderEmail}
-        messageId={email.id}
-        initialAction={macroAction ?? "archive_block_unsubscribe"}
-        onCompleted={(res) => {
-          if (res.unsubscribeStatus !== "manual_required" && !embedded) navigate("/inbox")
-        }}
+        embedded={embedded}
+        onDone={() => navigate("/inbox")}
       />
     </div>
   )
@@ -1226,6 +1348,35 @@ function MessageNotFound() {
   )
 }
 
+function canSnoozeFolderName(folder: string): boolean {
+  return folder !== "drafts" && folder !== "trash" && folder !== "sent"
+}
+
+function PrimarySnoozeControl({ folder, onSnooze, onUnsnooze }: { folder: string; onSnooze: (iso: string) => void; onUnsnooze: () => void }) {
+  const { t } = useI18n()
+  if (folder === "snoozed") {
+    return (
+      <>
+        <SnoozePopover onSnooze={onSnooze} title={t("snoozed.reschedule")} />
+        <Button variant="ghost" size="sm" onClick={onUnsnooze} title={t("snoozed.unsnooze")}>
+          <Undo2 className="h-4 w-4 mr-1" />{t("snoozed.unsnooze")}
+        </Button>
+      </>
+    )
+  }
+  if (!canSnoozeFolderName(folder)) return null
+  return <SnoozePopover onSnooze={onSnooze} title={t("snoozed.snooze")} />
+}
+
+function primaryActionPerms(irm: EmailDetail["irm"]) {
+  const restricted = isIrmRestricted(irm)
+  return {
+    canReply: irmAllowed(restricted, irm?.replyAllowed),
+    canReplyAll: irmAllowed(restricted, irm?.replyAllAllowed),
+    canForward: irmAllowed(restricted, irm?.forwardAllowed),
+  }
+}
+
 // PrimaryActions is the toolbar's left group: back, reply, reply all, forward,
 // pop out, and recall or recover where the folder allows it.
 function PrimaryActions({ email, id, embedded, actions, onReply }: {
@@ -1237,63 +1388,29 @@ function PrimaryActions({ email, id, embedded, actions, onReply }: {
 }) {
   const { t } = useI18n()
   const navigate = useNavigate()
-  const irmRestricted = Boolean(email.irm?.protected && !email.irm.isOwner)
-  const canReply = !irmRestricted || Boolean(email.irm?.replyAllowed)
-  const canReplyAll = !irmRestricted || Boolean(email.irm?.replyAllAllowed)
-  const canForward = !irmRestricted || Boolean(email.irm?.forwardAllowed)
+  const perms = primaryActionPerms(email.irm)
   return (
     <div className="flex items-center gap-1">
       {!embedded && (
-        <Button variant="ghost" size="icon" onClick={() => navigate(-1)} title={t("common.back")}>
-          <ArrowLeft className="h-5 w-5" />
-        </Button>
+        <Button variant="ghost" size="icon" onClick={() => navigate(-1)} title={t("common.back")}><ArrowLeft className="h-5 w-5" /></Button>
       )}
-      {canReply && (
-        <Button variant="ghost" size="sm" onClick={onReply} title={t("common.reply")}>
-          <Reply className="h-4 w-4 mr-1" />
-          {t("common.reply")}
-        </Button>
+      {perms.canReply && (
+        <Button variant="ghost" size="sm" onClick={onReply} title={t("common.reply")}><Reply className="h-4 w-4 mr-1" />{t("common.reply")}</Button>
       )}
-      {canReplyAll && (
-        <Button variant="ghost" size="sm" onClick={actions.handleReplyAll} title={t("common.replyAll")}>
-          <ReplyAll className="h-4 w-4 mr-1" />
-          {t("common.replyAll")}
-        </Button>
+      {perms.canReplyAll && (
+        <Button variant="ghost" size="sm" onClick={actions.handleReplyAll} title={t("common.replyAll")}><ReplyAll className="h-4 w-4 mr-1" />{t("common.replyAll")}</Button>
       )}
-      {canForward && (
-        <Button variant="ghost" size="sm" onClick={actions.handleForward} title={t("common.forward")}>
-          <Forward className="h-4 w-4 mr-1" />
-          {t("common.forward")}
-        </Button>
+      {perms.canForward && (
+        <Button variant="ghost" size="sm" onClick={actions.handleForward} title={t("common.forward")}><Forward className="h-4 w-4 mr-1" />{t("common.forward")}</Button>
       )}
-      <Button variant="ghost" size="icon" onClick={() => window.open(`/email/${id}`, "_blank", "noopener")} title={t("emailDetail.popOut")}>
-        <ExternalLink className="h-4 w-4" />
-      </Button>
+      <Button variant="ghost" size="icon" onClick={() => window.open(`/email/${id}`, "_blank", "noopener")} title={t("emailDetail.popOut")}><ExternalLink className="h-4 w-4" /></Button>
       {recallable(email.folder) && (
-        <Button variant="ghost" size="sm" onClick={actions.handleRecall} title={t("emailDetail.recall")}>
-          <Undo2 className="h-4 w-4 mr-1" />
-          {t("emailDetail.recall")}
-        </Button>
+        <Button variant="ghost" size="sm" onClick={actions.handleRecall} title={t("emailDetail.recall")}><Undo2 className="h-4 w-4 mr-1" />{t("emailDetail.recall")}</Button>
       )}
       {email.folder === "Recoverable Items" && (
-        <Button variant="ghost" size="sm" onClick={actions.handleRecover} title={t("emailDetail.recover")}>
-          <RotateCcw className="h-4 w-4 mr-1" />
-          {t("emailDetail.recover")}
-        </Button>
+        <Button variant="ghost" size="sm" onClick={actions.handleRecover} title={t("emailDetail.recover")}><RotateCcw className="h-4 w-4 mr-1" />{t("emailDetail.recover")}</Button>
       )}
-      {email.folder === "snoozed" ? (
-        <>
-          <SnoozePopover onSnooze={actions.handleSnooze} title={t("snoozed.reschedule")} />
-          <Button variant="ghost" size="sm" onClick={() => void actions.handleUnsnooze()} title={t("snoozed.unsnooze")}>
-            <Undo2 className="h-4 w-4 mr-1" />
-            {t("snoozed.unsnooze")}
-          </Button>
-        </>
-      ) : (
-        email.folder !== "drafts" && email.folder !== "trash" && email.folder !== "sent" && (
-          <SnoozePopover onSnooze={actions.handleSnooze} title={t("snoozed.snooze")} />
-        )
-      )}
+      <PrimarySnoozeControl folder={email.folder} onSnooze={actions.handleSnooze} onUnsnooze={() => void actions.handleUnsnooze()} />
     </div>
   )
 }
@@ -1379,6 +1496,117 @@ function SenderMacroMenu({ onPick }: { onPick: (action: SenderMacroAction) => vo
   )
 }
 
+function canExportDetailMessage(irm: EmailDetail["irm"]): boolean {
+  return !irm?.protected || irm.isOwner || irm.exportAllowed
+}
+
+function showDetailSenderMacro(folder: string, hasHandler: boolean): boolean {
+  return hasHandler && folder !== "sent" && folder !== "drafts"
+}
+
+function ExportActions({ irm, onExportEML, onExportMSG }: { irm: EmailDetail["irm"]; onExportEML: () => void; onExportMSG: () => void }) {
+  const { t } = useI18n()
+  if (!canExportDetailMessage(irm)) return null
+  return (
+    <>
+      <IconAction title={t("emailDetail.exportEML")} onClick={onExportEML}><Download className="h-5 w-5" /></IconAction>
+      <IconAction title={t("emailDetail.exportMSG")} onClick={onExportMSG}><FileDown className="h-5 w-5" /></IconAction>
+    </>
+  )
+}
+
+function canPrintDetailMessage(irm: EmailDetail["irm"]): boolean {
+  return !irm?.protected || irm.isOwner || irm.printAllowed
+}
+
+function SpamPhishingActions({
+  folder,
+  onNotSpam,
+  onReportSpam,
+  onOpenPhishing,
+}: {
+  folder: string
+  onNotSpam: () => void
+  onReportSpam: () => void
+  onOpenPhishing: () => void
+}) {
+  const { t } = useI18n()
+  const inSpam = ["spam", "junk", "junk email"].includes(folder.toLowerCase())
+  if (inSpam) {
+    return (
+      <IconAction title={t("spam.notSpam")} onClick={onNotSpam}>
+        <ShieldCheck className="h-5 w-5" />
+      </IconAction>
+    )
+  }
+  if (folder === "sent" || folder === "drafts") return null
+  return (
+    <>
+      <IconAction title={t("emailDetail.reportSpam")} onClick={onReportSpam}>
+        <Shield className="h-5 w-5" />
+      </IconAction>
+      <IconAction title={t("emailDetail.reportPhishing")} className="text-amber-600 dark:text-amber-400" onClick={onOpenPhishing}>
+        <ShieldAlert className="h-5 w-5" />
+      </IconAction>
+    </>
+  )
+}
+
+function PhishingReportDialog({
+  open,
+  busy,
+  comment,
+  blockSender,
+  onCommentChange,
+  onBlockChange,
+  onClose,
+  onSubmit,
+}: {
+  open: boolean
+  busy: boolean
+  comment: string
+  blockSender: boolean
+  onCommentChange: (v: string) => void
+  onBlockChange: (v: boolean) => void
+  onClose: () => void
+  onSubmit: () => void
+}) {
+  const { t } = useI18n()
+  return (
+    <Dialog open={open} onOpenChange={(next) => { if (!busy && !next) onClose() }}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{t("emailDetail.reportPhishingTitle")}</DialogTitle>
+          <DialogDescription>{t("emailDetail.reportPhishingDesc")}</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3">
+          <div className="space-y-1">
+            <Label htmlFor="phish-comment">{t("emailDetail.reportPhishingComment")}</Label>
+            <Textarea
+              id="phish-comment"
+              rows={3}
+              value={comment}
+              onChange={(e) => onCommentChange(e.target.value)}
+            />
+          </div>
+          <div className="flex items-center gap-2">
+            <Checkbox
+              id="phish-block"
+              checked={blockSender}
+              onCheckedChange={(checked) => onBlockChange(checked === true)}
+            />
+            <Label htmlFor="phish-block">{t("emailDetail.blockSender")}</Label>
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose} disabled={busy}>{t("common.cancel")}</Button>
+          <Button variant="destructive" onClick={onSubmit} disabled={busy}>{t("emailDetail.reportPhishingSubmit")}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
 function SecondaryActions({ email, actions, prefs, hasInvite, onItemData, onOpenGallery, onSenderMacro }: {
   email: EmailDetail
   actions: MessageActions
@@ -1389,14 +1617,12 @@ function SecondaryActions({ email, actions, prefs, hasInvite, onItemData, onOpen
   onSenderMacro?: (action: SenderMacroAction) => void
 }) {
   const { t } = useI18n()
-  // The kind outlives the closing, so the dialog keeps its title while it animates out.
   const [raw, setRaw] = useState<{ kind: RawTextKind; open: boolean }>({ kind: "source", open: false })
   const openRaw = (kind: RawTextKind) => setRaw({ kind, open: true })
   const [phishOpen, setPhishOpen] = useState(false)
   const [phishComment, setPhishComment] = useState("")
   const [phishBlock, setPhishBlock] = useState(false)
   const [phishBusy, setPhishBusy] = useState(false)
-  const inSpamFolder = ["spam", "junk", "junk email"].includes(email.folder.toLowerCase())
   const submitPhishing = async () => {
     setPhishBusy(true)
     try {
@@ -1412,41 +1638,18 @@ function SecondaryActions({ email, actions, prefs, hasInvite, onItemData, onOpen
   }
   return (
     <div className="flex items-center gap-1">
-      <RawTextDialog
-        open={raw.open}
-        onOpenChange={(open) => setRaw((r) => ({ ...r, open }))}
-        kind={raw.kind}
-        id={email.id}
-        baseName={email.subject}
-      />
+      <RawTextDialog open={raw.open} onOpenChange={(open) => setRaw((r) => ({ ...r, open }))} kind={raw.kind} id={email.id} baseName={email.subject} />
       <FollowupMenu email={email} onFollowup={actions.handleFollowup} onBoardMove={actions.handleBoardMove} />
       <QuickStepsMenu emailId={email.id} />
-      {onSenderMacro && email.folder !== "sent" && email.folder !== "drafts" && (
-        <SenderMacroMenu onPick={onSenderMacro} />
-      )}
-      <IconAction title={t("common.markUnread")} onClick={actions.handleMarkUnread}>
-        <Mail className="h-5 w-5" />
-      </IconAction>
-      <IconAction title={t("docPreview.gallery")} onClick={onOpenGallery}>
-        <Files className="h-5 w-5" />
-      </IconAction>
+      {showDetailSenderMacro(email.folder, Boolean(onSenderMacro)) && onSenderMacro && <SenderMacroMenu onPick={onSenderMacro} />}
+      <IconAction title={t("common.markUnread")} onClick={actions.handleMarkUnread}><Mail className="h-5 w-5" /></IconAction>
+      <IconAction title={t("docPreview.gallery")} onClick={onOpenGallery}><Files className="h-5 w-5" /></IconAction>
       <FolderMenu title={t("emailDetail.moveToFolder")} icon={<FolderInput className="h-5 w-5" />} custom={[]} onPick={actions.handleMove} />
       <FolderMenu title={t("emailDetail.copyToFolder")} icon={<Copy className="h-5 w-5" />} custom={prefs.copyFolders} onPick={actions.handleCopy} />
       {prefs.archiveEnabled && (
-        <IconAction title={t("inbox.moveToOnlineArchive")} onClick={actions.handleMoveToOnlineArchive}>
-          <HardDrive className="h-5 w-5" />
-        </IconAction>
+        <IconAction title={t("inbox.moveToOnlineArchive")} onClick={actions.handleMoveToOnlineArchive}><HardDrive className="h-5 w-5" /></IconAction>
       )}
-      {(!email.irm?.protected || email.irm.isOwner || email.irm.exportAllowed) && (
-        <>
-          <IconAction title={t("emailDetail.exportEML")} onClick={actions.exportEML}>
-            <Download className="h-5 w-5" />
-          </IconAction>
-          <IconAction title={t("emailDetail.exportMSG")} onClick={actions.exportMSG}>
-            <FileDown className="h-5 w-5" />
-          </IconAction>
-        </>
-      )}
+      <ExportActions irm={email.irm} onExportEML={actions.exportEML} onExportMSG={actions.exportMSG} />
       {hasInvite && (
         <IconAction title={t("emailDetail.exportICS")} onClick={actions.exportICS}>
           <CalendarArrowDown className="h-5 w-5" />
@@ -1457,12 +1660,12 @@ function SecondaryActions({ email, actions, prefs, hasInvite, onItemData, onOpen
           <Braces className="h-5 w-5" />
         </IconAction>
       )}
-      {(!email.irm?.protected || email.irm.isOwner || email.irm.printAllowed) && (
+      {canPrintDetailMessage(email.irm) && (
         <IconAction title={t("emailDetail.print")} onClick={() => window.print()}>
           <Printer className="h-5 w-5" />
         </IconAction>
       )}
-      {(!email.irm?.protected || email.irm.isOwner || email.irm.exportAllowed) && (
+      {canExportDetailMessage(email.irm) && (
         <IconAction title={t("emailDetail.viewSource")} onClick={() => openRaw("source")}>
           <Code className="h-5 w-5" />
         </IconAction>
@@ -1470,54 +1673,25 @@ function SecondaryActions({ email, actions, prefs, hasInvite, onItemData, onOpen
       <IconAction title={t("emailDetail.viewHeaders")} onClick={() => openRaw("headers")}>
         <FileText className="h-5 w-5" />
       </IconAction>
-      {inSpamFolder ? (
-        <IconAction title={t("spam.notSpam")} onClick={actions.handleReportNotSpam}>
-          <ShieldCheck className="h-5 w-5" />
-        </IconAction>
-      ) : email.folder !== "sent" && email.folder !== "drafts" ? (
-        <>
-          <IconAction title={t("emailDetail.reportSpam")} onClick={actions.handleReportSpam}>
-            <Shield className="h-5 w-5" />
-          </IconAction>
-          <IconAction title={t("emailDetail.reportPhishing")} className="text-amber-600 dark:text-amber-400" onClick={() => setPhishOpen(true)}>
-            <ShieldAlert className="h-5 w-5" />
-          </IconAction>
-        </>
-      ) : null}
+      <SpamPhishingActions
+        folder={email.folder}
+        onNotSpam={actions.handleReportNotSpam}
+        onReportSpam={actions.handleReportSpam}
+        onOpenPhishing={() => setPhishOpen(true)}
+      />
       <IconAction title={t("common.delete")} className="text-destructive" onClick={actions.handleDelete}>
         <Trash2 className="h-5 w-5" />
       </IconAction>
-      <Dialog open={phishOpen} onOpenChange={(open) => { if (!phishBusy) setPhishOpen(open) }}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t("emailDetail.reportPhishingTitle")}</DialogTitle>
-            <DialogDescription>{t("emailDetail.reportPhishingDesc")}</DialogDescription>
-          </DialogHeader>
-          <div className="space-y-3">
-            <div className="space-y-1">
-              <Label htmlFor="phish-comment">{t("emailDetail.reportPhishingComment")}</Label>
-              <Textarea
-                id="phish-comment"
-                rows={3}
-                value={phishComment}
-                onChange={(e) => setPhishComment(e.target.value)}
-              />
-            </div>
-            <div className="flex items-center gap-2">
-              <Checkbox
-                id="phish-block"
-                checked={phishBlock}
-                onCheckedChange={(checked) => setPhishBlock(checked === true)}
-              />
-              <Label htmlFor="phish-block">{t("emailDetail.blockSender")}</Label>
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setPhishOpen(false)} disabled={phishBusy}>{t("common.cancel")}</Button>
-            <Button variant="destructive" onClick={submitPhishing} disabled={phishBusy}>{t("emailDetail.reportPhishingSubmit")}</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <PhishingReportDialog
+        open={phishOpen}
+        busy={phishBusy}
+        comment={phishComment}
+        blockSender={phishBlock}
+        onCommentChange={setPhishComment}
+        onBlockChange={setPhishBlock}
+        onClose={() => setPhishOpen(false)}
+        onSubmit={() => void submitPhishing()}
+      />
     </div>
   )
 }
@@ -1802,16 +1976,18 @@ function MailAuthBadge({ auth }: { auth?: MailAuth }) {
 }
 
 // LabelBar lists the message's category labels and adds one inline.
+function hasRetentionBarInfo(email: EmailDetail, policy: RetentionPolicyResponse | null, visibleTagCount: number): boolean {
+  return Boolean(email.retentionDate || email.archiveDate || email.policyTag || policy?.hold || visibleTagCount > 0)
+}
+
 function RetentionBar({ email, policy, onSet }: {
   email: EmailDetail
   policy: RetentionPolicyResponse | null
   onSet: (policyTag?: string | null, archiveTag?: string | null, clear?: boolean) => Promise<void>
 }) {
   const { t } = useI18n()
-  const tags = policy?.tags ?? []
-  const personalRetentionTags = tags.filter((tag) => tag.isVisible && tag.action !== "MoveToArchive")
-  const hasInfo = Boolean(email.retentionDate || email.archiveDate || email.policyTag || policy?.hold || personalRetentionTags.length > 0)
-  if (!hasInfo) return null
+  const personalRetentionTags = (policy?.tags ?? []).filter((tag) => tag.isVisible && tag.action !== "MoveToArchive")
+  if (!hasRetentionBarInfo(email, policy, personalRetentionTags.length)) return null
   return (
     <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
       {policy?.hold && (
@@ -2255,33 +2431,40 @@ function ReceiptPrompt({ email, onAnswered }: { email: EmailDetail; onAnswered: 
   return <ReadReceiptBanner id={email.id} onAnswered={onAnswered} />
 }
 
+function hasPrivacySummary(privacy: EmailDetail["privacy"]): privacy is NonNullable<EmailDetail["privacy"]> {
+  return Boolean(privacy && (privacy.blockedTrackers || privacy.strippedParams || privacy.proxiedImages))
+}
+
+function PrivacySummaryBadges({ privacy }: { privacy: NonNullable<EmailDetail["privacy"]> }) {
+  const { t } = useI18n()
+  return (
+    <div className="flex flex-wrap items-center gap-2 min-w-0">
+      <ShieldCheck className="h-4 w-4 shrink-0" />
+      {privacy.blockedTrackers > 0 && (
+        <span>{t("emailDetail.privacyBlockedTrackers", { count: String(privacy.blockedTrackers) })}</span>
+      )}
+      {privacy.strippedParams > 0 && (
+        <span className="text-xs opacity-90">{t("emailDetail.privacyStrippedParams", { count: String(privacy.strippedParams) })}</span>
+      )}
+      {privacy.proxiedImages > 0 && privacy.proxyActive && (
+        <Badge variant="outline" className="border-emerald-500 text-emerald-700 dark:text-emerald-300">
+          {t("emailDetail.privacyProxiedImages", { count: String(privacy.proxiedImages) })}
+        </Badge>
+      )}
+    </div>
+  )
+}
+
 function PrivacyProtectionBanner({ email }: { email: EmailDetail }) {
   const { t } = useI18n()
   const [expanded, setExpanded] = useState(false)
   const privacy = email.privacy
-  if (!privacy || (!privacy.blockedTrackers && !privacy.strippedParams && !privacy.proxiedImages)) {
-    return null
-  }
+  if (!hasPrivacySummary(privacy)) return null
   const domains = privacy.blockedDomains ?? []
   return (
     <div className="mb-3 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-100">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <ShieldCheck className="h-4 w-4 shrink-0" />
-          {privacy.blockedTrackers > 0 && (
-            <span>{t("emailDetail.privacyBlockedTrackers", { count: String(privacy.blockedTrackers) })}</span>
-          )}
-          {privacy.strippedParams > 0 && (
-            <span className="text-xs opacity-90">
-              {t("emailDetail.privacyStrippedParams", { count: String(privacy.strippedParams) })}
-            </span>
-          )}
-          {privacy.proxiedImages > 0 && privacy.proxyActive && (
-            <Badge variant="outline" className="border-emerald-500 text-emerald-700 dark:text-emerald-300">
-              {t("emailDetail.privacyProxiedImages", { count: String(privacy.proxiedImages) })}
-            </Badge>
-          )}
-        </div>
+        <PrivacySummaryBadges privacy={privacy} />
         {domains.length > 0 && (
           <Button variant="ghost" size="sm" onClick={() => setExpanded((prev) => !prev)}>
             {expanded ? t("emailDetail.privacyHideDetails") : t("emailDetail.privacyShowDetails")}
@@ -2296,6 +2479,14 @@ function PrivacyProtectionBanner({ email }: { email: EmailDetail }) {
       )}
     </div>
   )
+}
+
+function unsubscribeBannerKey(status: string, method?: string): string {
+  if (status === "unsubscribed") return "emailDetail.unsubscribeBannerDone"
+  if (status === "failed") return "emailDetail.unsubscribeBannerFailed"
+  if (method === "one_click") return "emailDetail.unsubscribeBannerOneClick"
+  if (method === "mailto") return "emailDetail.unsubscribeBannerMailto"
+  return "emailDetail.unsubscribeBannerLink"
 }
 
 function UnsubscribeBanner({
@@ -2315,15 +2506,7 @@ function UnsubscribeBanner({
   if (!unsub) return null
 
   const label = unsub.listName || email.from || unsub.senderEmail || ""
-  const bannerKey = unsub.status === "unsubscribed"
-    ? "emailDetail.unsubscribeBannerDone"
-    : unsub.status === "failed"
-      ? "emailDetail.unsubscribeBannerFailed"
-      : unsub.method === "one_click"
-        ? "emailDetail.unsubscribeBannerOneClick"
-        : unsub.method === "mailto"
-          ? "emailDetail.unsubscribeBannerMailto"
-          : "emailDetail.unsubscribeBannerLink"
+  const bannerKey = unsubscribeBannerKey(unsub.status, unsub.method)
 
   const confirm = async () => {
     setBusy(true)

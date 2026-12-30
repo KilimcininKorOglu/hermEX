@@ -44,6 +44,280 @@ function notifyMailChanged(): void {
   window.dispatchEvent(new Event("hermex:mail-changed"))
 }
 
+function RSSFeedList({
+  feeds,
+  enabled,
+  refreshingId,
+  onOpenFolder,
+  onRefresh,
+  onEdit,
+  onDelete,
+}: {
+  feeds: RSSFeed[]
+  enabled: boolean
+  refreshingId: number | null
+  onOpenFolder: (folderId: string) => void
+  onRefresh: (feed: RSSFeed) => void
+  onEdit: (feed: RSSFeed) => void
+  onDelete: (feed: RSSFeed) => void
+}) {
+  const { t } = useI18n()
+  return (
+    <div className="rounded-lg border bg-card divide-y">
+      {feeds.map((feed) => (
+        <div
+          key={feed.id}
+          role="button"
+          tabIndex={0}
+          onClick={() => onOpenFolder(feed.folderId)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault()
+              onOpenFolder(feed.folderId)
+            }
+          }}
+          className="flex flex-wrap items-center gap-4 p-4 cursor-pointer transition-colors hover:bg-accent/50"
+        >
+          <div className="flex min-w-0 flex-1 items-start gap-3">
+            <Rss className="mt-0.5 h-5 w-5 shrink-0 text-muted-foreground" />
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-medium truncate">{feed.name}</span>
+                {feed.unreadCount > 0 && <Badge variant="secondary">{feed.unreadCount}</Badge>}
+                {feed.lastStatus === "error" && (
+                  <Badge variant="destructive" className="gap-1" title={feed.lastError || t("rss.statusError")}>
+                    <AlertCircle className="h-3 w-3" />
+                    {t("rss.statusError")}
+                  </Badge>
+                )}
+              </div>
+              <div className="text-xs text-muted-foreground truncate">{feed.url}</div>
+              {feed.lastStatus === "error" && feed.lastError && (
+                <div className="text-xs text-destructive truncate">{feed.lastError}</div>
+              )}
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-1" onClick={(e) => e.stopPropagation()}>
+            <Button variant="ghost" size="sm" aria-label={t("rss.openFolder")} onClick={() => onOpenFolder(feed.folderId)}>
+              <FolderOpen className="mr-1.5 h-4 w-4" />
+              {t("rss.openFolder")}
+            </Button>
+            <Button variant="ghost" size="icon" className="h-8 w-8" aria-label={t("rss.refreshFeed")} title={t("rss.refreshFeed")} disabled={!enabled || refreshingId === feed.id} onClick={() => onRefresh(feed)}>
+              <RefreshCw className={`h-4 w-4 ${refreshingId === feed.id ? "animate-spin" : ""}`} />
+            </Button>
+            <Button variant="ghost" size="icon" className="h-8 w-8" aria-label={t("rss.editFeed")} title={t("rss.editFeed")} onClick={() => onEdit(feed)}>
+              <Pencil className="h-4 w-4" />
+            </Button>
+            <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive hover:text-destructive" aria-label={t("rss.deleteFeed")} title={t("rss.deleteFeed")} onClick={() => onDelete(feed)}>
+              <Trash2 className="h-4 w-4" />
+            </Button>
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function RSSFeedDialogs({
+  editTarget,
+  editName,
+  setEditName,
+  editMinutes,
+  setEditMinutes,
+  minMinutes,
+  savingEdit,
+  onCloseEdit,
+  onSaveEdit,
+  deleteTarget,
+  deleting,
+  onCloseDelete,
+  onConfirmDelete,
+}: {
+  editTarget: RSSFeed | null
+  editName: string
+  setEditName: (v: string) => void
+  editMinutes: string
+  setEditMinutes: (v: string) => void
+  minMinutes: number
+  savingEdit: boolean
+  onCloseEdit: () => void
+  onSaveEdit: () => void
+  deleteTarget: RSSFeed | null
+  deleting: boolean
+  onCloseDelete: () => void
+  onConfirmDelete: () => void
+}) {
+  const { t } = useI18n()
+  return (
+    <>
+      <Dialog open={editTarget !== null} onOpenChange={(open) => { if (!open) onCloseEdit() }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t("rss.editDialogTitle")}</DialogTitle>
+            <DialogDescription>{editTarget?.url ?? ""}</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-2">
+            <div className="space-y-1.5">
+              <label htmlFor="rss-edit-name" className="text-sm font-medium">{t("rss.nameLabel")}</label>
+              <Input id="rss-edit-name" value={editName} onChange={(e) => setEditName(e.target.value)} />
+            </div>
+            <div className="space-y-1.5">
+              <label htmlFor="rss-edit-interval" className="text-sm font-medium">{t("rss.intervalMinutesLabel")}</label>
+              <Input id="rss-edit-interval" type="number" min={minMinutes} max={1440} value={editMinutes} onChange={(e) => setEditMinutes(e.target.value)} />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={onCloseEdit} disabled={savingEdit}>{t("common.cancel")}</Button>
+            <Button onClick={onSaveEdit} disabled={savingEdit}>{t("common.save")}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={deleteTarget !== null} onOpenChange={(open) => { if (!open) onCloseDelete() }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t("rss.deleteDialogTitle")}</DialogTitle>
+            <DialogDescription>{t("rss.deleteDialogDescription", { name: deleteTarget?.name ?? "" })}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={onCloseDelete} disabled={deleting}>{t("common.cancel")}</Button>
+            <Button variant="destructive" onClick={onConfirmDelete} disabled={deleting}>{t("rss.deleteFeed")}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  )
+}
+
+function RSSAddFeedForm({
+  enabled,
+  urlInputRef,
+  feedUrl,
+  feedName,
+  formError,
+  adding,
+  onUrlChange,
+  onNameChange,
+  onSubmit,
+}: {
+  enabled: boolean
+  urlInputRef: React.RefObject<HTMLInputElement | null>
+  feedUrl: string
+  feedName: string
+  formError: string
+  adding: boolean
+  onUrlChange: (v: string) => void
+  onNameChange: (v: string) => void
+  onSubmit: (e: React.FormEvent) => void
+}) {
+  const { t } = useI18n()
+  if (!enabled) return null
+  return (
+    <form onSubmit={onSubmit} className="grid grid-cols-1 gap-3 md:grid-cols-[1fr_240px_auto] md:items-end">
+      <div className="space-y-1.5">
+        <label htmlFor="rss-url" className="text-sm font-medium">
+          {t("rss.urlLabel")}
+        </label>
+        <Input
+          ref={urlInputRef}
+          id="rss-url"
+          type="url"
+          value={feedUrl}
+          onChange={(e) => onUrlChange(e.target.value)}
+          placeholder={t("rss.urlPlaceholder")}
+          disabled={adding}
+          aria-invalid={formError !== ""}
+        />
+      </div>
+      <div className="space-y-1.5">
+        <label htmlFor="rss-name" className="text-sm font-medium">
+          {t("rss.nameLabel")}
+        </label>
+        <Input
+          id="rss-name"
+          value={feedName}
+          onChange={(e) => onNameChange(e.target.value)}
+          placeholder={t("rss.namePlaceholder")}
+          disabled={adding}
+        />
+      </div>
+      <Button type="submit" disabled={adding}>
+        <Plus className="mr-2 h-4 w-4" />
+        {adding ? t("rss.adding") : t("rss.addFeed")}
+      </Button>
+      {formError && (
+        <p className="text-sm text-destructive md:col-span-3" role="alert">
+          {formError}
+        </p>
+      )}
+    </form>
+  )
+}
+
+function RSSFeedsContent({
+  loading,
+  feeds,
+  enabled,
+  refreshingId,
+  onFocusUrl,
+  onOpenFolder,
+  onRefresh,
+  onEdit,
+  onDelete,
+}: {
+  loading: boolean
+  feeds: RSSFeed[]
+  enabled: boolean
+  refreshingId: number | null
+  onFocusUrl: () => void
+  onOpenFolder: (folderId: string) => void
+  onRefresh: (feed: RSSFeed) => void
+  onEdit: (feed: RSSFeed) => void
+  onDelete: (feed: RSSFeed) => void
+}) {
+  const { t } = useI18n()
+  if (loading) {
+    return (
+      <div className="rounded-lg border bg-card divide-y">
+        {[1, 2, 3].map((row) => (
+          <div key={row} className="flex items-center justify-between gap-4 p-4">
+            <div className="flex-1 space-y-2">
+              <Skeleton className="h-4 w-48" />
+              <Skeleton className="h-3 w-80 max-w-full" />
+            </div>
+            <Skeleton className="h-8 w-24" />
+          </div>
+        ))}
+      </div>
+    )
+  }
+  if (feeds.length === 0) {
+    return (
+      <div className="flex flex-col items-center justify-center rounded-lg border bg-card px-6 py-16 text-center">
+        <Rss className="h-9 w-9 text-muted-foreground" />
+        <h2 className="mt-4 text-base font-semibold">{t("rss.emptyTitle")}</h2>
+        <p className="mt-1 text-sm text-muted-foreground">{t("rss.emptyDescription")}</p>
+        {enabled && (
+          <Button variant="outline" size="sm" className="mt-4" onClick={onFocusUrl}>
+            {t("rss.addFirstFeed")}
+          </Button>
+        )}
+      </div>
+    )
+  }
+  return (
+    <RSSFeedList
+      feeds={feeds}
+      enabled={enabled}
+      refreshingId={refreshingId}
+      onOpenFolder={onOpenFolder}
+      onRefresh={onRefresh}
+      onEdit={onEdit}
+      onDelete={onDelete}
+    />
+  )
+}
+
 export function RSSFeedsPage() {
   const navigate = useNavigate()
   const { t } = useI18n()
@@ -227,222 +501,48 @@ export function RSSFeedsPage() {
         </div>
       )}
 
-      {settings.enabled && (
-        <form onSubmit={(e) => void handleAdd(e)} className="grid grid-cols-1 gap-3 md:grid-cols-[1fr_240px_auto] md:items-end">
-          <div className="space-y-1.5">
-            <label htmlFor="rss-url" className="text-sm font-medium">
-              {t("rss.urlLabel")}
-            </label>
-            <Input
-              ref={urlInputRef}
-              id="rss-url"
-              type="url"
-              value={feedUrl}
-              onChange={(e) => {
-                setFeedUrl(e.target.value)
-                if (formError) setFormError("")
-              }}
-              placeholder={t("rss.urlPlaceholder")}
-              disabled={adding}
-              aria-invalid={formError !== ""}
-            />
-          </div>
-          <div className="space-y-1.5">
-            <label htmlFor="rss-name" className="text-sm font-medium">
-              {t("rss.nameLabel")}
-            </label>
-            <Input
-              id="rss-name"
-              value={feedName}
-              onChange={(e) => setFeedName(e.target.value)}
-              placeholder={t("rss.namePlaceholder")}
-              disabled={adding}
-            />
-          </div>
-          <Button type="submit" disabled={adding}>
-            <Plus className="mr-2 h-4 w-4" />
-            {adding ? t("rss.adding") : t("rss.addFeed")}
-          </Button>
-          {formError && (
-            <p className="text-sm text-destructive md:col-span-3" role="alert">
-              {formError}
-            </p>
-          )}
-        </form>
-      )}
+      <RSSAddFeedForm
+        enabled={settings.enabled}
+        urlInputRef={urlInputRef}
+        feedUrl={feedUrl}
+        feedName={feedName}
+        formError={formError}
+        adding={adding}
+        onUrlChange={(val) => {
+          setFeedUrl(val)
+          if (formError) setFormError("")
+        }}
+        onNameChange={setFeedName}
+        onSubmit={(e) => void handleAdd(e)}
+      />
 
-      {loading ? (
-        <div className="rounded-lg border bg-card divide-y">
-          {[1, 2, 3].map((row) => (
-            <div key={row} className="flex items-center justify-between gap-4 p-4">
-              <div className="flex-1 space-y-2">
-                <Skeleton className="h-4 w-48" />
-                <Skeleton className="h-3 w-80 max-w-full" />
-              </div>
-              <Skeleton className="h-8 w-24" />
-            </div>
-          ))}
-        </div>
-      ) : feeds.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-lg border bg-card px-6 py-16 text-center">
-          <Rss className="h-9 w-9 text-muted-foreground" />
-          <h2 className="mt-4 text-base font-semibold">{t("rss.emptyTitle")}</h2>
-          <p className="mt-1 text-sm text-muted-foreground">{t("rss.emptyDescription")}</p>
-          {settings.enabled && (
-            <Button
-              variant="outline"
-              size="sm"
-              className="mt-4"
-              onClick={() => urlInputRef.current?.focus()}
-            >
-              {t("rss.addFirstFeed")}
-            </Button>
-          )}
-        </div>
-      ) : (
-        <div className="rounded-lg border bg-card divide-y">
-          {feeds.map((feed) => (
-            <div
-              key={feed.id}
-              role="button"
-              tabIndex={0}
-              onClick={() => navigate(`/folder/${encodeURIComponent(feed.folderId)}`)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault()
-                  navigate(`/folder/${encodeURIComponent(feed.folderId)}`)
-                }
-              }}
-              className="flex flex-wrap items-center gap-4 p-4 cursor-pointer transition-colors hover:bg-accent/50"
-            >
-              <div className="flex min-w-0 flex-1 items-start gap-3">
-                <Rss className="mt-0.5 h-5 w-5 shrink-0 text-muted-foreground" />
-                <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-medium truncate">{feed.name}</span>
-                    {feed.unreadCount > 0 && (
-                      <Badge variant="secondary">{feed.unreadCount}</Badge>
-                    )}
-                    {feed.lastStatus === "error" && (
-                      <Badge variant="destructive" className="gap-1" title={feed.lastError || t("rss.statusError")}>
-                        <AlertCircle className="h-3 w-3" />
-                        {t("rss.statusError")}
-                      </Badge>
-                    )}
-                  </div>
-                  <div className="text-xs text-muted-foreground truncate">{feed.url}</div>
-                  {feed.lastStatus === "error" && feed.lastError && (
-                    <div className="text-xs text-destructive truncate">{feed.lastError}</div>
-                  )}
-                </div>
-              </div>
-              <div className="flex shrink-0 items-center gap-1" onClick={(e) => e.stopPropagation()}>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  aria-label={t("rss.openFolder")}
-                  onClick={() => navigate(`/folder/${encodeURIComponent(feed.folderId)}`)}
-                >
-                  <FolderOpen className="mr-1.5 h-4 w-4" />
-                  {t("rss.openFolder")}
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-8 w-8"
-                  aria-label={t("rss.refreshFeed")}
-                  title={t("rss.refreshFeed")}
-                  disabled={!settings.enabled || refreshingId === feed.id}
-                  onClick={() => void handleRefreshOne(feed)}
-                >
-                  <RefreshCw className={`h-4 w-4 ${refreshingId === feed.id ? "animate-spin" : ""}`} />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-8 w-8"
-                  aria-label={t("rss.editFeed")}
-                  title={t("rss.editFeed")}
-                  onClick={() => openEdit(feed)}
-                >
-                  <Pencil className="h-4 w-4" />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-8 w-8 text-destructive hover:text-destructive"
-                  aria-label={t("rss.deleteFeed")}
-                  title={t("rss.deleteFeed")}
-                  onClick={() => setDeleteTarget(feed)}
-                >
-                  <Trash2 className="h-4 w-4" />
-                </Button>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
+      <RSSFeedsContent
+        loading={loading}
+        feeds={feeds}
+        enabled={settings.enabled}
+        refreshingId={refreshingId}
+        onFocusUrl={() => urlInputRef.current?.focus()}
+        onOpenFolder={(folderId) => navigate(`/folder/${encodeURIComponent(folderId)}`)}
+        onRefresh={(feed) => void handleRefreshOne(feed)}
+        onEdit={openEdit}
+        onDelete={setDeleteTarget}
+      />
 
-      <Dialog open={editTarget !== null} onOpenChange={(open) => { if (!open) setEditTarget(null) }}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t("rss.editDialogTitle")}</DialogTitle>
-            <DialogDescription>{editTarget?.url ?? ""}</DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4 py-2">
-            <div className="space-y-1.5">
-              <label htmlFor="rss-edit-name" className="text-sm font-medium">
-                {t("rss.nameLabel")}
-              </label>
-              <Input
-                id="rss-edit-name"
-                value={editName}
-                onChange={(e) => setEditName(e.target.value)}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label htmlFor="rss-edit-interval" className="text-sm font-medium">
-                {t("rss.intervalMinutesLabel")}
-              </label>
-              <Input
-                id="rss-edit-interval"
-                type="number"
-                min={minMinutes}
-                max={1440}
-                value={editMinutes}
-                onChange={(e) => setEditMinutes(e.target.value)}
-              />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setEditTarget(null)} disabled={savingEdit}>
-              {t("common.cancel")}
-            </Button>
-            <Button onClick={() => void handleSaveEdit()} disabled={savingEdit}>
-              {t("common.save")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={deleteTarget !== null} onOpenChange={(open) => { if (!open) setDeleteTarget(null) }}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t("rss.deleteDialogTitle")}</DialogTitle>
-            <DialogDescription>
-              {t("rss.deleteDialogDescription", { name: deleteTarget?.name ?? "" })}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setDeleteTarget(null)} disabled={deleting}>
-              {t("common.cancel")}
-            </Button>
-            <Button variant="destructive" onClick={() => void handleConfirmDelete()} disabled={deleting}>
-              {t("rss.deleteFeed")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <RSSFeedDialogs
+        editTarget={editTarget}
+        editName={editName}
+        setEditName={setEditName}
+        editMinutes={editMinutes}
+        setEditMinutes={setEditMinutes}
+        minMinutes={minMinutes}
+        savingEdit={savingEdit}
+        onCloseEdit={() => setEditTarget(null)}
+        onSaveEdit={() => void handleSaveEdit()}
+        deleteTarget={deleteTarget}
+        deleting={deleting}
+        onCloseDelete={() => setDeleteTarget(null)}
+        onConfirmDelete={() => void handleConfirmDelete()}
+      />
     </div>
   )
 }

@@ -22,7 +22,7 @@ function formatBytesMB(bytes: number): string {
   return mb >= 1 ? `${mb.toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`
 }
 
-export function normalizeTipRecipients(recipients: string[]): string[] {
+function normalizeTipRecipients(recipients: string[]): string[] {
   const seen = new Set<string>()
   const out: string[] = []
   for (const raw of recipients) {
@@ -67,18 +67,13 @@ export function useMailTips(sendingAs: string, recipients: string[]): {
   return { items, signature }
 }
 
-function buildItemTips(
+function pushDeliveryAndSizeTips(
+  out: RenderedMailTip[],
   item: MailTipItem,
   attachmentBytes: number,
   t: (key: string, params?: Record<string, string>) => string,
-): RenderedMailTip[] {
-  const out: RenderedMailTip[] = []
+) {
   const addr = item.email_address
-
-  if (item.invalid_recipient) {
-    out.push({ key: `${addr}:invalid`, severity: "error", address: addr, text: t("compose.mailTips.invalidRecipient", { address: addr }) })
-    return out
-  }
   if (item.delivery_restricted) {
     out.push({ key: `${addr}:restricted`, severity: "error", address: addr, text: t("compose.mailTips.deliveryRestricted", { address: addr }) })
   }
@@ -96,43 +91,46 @@ function buildItemTips(
       }),
     })
   }
+}
+
+function pushContextAndGroupTips(
+  out: RenderedMailTip[],
+  item: MailTipItem,
+  t: (key: string, params?: Record<string, string>) => string,
+) {
+  const addr = item.email_address
   if (item.out_of_office?.message) {
-    out.push({
-      key: `${addr}:oof`,
-      severity: "info",
-      address: addr,
-      text: t("compose.mailTips.outOfOffice", { address: addr }),
-      detail: item.out_of_office.message,
-    })
+    out.push({ key: `${addr}:oof`, severity: "info", address: addr, text: t("compose.mailTips.outOfOffice", { address: addr }), detail: item.out_of_office.message })
   }
   if (item.is_moderated) {
     out.push({ key: `${addr}:mod`, severity: "warning", address: addr, text: t("compose.mailTips.moderated", { address: addr }) })
   }
   if (item.custom_mail_tip) {
-    out.push({
-      key: `${addr}:custom`,
-      severity: "info",
-      address: addr,
-      text: t("compose.mailTips.customTip", { address: addr }),
-      detail: item.custom_mail_tip,
-    })
+    out.push({ key: `${addr}:custom`, severity: "info", address: addr, text: t("compose.mailTips.customTip", { address: addr }), detail: item.custom_mail_tip })
   }
-  if ((item.total_member_count ?? 0) > 1) {
-    out.push({
-      key: `${addr}:members`,
-      severity: "info",
-      address: addr,
-      text: t("compose.mailTips.memberCount", { address: addr, count: String(item.total_member_count ?? 0) }),
-    })
+  const totalMembers = item.total_member_count ?? 0
+  if (totalMembers > 1) {
+    out.push({ key: `${addr}:members`, severity: "info", address: addr, text: t("compose.mailTips.memberCount", { address: addr, count: String(totalMembers) }) })
   }
-  if ((item.external_member_count ?? 0) > 0 && item.scope === 2) {
-    out.push({
-      key: `${addr}:extmembers`,
-      severity: "warning",
-      address: addr,
-      text: t("compose.mailTips.externalMemberCount", { address: addr, count: String(item.external_member_count ?? 0) }),
-    })
+  const extMembers = item.external_member_count ?? 0
+  if (extMembers > 0 && item.scope === 2) {
+    out.push({ key: `${addr}:extmembers`, severity: "warning", address: addr, text: t("compose.mailTips.externalMemberCount", { address: addr, count: String(extMembers) }) })
   }
+}
+
+function buildItemTips(
+  item: MailTipItem,
+  attachmentBytes: number,
+  t: (key: string, params?: Record<string, string>) => string,
+): RenderedMailTip[] {
+  const out: RenderedMailTip[] = []
+  const addr = item.email_address
+  if (item.invalid_recipient) {
+    out.push({ key: `${addr}:invalid`, severity: "error", address: addr, text: t("compose.mailTips.invalidRecipient", { address: addr }) })
+    return out
+  }
+  pushDeliveryAndSizeTips(out, item, attachmentBytes, t)
+  pushContextAndGroupTips(out, item, t)
   return out
 }
 

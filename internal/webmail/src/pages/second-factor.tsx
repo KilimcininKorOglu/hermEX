@@ -10,6 +10,16 @@ import api from "@/utils/api"
 
 // SecondFactorPage prompts for a hardware security key / passkey, TOTP code, or
 // recovery code after password authentication succeeds.
+function secondFactorSubtitleKey(hasWebAuthn: boolean, hasTOTP: boolean): string {
+  if (hasWebAuthn && !hasTOTP) return "secondFactor.subtitlePasskey"
+  return hasWebAuthn ? "secondFactor.subtitleBoth" : "secondFactor.subtitle"
+}
+
+function secondFactorState(verifying: boolean, refused: boolean): "pending" | "refused" | undefined {
+  if (verifying) return "pending"
+  return refused ? "refused" : undefined
+}
+
 export function SecondFactorPage() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
@@ -63,46 +73,22 @@ export function SecondFactorPage() {
     navigate(withNextParam("/login", nextTarget), { replace: true })
   }
 
-  const subtitle = hasWebAuthn && !hasTOTP
-    ? t("secondFactor.subtitlePasskey")
-    : hasWebAuthn
-      ? t("secondFactor.subtitleBoth")
-      : t("secondFactor.subtitle")
-
   return (
-    <SignInBadge branding={branding} state={verifying ? "pending" : refused ? "refused" : undefined}>
+    <SignInBadge branding={branding} state={secondFactorState(verifying, refused)}>
       <form onSubmit={submit} className="badge-form">
         <div>
           <h2 className="badge-title">{t("secondFactor.title")}</h2>
-          <p className="badge-note">{subtitle}</p>
+          <p className="badge-note">{t(secondFactorSubtitleKey(hasWebAuthn, hasTOTP))}</p>
         </div>
-        {refused && (
-          <p className="badge-error" role="alert">
-            {t("secondFactor.invalid")}
-          </p>
-        )}
+        {refused && <p className="badge-error" role="alert">{t("secondFactor.invalid")}</p>}
         {hasWebAuthn && (
-          <button
-            type="button"
-            onClick={() => void verifyPasskey()}
-            className="badge-submit"
-            disabled={verifying}
-          >
+          <button type="button" onClick={() => void verifyPasskey()} className="badge-submit" disabled={verifying}>
             {t("secondFactor.verifyPasskey")}
           </button>
         )}
         <label className="badge-field" htmlFor="sf-code">
           {hasTOTP ? t("secondFactor.codeLabel") : t("secondFactor.recoveryLabel")}
-          <input
-            id="sf-code"
-            className="badge-code"
-            inputMode="text"
-            autoComplete="one-time-code"
-            autoFocus={!hasWebAuthn}
-            value={code}
-            onChange={(e) => setCode(e.target.value)}
-            required
-          />
+          <input id="sf-code" className="badge-code" inputMode="text" autoComplete="one-time-code" autoFocus={!hasWebAuthn} value={code} onChange={(e) => setCode(e.target.value)} required />
         </label>
         <p className="badge-note">{t("secondFactor.recoveryHint")}</p>
         <button type="submit" className={hasWebAuthn ? "badge-link" : "badge-submit"} disabled={verifying}>

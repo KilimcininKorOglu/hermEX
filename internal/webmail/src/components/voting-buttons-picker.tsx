@@ -39,6 +39,20 @@ function presetDefaultOptions(t: (key: string) => string, key: string, fallback:
   }
 }
 
+const DEFAULT_VOTING_PRESETS = [
+  { key: "approve_reject", options: ["Approve", "Reject"] },
+  { key: "yes_no", options: ["Yes", "No"] },
+  { key: "yes_no_maybe", options: ["Yes", "No", "Maybe"] },
+]
+
+function resolveVotingPolicyDefaults(policy: VotingPolicy | null) {
+  return {
+    presets: policy?.presets ?? DEFAULT_VOTING_PRESETS,
+    allowCustom: policy ? policy.allowCustomOptions : true,
+    maxOptions: policy?.maxOptions ?? 10,
+  }
+}
+
 export function VotingButtonsPicker({
   options,
   onChangeOptions,
@@ -51,32 +65,17 @@ export function VotingButtonsPicker({
 
   useEffect(() => {
     let active = true
-    api
-      .getVotingPolicy()
-      .then((res) => {
-        if (active) setPolicy(res)
-      })
-      .catch(() => {
-        if (active) setPolicy(null)
-      })
-    return () => {
-      active = false
-    }
+    api.getVotingPolicy()
+      .then((res) => { if (active) setPolicy(res) })
+      .catch(() => { if (active) setPolicy(null) })
+    return () => { active = false }
   }, [])
 
   if (policy && !policy.enabled) {
-    return (
-      <p className="text-xs text-muted-foreground">{t("voting.disabledByPolicy")}</p>
-    )
+    return <p className="text-xs text-muted-foreground">{t("voting.disabledByPolicy")}</p>
   }
 
-  const presets = policy?.presets ?? [
-    { key: "approve_reject", options: ["Approve", "Reject"] },
-    { key: "yes_no", options: ["Yes", "No"] },
-    { key: "yes_no_maybe", options: ["Yes", "No", "Maybe"] },
-  ]
-  const allowCustom = policy ? policy.allowCustomOptions : true
-  const maxOptions = policy?.maxOptions ?? 10
+  const { presets, allowCustom, maxOptions } = resolveVotingPolicyDefaults(policy)
 
   const applyCustom = (val: string) => {
     setCustomText(val)

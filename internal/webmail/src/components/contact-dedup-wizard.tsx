@@ -223,6 +223,63 @@ function HistoryTab({
   )
 }
 
+function DuplicatesTab({
+  clusters,
+  crossFolder,
+  canCrossFolder,
+  readOnly,
+  busy,
+  t,
+  onCrossFolderChange,
+  onRescan,
+  onBatchMerge,
+  onMergeCluster,
+}: {
+  clusters: ContactDuplicateCluster[]
+  crossFolder: boolean
+  canCrossFolder: boolean
+  readOnly: boolean
+  busy: boolean
+  t: TFunc
+  onCrossFolderChange: (checked: boolean) => void
+  onRescan: () => void
+  onBatchMerge: () => void
+  onMergeCluster: (cluster: ContactDuplicateCluster, primaryId: number, overrides: Record<string, string>) => void
+}) {
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Switch
+            id="dedup-cross-folder"
+            checked={crossFolder}
+            disabled={!canCrossFolder || busy}
+            onCheckedChange={onCrossFolderChange}
+          />
+          <Label htmlFor="dedup-cross-folder" className="text-xs">
+            {t("contacts.dedupCrossFolder")}
+          </Label>
+        </div>
+        <div className="flex gap-2">
+          <Button variant="outline" size="sm" disabled={busy} onClick={onRescan}>
+            {t("contacts.dedupRescan")}
+          </Button>
+          <Button size="sm" disabled={readOnly || busy || clusters.length === 0} onClick={onBatchMerge}>
+            {t("contacts.dedupBatchMergeBtn")}
+          </Button>
+        </div>
+      </div>
+      {clusters.length === 0 ? (
+        <p className="py-6 text-center text-sm text-muted-foreground">{t("contacts.dedupNoDuplicates")}</p>
+      ) : (
+        clusters.map((cl) => (
+          <ClusterCard key={cl.cluster_id} cluster={cl} readOnly={readOnly} busy={busy} t={t} onMerge={onMergeCluster} />
+        ))
+      )}
+    </div>
+  )
+}
+
 export function ContactDedupWizard({
   open,
   owner,
@@ -383,47 +440,18 @@ export function ContactDedupWizard({
         </div>
 
         {tab === "duplicates" && (
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Switch
-                  id="dedup-cross-folder"
-                  checked={crossFolder}
-                  disabled={!canCrossFolder || busy}
-                  onCheckedChange={setCrossFolder}
-                />
-                <Label htmlFor="dedup-cross-folder" className="text-xs">
-                  {t("contacts.dedupCrossFolder")}
-                </Label>
-              </div>
-              <div className="flex gap-2">
-                <Button variant="outline" size="sm" disabled={busy} onClick={() => void runScan()}>
-                  {t("contacts.dedupRescan")}
-                </Button>
-                <Button
-                  size="sm"
-                  disabled={readOnly || busy || clusters.length === 0}
-                  onClick={() => void handleBatchMerge()}
-                >
-                  {t("contacts.dedupBatchMergeBtn")}
-                </Button>
-              </div>
-            </div>
-            {clusters.length === 0 ? (
-              <p className="py-6 text-center text-sm text-muted-foreground">{t("contacts.dedupNoDuplicates")}</p>
-            ) : (
-              clusters.map((cl) => (
-                <ClusterCard
-                  key={cl.cluster_id}
-                  cluster={cl}
-                  readOnly={readOnly}
-                  busy={busy}
-                  t={t}
-                  onMerge={(c, pid, ov) => void handleMergeCluster(c, pid, ov)}
-                />
-              ))
-            )}
-          </div>
+          <DuplicatesTab
+            clusters={clusters}
+            crossFolder={crossFolder}
+            canCrossFolder={canCrossFolder}
+            readOnly={readOnly}
+            busy={busy}
+            t={t}
+            onCrossFolderChange={setCrossFolder}
+            onRescan={() => void runScan()}
+            onBatchMerge={() => void handleBatchMerge()}
+            onMergeCluster={(c, pid, ov) => void handleMergeCluster(c, pid, ov)}
+          />
         )}
 
         {tab === "enrich" && (
@@ -440,13 +468,7 @@ export function ContactDedupWizard({
         )}
 
         {tab === "history" && (
-          <HistoryTab
-            history={history}
-            readOnly={readOnly}
-            busy={busy}
-            t={t}
-            onUndo={(id) => void handleUndo(id)}
-          />
+          <HistoryTab history={history} readOnly={readOnly} busy={busy} t={t} onUndo={(id) => void handleUndo(id)} />
         )}
       </DialogContent>
     </Dialog>

@@ -17,6 +17,56 @@ interface SeriesConflictPanelProps {
   onExcludeDates: (dates: string[]) => void
 }
 
+function seriesConflictEndISO(end: string, allDay: boolean, timezone: string): string | undefined {
+  if (!end) return undefined
+  return (allDay ? end.slice(0, 10) : zonedInputToISOInZone(end, timezone)) || undefined
+}
+
+function summarizeSeriesConflicts(results: SeriesTargetConflict[]) {
+  const withConflicts = results.filter((r) => r.status === "ok" && r.conflictCount > 0)
+  const denied = results.filter((r) => r.status === "denied")
+  const allConflicts = Array.from(new Set(withConflicts.flatMap((r) => r.conflicts.map((c) => c.start))))
+  return { withConflicts, denied, allConflicts }
+}
+
+function SeriesNoConflictNotice({ show }: { show: boolean }) {
+  const { t } = useI18n()
+  if (!show) return null
+  return (
+    <div className="flex items-center gap-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-900 dark:text-emerald-200">
+      <CheckCircle2 className="h-4 w-4 shrink-0" />
+      <span>{t("calendar.seriesConflictNone")}</span>
+    </div>
+  )
+}
+
+function SeriesExcludedDatesList({
+  exDates,
+  onExcludeDates,
+}: {
+  exDates: string[]
+  onExcludeDates: (dates: string[]) => void
+}) {
+  const { t } = useI18n()
+  if (exDates.length === 0) return null
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {exDates.map((d) => (
+        <span key={d} className="inline-flex items-center gap-1 rounded bg-secondary px-2 py-0.5 text-[11px]">
+          {t("calendar.excludedDateLabel")}: {d.slice(0, 10)}
+          <button
+            type="button"
+            aria-label={`${t("common.remove")} ${d}`}
+            onClick={() => onExcludeDates(exDates.filter((x) => x !== d))}
+          >
+            <X className="h-3 w-3" />
+          </button>
+        </span>
+      ))}
+    </div>
+  )
+}
+
 export function SeriesConflictPanel({
   start,
   end,
@@ -38,13 +88,12 @@ export function SeriesConflictPanel({
       return
     }
     const isoStart = allDay ? start.slice(0, 10) : zonedInputToISOInZone(start, timezone)
-    const isoEnd = end ? (allDay ? end.slice(0, 10) : zonedInputToISOInZone(end, timezone)) : undefined
     if (!isoStart) return
     let active = true
     setLoading(true)
     api.checkSeriesConflicts({
       start: isoStart,
-      end: isoEnd || undefined,
+      end: seriesConflictEndISO(end, allDay, timezone),
       allDay,
       recurrence: `FREQ=${recurrence}`,
       timezone,
@@ -53,18 +102,10 @@ export function SeriesConflictPanel({
       horizonDays: 180,
       excludeUid,
     })
-      .then((res) => {
-        if (active) setResults(res.results ?? [])
-      })
-      .catch(() => {
-        if (active) setResults([])
-      })
-      .finally(() => {
-        if (active) setLoading(false)
-      })
-    return () => {
-      active = false
-    }
+      .then((res) => { if (active) setResults(res.results ?? []) })
+      .catch(() => { if (active) setResults([]) })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
   }, [start, end, allDay, recurrence, timezone, exDates, targets, excludeUid])
 
   if (!recurrence || targets.length === 0) return null
@@ -72,18 +113,12 @@ export function SeriesConflictPanel({
     return <p className="text-xs text-muted-foreground">{t("calendar.seriesConflictChecking")}</p>
   }
 
-  const withConflicts = results.filter((r) => r.status === "ok" && r.conflictCount > 0)
-  const denied = results.filter((r) => r.status === "denied")
-  const allConflicts = Array.from(new Set(withConflicts.flatMap((r) => r.conflicts.map((c) => c.start))))
+  const { withConflicts, denied, allConflicts } = summarizeSeriesConflicts(results)
+  const noConflicts = results.length > 0 && withConflicts.length === 0 && denied.length === 0
 
   return (
     <div className="space-y-2">
-      {results.length > 0 && withConflicts.length === 0 && denied.length === 0 && (
-        <div className="flex items-center gap-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-900 dark:text-emerald-200">
-          <CheckCircle2 className="h-4 w-4 shrink-0" />
-          <span>{t("calendar.seriesConflictNone")}</span>
-        </div>
-      )}
+      <SeriesNoConflictNotice show={noConflicts} />
       {withConflicts.map((res) => (
         <div key={res.target} className="space-y-2 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -110,22 +145,7 @@ export function SeriesConflictPanel({
           {t("calendar.excludeConflictingDates", { count: String(allConflicts.length) })}
         </Button>
       )}
-      {exDates.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
-          {exDates.map((d) => (
-            <span key={d} className="inline-flex items-center gap-1 rounded bg-secondary px-2 py-0.5 text-[11px]">
-              {t("calendar.excludedDateLabel")}: {d.slice(0, 10)}
-              <button
-                type="button"
-                aria-label={`${t("common.remove")} ${d}`}
-                onClick={() => onExcludeDates(exDates.filter((x) => x !== d))}
-              >
-                <X className="h-3 w-3" />
-              </button>
-            </span>
-          ))}
-        </div>
-      )}
+      <SeriesExcludedDatesList exDates={exDates} onExcludeDates={onExcludeDates} />
       {denied.length > 0 && (
         <p className="text-[11px] text-muted-foreground">
           {t("calendar.seriesConflictDenied", { targets: denied.map((d) => d.target).join(", ") })}

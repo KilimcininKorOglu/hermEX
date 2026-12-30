@@ -41,7 +41,7 @@ export function emptySearchFilterState(): SearchFilterState {
   }
 }
 
-export function tokenizeKQLInput(query: string): string[] {
+function tokenizeKQLInput(query: string): string[] {
   const tokens: string[] = []
   let cur = ''
   let inQuote = false
@@ -84,80 +84,91 @@ function isISODate(val: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(val)
 }
 
+function appendField(cur: string, val: string): string {
+  return cur ? `${cur} ${val}` : val
+}
+
+function applyHasOrIsToken(state: SearchFilterState, key: string, val: string): boolean {
+  const lower = val.toLowerCase()
+  if (key === 'has') {
+    if (lower === 'attachment' || lower === 'attachments') {
+      state.hasAttachment = true
+      return true
+    }
+    return false
+  }
+  if (lower === 'unread') {
+    state.unreadOnly = true
+    return true
+  }
+  if (lower === 'starred' || lower === 'flagged') {
+    state.starredOnly = true
+    return true
+  }
+  return false
+}
+
+const DATE_KEYS_AFTER = new Set(['after', 'since'])
+const DATE_KEYS_BEFORE = new Set(['before', 'until'])
+
+function applyDateOrFlagToken(state: SearchFilterState, key: string, val: string): boolean {
+  if (DATE_KEYS_AFTER.has(key)) {
+    if (!isISODate(val)) return false
+    state.after = val
+    return true
+  }
+  if (DATE_KEYS_BEFORE.has(key)) {
+    if (!isISODate(val)) return false
+    state.before = val
+    return true
+  }
+  if (key === 'has' || key === 'is') {
+    return applyHasOrIsToken(state, key, val)
+  }
+  return false
+}
+
+function applyTokenField(state: SearchFilterState, key: string, val: string): boolean {
+  const appendHandlers: Record<string, () => void> = {
+    from: () => { state.from = appendField(state.from, val) },
+    sender: () => { state.from = appendField(state.from, val) },
+    to: () => { state.to = appendField(state.to, val) },
+    recipient: () => { state.to = appendField(state.to, val) },
+    subject: () => { state.subject = appendField(state.subject, val) },
+    body: () => { state.body = appendField(state.body, val) },
+    content: () => { state.body = appendField(state.body, val) },
+  }
+  if (appendHandlers[key]) {
+    appendHandlers[key]()
+    return true
+  }
+  const setHandlers: Record<string, () => void> = {
+    category: () => { state.category = val },
+    categories: () => { state.category = val },
+    label: () => { state.category = val },
+    attachment: () => { state.attachment = val },
+    filename: () => { state.attachment = val },
+    att: () => { state.attachment = val },
+    in: () => { state.folder = val },
+    folder: () => { state.folder = val },
+    larger: () => { state.larger = val },
+    smaller: () => { state.smaller = val },
+  }
+  if (setHandlers[key]) {
+    setHandlers[key]()
+    return true
+  }
+  return applyDateOrFlagToken(state, key, val)
+}
+
 function applyParsedToken(state: SearchFilterState, tok: string): boolean {
   if (tok.startsWith('-')) return false
   const sep = tok.indexOf(':')
   if (sep <= 0) return false
   const key = tok.slice(0, sep).toLowerCase()
-  const rawVal = tok.slice(sep + 1)
-  const val = unquoteValue(rawVal)
+  const val = unquoteValue(tok.slice(sep + 1))
   if (!val) return false
-
-  switch (key) {
-    case 'from':
-    case 'sender':
-      state.from = state.from ? `${state.from} ${val}` : val
-      return true
-    case 'to':
-    case 'recipient':
-      state.to = state.to ? `${state.to} ${val}` : val
-      return true
-    case 'subject':
-      state.subject = state.subject ? `${state.subject} ${val}` : val
-      return true
-    case 'body':
-    case 'content':
-      state.body = state.body ? `${state.body} ${val}` : val
-      return true
-    case 'category':
-    case 'categories':
-    case 'label':
-      state.category = val
-      return true
-    case 'attachment':
-    case 'filename':
-    case 'att':
-      state.attachment = val
-      return true
-    case 'in':
-    case 'folder':
-      state.folder = val
-      return true
-    case 'after':
-    case 'since':
-      if (!isISODate(val)) return false
-      state.after = val
-      return true
-    case 'before':
-    case 'until':
-      if (!isISODate(val)) return false
-      state.before = val
-      return true
-    case 'larger':
-      state.larger = val
-      return true
-    case 'smaller':
-      state.smaller = val
-      return true
-    case 'has':
-      if (val.toLowerCase() === 'attachment' || val.toLowerCase() === 'attachments') {
-        state.hasAttachment = true
-        return true
-      }
-      return false
-    case 'is':
-      if (val.toLowerCase() === 'unread') {
-        state.unreadOnly = true
-        return true
-      }
-      if (val.toLowerCase() === 'starred' || val.toLowerCase() === 'flagged') {
-        state.starredOnly = true
-        return true
-      }
-      return false
-    default:
-      return false
-  }
+  return applyTokenField(state, key, val)
 }
 
 export function parseQueryToFilters(query: string): SearchFilterState {
@@ -223,6 +234,7 @@ export function splitHighlightSegments(text: string, terms: string[]): Highlight
     return [{ text, match: false }]
   }
   const escaped = cleanTerms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- all regex metacharacters in cleanTerms are escaped immediately above
   const pattern = new RegExp(`(${escaped.join('|')})`, 'gi')
   const lowerSet = new Set(cleanTerms.map((t) => t.toLowerCase()))
   const segments: HighlightSegment[] = []

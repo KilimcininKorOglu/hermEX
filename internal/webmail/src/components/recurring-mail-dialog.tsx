@@ -37,6 +37,30 @@ function splitAddresses(raw: string): string[] {
     .filter(Boolean)
 }
 
+function joinSeedList(items: string[] | undefined): string {
+  return items ? items.join(", ") : ""
+}
+
+function seedAddresses(seed: RecurringDraftSeed) {
+  return {
+    from: seed.from ?? "",
+    toRaw: joinSeedList(seed.to),
+    ccRaw: joinSeedList(seed.cc),
+  }
+}
+
+function seedText(seed: RecurringDraftSeed) {
+  return {
+    subject: seed.subject ?? "",
+    body: seed.body ?? "",
+    isHtml: seed.isHtml ?? true,
+  }
+}
+
+function seedContentFields(seed?: RecurringDraftSeed | null) {
+  if (!seed) return { from: "", toRaw: "", ccRaw: "", subject: "", body: "", isHtml: true }
+  return { ...seedAddresses(seed), ...seedText(seed) }
+}
 function defaultTimezone(): string {
   try {
     return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
@@ -82,34 +106,33 @@ export function RecurringMailDialog({
   const [previewRuns, setPreviewRuns] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
 
-  useEffect(() => {
-    if (!open) return
-    setPreviewRuns([])
-    if (editing) {
-      setName(editing.name)
-      setFrom(editing.from_addr)
-      setToRaw(editing.to.join(", "))
-      setCcRaw((editing.cc ?? []).join(", "))
-      setSubject(editing.subject_template)
-      setBody(editing.body_template)
-      setIsHtml(editing.is_html)
-      setSaveSentCopy(editing.save_sent_copy)
-      setKind(editing.schedule_kind)
-      setCronExpr(editing.cron_expr)
-      setTimezone(editing.timezone || defaultTimezone())
-      setMaxOccurrences(editing.max_occurrences)
-      setRequireApproval(editing.require_approval)
-      setLeadMinutes(editing.approval_lead_minutes)
-      setTimeoutMinutes(editing.approval_timeout_minutes)
-      return
-    }
+  const applyEditingRule = (rule: RecurringMailRule) => {
+    setName(rule.name)
+    setFrom(rule.from_addr)
+    setToRaw(rule.to.join(", "))
+    setCcRaw((rule.cc ?? []).join(", "))
+    setSubject(rule.subject_template)
+    setBody(rule.body_template)
+    setIsHtml(rule.is_html)
+    setSaveSentCopy(rule.save_sent_copy)
+    setKind(rule.schedule_kind)
+    setCronExpr(rule.cron_expr)
+    setTimezone(rule.timezone || defaultTimezone())
+    setMaxOccurrences(rule.max_occurrences)
+    setRequireApproval(rule.require_approval)
+    setLeadMinutes(rule.approval_lead_minutes)
+    setTimeoutMinutes(rule.approval_timeout_minutes)
+  }
+
+  const applyNewRuleSeed = () => {
+    const content = seedContentFields(seed)
     setName("")
-    setFrom(seed?.from ?? "")
-    setToRaw((seed?.to ?? []).join(", "))
-    setCcRaw((seed?.cc ?? []).join(", "))
-    setSubject(seed?.subject ?? "")
-    setBody(seed?.body ?? "")
-    setIsHtml(seed?.isHtml ?? true)
+    setFrom(content.from)
+    setToRaw(content.toRaw)
+    setCcRaw(content.ccRaw)
+    setSubject(content.subject)
+    setBody(content.body)
+    setIsHtml(content.isHtml)
     setSaveSentCopy(true)
     setKind("weekly")
     setCronExpr("0 9 * * 1")
@@ -123,6 +146,16 @@ export function RecurringMailDialog({
     setRequireApproval(true)
     setLeadMinutes(60)
     setTimeoutMinutes(1440)
+  }
+
+  useEffect(() => {
+    if (!open) return
+    setPreviewRuns([])
+    if (editing) {
+      applyEditingRule(editing)
+      return
+    }
+    applyNewRuleSeed()
   }, [open, editing, seed])
 
   const buildPayload = (): RecurringMailInput => ({

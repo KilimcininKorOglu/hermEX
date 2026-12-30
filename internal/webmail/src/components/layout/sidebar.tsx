@@ -1152,6 +1152,111 @@ const CollapseToggle = ({ isExpanded, onToggle }: { isExpanded: boolean; onToggl
   )
 }
 
+function FolderRetentionDialog({
+  folder,
+  tags,
+  policyChoice,
+  archiveChoice,
+  busy,
+  onPolicyChange,
+  onArchiveChange,
+  onClose,
+  onSave,
+}: {
+  folder: SidebarFolder | null
+  tags: RetentionTag[]
+  policyChoice: string
+  archiveChoice: string
+  busy: boolean
+  onPolicyChange: (v: string) => void
+  onArchiveChange: (v: string) => void
+  onClose: () => void
+  onSave: () => void
+}) {
+  const { t } = useI18n()
+  const policyTags = tags.filter((tag) => tag.isVisible && tag.action !== "MoveToArchive")
+  const archiveTags = tags.filter((tag) => tag.isVisible && tag.action === "MoveToArchive")
+  return (
+    <Dialog open={folder !== null} onOpenChange={(open) => { if (!open) onClose() }}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{t("retention.folderDialogTitle")}</DialogTitle>
+          <DialogDescription>
+            {t("retention.folderDialogDescription", { name: folder?.label ?? "" })}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3 py-2">
+          <div className="space-y-1">
+            <label className="text-xs font-medium">{t("retention.retentionTag")}</label>
+            <select
+              className="h-9 w-full rounded-md border bg-background px-2 text-sm"
+              value={policyChoice}
+              onChange={(e) => onPolicyChange(e.target.value)}
+            >
+              <option value="">{t("retention.inherit")}</option>
+              {policyTags.map((tag) => (
+                <option key={tag.guid} value={tag.guid}>{tag.name}</option>
+              ))}
+            </select>
+          </div>
+          <div className="space-y-1">
+            <label className="text-xs font-medium">{t("retention.archiveTag")}</label>
+            <select
+              className="h-9 w-full rounded-md border bg-background px-2 text-sm"
+              value={archiveChoice}
+              onChange={(e) => onArchiveChange(e.target.value)}
+            >
+              <option value="">{t("retention.inherit")}</option>
+              {archiveTags.map((tag) => (
+                <option key={tag.guid} value={tag.guid}>{tag.name}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose} disabled={busy}>
+            {t("common.cancel")}
+          </Button>
+          <Button onClick={onSave} disabled={busy}>
+            {t("common.save")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function buildMainNavItems(inboxUnread: number, snoozedCount: number): NavItem[] {
+  return mainNavItems.map((item) => {
+    if (item.path === "/inbox") return { ...item, count: inboxUnread }
+    if (item.path === "/snoozed") return { ...item, count: snoozedCount }
+    return item
+  })
+}
+
+function SidebarArchiveNav({ status, isExpanded }: { status: ArchiveStatus | null; isExpanded: boolean }) {
+  if (!status?.enabled) return null
+  return (
+    <NavItemComponent
+      item={{
+        icon: HardDrive,
+        label: "sidebar.onlineArchive",
+        path: "/online-archive",
+        count: status.messageCount,
+        color: "text-indigo-500",
+      }}
+      isExpanded={isExpanded}
+    />
+  )
+}
+
+function buildSearchFolderOptions(customFolders: SidebarFolder[], t: (k: string) => string) {
+  return [
+    ...SEARCH_BUILTINS.map((b) => ({ id: b.id, label: t(b.key) })),
+    ...customFolders.map((f) => ({ id: f.id, label: f.label })),
+  ]
+}
+
 export function Sidebar({ collapsed, onToggle, mobileOpen = false, onMobileClose }: SidebarProps) {
   const navigate = useNavigate()
   const location = useLocation()
@@ -1242,39 +1347,51 @@ export function Sidebar({ collapsed, onToggle, mobileOpen = false, onMobileClose
   // by the shared MailboxContext).
   useEffect(() => {
     let cancelled = false
-    const loadCounts = async () => {
+    const fetchSafeSpamCount = async (): Promise<number> => {
       try {
         const spam = await api.getMail("spam")
-        if (!cancelled) setSpamCount((spam.emails ?? []).length)
+        return (spam.emails ?? []).length
       } catch {
-        if (!cancelled) setSpamCount(0)
+        return 0
       }
+    }
+    const fetchSafeSnoozedCount = async (): Promise<number> => {
       try {
         const sn = await api.listSnoozed()
-        if (!cancelled) setSnoozedCount((sn.snoozed ?? []).length)
+        return (sn.snoozed ?? []).length
       } catch {
-        if (!cancelled) setSnoozedCount(0)
+        return 0
       }
+    }
+    const fetchSafeArchiveStatus = async (): Promise<ArchiveStatus | null> => {
+      try {
+        return await api.getArchiveStatus()
+      } catch {
+        return null
+      }
+    }
+    const fetchSafeRetention = async (): Promise<{ tags: RetentionTag[]; folderRetention: Record<string, FolderRetention> }> => {
+      try {
+        const ret = await api.getRetentionTags()
+        return { tags: ret.tags ?? [], folderRetention: ret.folderRetention ?? {} }
+      } catch {
+        return { tags: [], folderRetention: {} }
+      }
+    }
+    const loadCounts = async () => {
+      const spamLen = await fetchSafeSpamCount()
+      if (!cancelled) setSpamCount(spamLen)
+      const snoozedLen = await fetchSafeSnoozedCount()
+      if (!cancelled) setSnoozedCount(snoozedLen)
       await loadCustomFolders()
       await loadSavedSearches()
       await loadFavorites()
-      try {
-        const st = await api.getArchiveStatus()
-        if (!cancelled) setArchiveStatus(st)
-      } catch {
-        if (!cancelled) setArchiveStatus(null)
-      }
-      try {
-        const ret = await api.getRetentionTags()
-        if (!cancelled) {
-          setRetentionTags(ret.tags ?? [])
-          setFolderRetentionMap(ret.folderRetention ?? {})
-        }
-      } catch {
-        if (!cancelled) {
-          setRetentionTags([])
-          setFolderRetentionMap({})
-        }
+      const st = await fetchSafeArchiveStatus()
+      if (!cancelled) setArchiveStatus(st)
+      const ret = await fetchSafeRetention()
+      if (!cancelled) {
+        setRetentionTags(ret.tags)
+        setFolderRetentionMap(ret.folderRetention)
       }
     }
     loadCounts()
@@ -1460,17 +1577,12 @@ export function Sidebar({ collapsed, onToggle, mobileOpen = false, onMobileClose
   }
   const folderLabels = new Map(customFolders.map((f) => [f.id, f.label]))
 
-  // Inject real counts into the nav items (badges only render when > 0).
-  const mainNav = mainNavItems.map((item) => {
-    if (item.path === "/inbox") return { ...item, count: inboxUnread }
-    if (item.path === "/snoozed") return { ...item, count: snoozedCount }
-    return item
-  })
+  const mainNav = buildMainNavItems(inboxUnread, snoozedCount)
   const folders: NavItem[] = folderItems.map((item) =>
     item.path === "/spam" ? { ...item, count: spamCount } : item
   )
 
-  const isExpanded = !collapsed || hovered
+  const isExpanded = collapsed ? hovered : true
 
 
   return (
@@ -1491,18 +1603,7 @@ export function Sidebar({ collapsed, onToggle, mobileOpen = false, onMobileClose
 
         <SharedMailboxesSection isExpanded={isExpanded} />
 
-        {archiveStatus?.enabled && (
-          <NavItemComponent
-            item={{
-              icon: HardDrive,
-              label: "sidebar.onlineArchive",
-              path: "/online-archive",
-              count: archiveStatus.messageCount,
-              color: "text-indigo-500",
-            }}
-            isExpanded={isExpanded}
-          />
-        )}
+        <SidebarArchiveNav status={archiveStatus} isExpanded={isExpanded} />
 
         <Separator className="my-3" />
 
@@ -1561,56 +1662,17 @@ export function Sidebar({ collapsed, onToggle, mobileOpen = false, onMobileClose
         }}
       />
 
-      <Dialog open={retDialogFolder !== null} onOpenChange={(open) => { if (!open) setRetDialogFolder(null) }}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t("retention.folderDialogTitle")}</DialogTitle>
-            <DialogDescription>
-              {t("retention.folderDialogDescription", { name: retDialogFolder?.label ?? "" })}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-3 py-2">
-            <div className="space-y-1">
-              <label className="text-xs font-medium">{t("retention.retentionTag")}</label>
-              <select
-                className="h-9 w-full rounded-md border bg-background px-2 text-sm"
-                value={retPolicyChoice}
-                onChange={(e) => setRetPolicyChoice(e.target.value)}
-              >
-                <option value="">{t("retention.inherit")}</option>
-                {retentionTags
-                  .filter((tag) => tag.isVisible && tag.action !== "MoveToArchive")
-                  .map((tag) => (
-                    <option key={tag.guid} value={tag.guid}>{tag.name}</option>
-                  ))}
-              </select>
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-medium">{t("retention.archiveTag")}</label>
-              <select
-                className="h-9 w-full rounded-md border bg-background px-2 text-sm"
-                value={retArchiveChoice}
-                onChange={(e) => setRetArchiveChoice(e.target.value)}
-              >
-                <option value="">{t("retention.inherit")}</option>
-                {retentionTags
-                  .filter((tag) => tag.isVisible && tag.action === "MoveToArchive")
-                  .map((tag) => (
-                    <option key={tag.guid} value={tag.guid}>{tag.name}</option>
-                  ))}
-              </select>
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setRetDialogFolder(null)} disabled={retBusy}>
-              {t("common.cancel")}
-            </Button>
-            <Button onClick={() => void submitFolderRetention()} disabled={retBusy}>
-              {t("common.save")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <FolderRetentionDialog
+        folder={retDialogFolder}
+        tags={retentionTags}
+        policyChoice={retPolicyChoice}
+        archiveChoice={retArchiveChoice}
+        busy={retBusy}
+        onPolicyChange={setRetPolicyChoice}
+        onArchiveChange={setRetArchiveChoice}
+        onClose={() => setRetDialogFolder(null)}
+        onSave={() => void submitFolderRetention()}
+      />
 
       <SavedSearchDialog
         open={sfDialogOpen}
@@ -1618,10 +1680,7 @@ export function Sidebar({ collapsed, onToggle, mobileOpen = false, onMobileClose
         mode={sfDialogMode}
         form={sfForm}
         setForm={setSfForm}
-        folders={[
-          ...SEARCH_BUILTINS.map((b) => ({ id: b.id, label: t(b.key) })),
-          ...customFolders.map((f) => ({ id: f.id, label: f.label })),
-        ]}
+        folders={buildSearchFolderOptions(customFolders, t)}
         busy={sfBusy}
         onSubmit={() => void submitSavedSearch()}
       />
