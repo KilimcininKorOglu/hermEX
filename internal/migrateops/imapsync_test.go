@@ -305,7 +305,7 @@ func (m *mockIMAPServer) emitFetchResp(w *bufio.Writer, it mockIMAPMsg, hdrOnly 
 	if hdrOnly {
 		hdrEnd := strings.Index(it.raw, "\r\n\r\n")
 		hdr := it.raw[:hdrEnd+2]
-		line := fmt.Sprintf(`* 1 FETCH (UID %d FLAGS (%s) INTERNALDATE "%s" BODY[HEADER.FIELDS (MESSAGE-ID)] {%d}`, it.uid, it.flags, it.date, len(hdr))
+		line := fmt.Sprintf(`* 1 FETCH (UID %d RFC822.SIZE %d FLAGS (%s) INTERNALDATE "%s" BODY[HEADER.FIELDS (MESSAGE-ID)] {%d}`, it.uid, len(it.raw), it.flags, it.date, len(hdr))
 		replyRaw(w, line+"\r\n"+hdr+")\r\n")
 		return
 	}

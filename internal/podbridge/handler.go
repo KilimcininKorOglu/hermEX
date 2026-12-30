@@ -151,6 +151,7 @@ func (h *Handler) buildMux() *http.ServeMux {
 	mux.HandleFunc(PathAdminZAPScan, h.handleAdminZAPScan)
 	mux.HandleFunc(PathAdminZAPRollback, h.handleAdminZAPRollback)
 	mux.HandleFunc(PathAdminContactDedup, h.handleAdminContactDedup)
+	mux.HandleFunc(PathAdminMigrationSnapshot, h.handleAdminMigrationSnapshot)
 	mux.HandleFunc(PathRoomKiosk, h.handleRoomKiosk)
 	return mux
 }

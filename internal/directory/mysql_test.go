@@ -211,7 +211,7 @@ var cleanTableNames = []string{
 	"sieve_ext_list_members", "sieve_ext_lists",
 	"sieve_global_scripts", "imap_server_metadata",
 	"sieve_settings", "jmap_settings", "jmap_push_subscriptions",
-	"mailbox_move_locks", "migration_item_map", "migration_jobs", "migration_batches", "migration_endpoints", "migration_settings",
+	"mailbox_move_locks", "migration_verifications", "migration_item_map", "migration_jobs", "migration_batches", "migration_endpoints", "migration_settings",
 	"audit_events", "audit_chain_heads", "audit_settings", "siem_sinks", "system_logs",
 	"antispam_artifacts", "oab_files", "notify_events", "acme_storage",
 	"alert_events", "alert_rule_targets", "alert_rules", "alert_targets", "observability_settings",

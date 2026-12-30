@@ -15,15 +15,15 @@ hermEX includes a built-in, crash-safe migration engine (`internal/migrateops`) 
 
 ## 1. Migration Methods Overview
 
-| Source / Mode | Protocols & Standards | What Migrates | Incremental Sync & Cutover |
-|---|---|---|---|
-| **Microsoft 365 Graph** | Graph REST API v1.0, OAuth2 Client Credentials (RFC 6749) | Mail folders, messages, calendars, contacts, tasks | Delta tokens + scheduled/manual cutover |
-| **Exchange Server EWS** | `[MS-OXWSSYNC]` (`SyncFolderHierarchy`/`SyncFolderItems`), NTLM/Basic/OAuth2 | Mail, calendars, contacts, tasks, delegate/folder ACLs | Watermark `SyncState` + cutover |
-| **Google Workspace** | Gmail/Calendar/People/Tasks REST APIs, Service Account JWT (RFC 7523) | Labels/folders, mail, calendars, contacts, tasks | History/syncToken delta + cutover |
-| **IMAP (`XOAUTH2` & Basic)** | IMAP4rev1/rev2 (`IDLE`/UIDVALIDITY), SASL `XOAUTH2` (RFC 7628) | Folders, messages, flags (`\Seen`, `\Flagged`, `\Answered`) | `UIDVALIDITY` + `UIDNEXT` delta sync |
-| **PST / MBOX / vCard** | Unicode/ANSI `[MS-PST]`, RFC 4155 MBOXRD, RFC 6350 vCard | Messages, calendars, contacts, tasks (from PST) | One-shot import/export (`--dry-run` supported) |
-| **Bulk CSV** | RFC 4180 CSV | Provision users/quotas/maildirs & domain aliases | Atomic row validation (`--dry-run`) |
-| **Live Pod Move (`pod_move`)** | Signed internal Pod-Bridge streaming | Entire user `objectstore` (`objects.sqlite3`, `cid/`) + `homeserver` cutover | Zero-downtime staged cutover |
+| Source / Mode                  | Protocols & Standards                                                        | What Migrates                                                                | Incremental Sync & Cutover                     |
+|--------------------------------|------------------------------------------------------------------------------|------------------------------------------------------------------------------|------------------------------------------------|
+| **Microsoft 365 Graph**        | Graph REST API v1.0, OAuth2 Client Credentials (RFC 6749)                    | Mail folders, messages, calendars, contacts, tasks                           | Delta tokens + scheduled/manual cutover        |
+| **Exchange Server EWS**        | `[MS-OXWSSYNC]` (`SyncFolderHierarchy`/`SyncFolderItems`), NTLM/Basic/OAuth2 | Mail, calendars, contacts, tasks, delegate/folder ACLs                       | Watermark `SyncState` + cutover                |
+| **Google Workspace**           | Gmail/Calendar/People/Tasks REST APIs, Service Account JWT (RFC 7523)        | Labels/folders, mail, calendars, contacts, tasks                             | History/syncToken delta + cutover              |
+| **IMAP (`XOAUTH2` & Basic)**   | IMAP4rev1/rev2 (`IDLE`/UIDVALIDITY), SASL `XOAUTH2` (RFC 7628)               | Folders, messages, flags (`\Seen`, `\Flagged`, `\Answered`)                  | `UIDVALIDITY` + `UIDNEXT` delta sync           |
+| **PST / MBOX / vCard**         | Unicode/ANSI `[MS-PST]`, RFC 4155 MBOXRD, RFC 6350 vCard                     | Messages, calendars, contacts, tasks (from PST)                              | One-shot import/export (`--dry-run` supported) |
+| **Bulk CSV**                   | RFC 4180 CSV                                                                 | Provision users/quotas/maildirs & domain aliases                             | Atomic row validation (`--dry-run`)            |
+| **Live Pod Move (`pod_move`)** | Signed internal Pod-Bridge streaming                                         | Entire user `objectstore` (`objects.sqlite3`, `cid/`) + `homeserver` cutover | Zero-downtime staged cutover                   |
 
 ---
 
@@ -160,6 +160,36 @@ How `pod_move` works:
 
 ---
 
-## 6. Global Migration Limits
+## 6. Post-Migration Shadow Parity Verification (`hermex-admin migrate verify`)
+
+Before cutting over MX or retiring a legacy mail server, verify that the target hermEX mailbox matches the source across normalized folder structure, message counts, total size (with optional byte or percentage tolerance), `Message-ID` sets, and canonical message digests (`Message-ID`, `Subject`, `From`, UTC `Date`, and optional normalized body/attachment hash in `--deep` mode).
+
+Supported verification sources: `imap` (password, `XOAUTH2`, `OAUTHBEARER`), `m365_graph`, `google_workspace`, and `pst`. All verification runs are read-only and persisted in `migration_verifications`.
+
+```bash
+# Verify a PST archive against a migrated mailbox (exit 0=pass, 1=drift, 2=error)
+hermex-admin migrate verify \
+  --email=alice@example.com \
+  --pst-file=/tmp/alice.pst \
+  --deep \
+  --size-tolerance-pct=5
+
+# Verify using a saved migration endpoint (IMAP, Microsoft Graph, or Google Workspace)
+hermex-admin migrate verify \
+  --email=alice@example.com \
+  --endpoint-id=1 \
+  --source-user=alice@legacy.example \
+  --deep \
+  --json
+```
+
+- **Admin Panel**: Run verifications and review or delete saved reports on `/admin/ui/migration`.
+- **REST API**: `POST /admin/migrations/verify` (JSON for IMAP/Graph/Google or `multipart/form-data` `file` upload for PST; server-side `pst_path` is rejected over HTTP), `GET /admin/migrations/verifications`, `GET /admin/migrations/verifications/{id}`, `DELETE /admin/migrations/verifications/{id}`.
+- **MCP**: `verify_migration`, `list_migration_verifications`, `show_migration_verification`, `delete_migration_verification`.
+- **Multi-Pod**: When the target mailbox resides on a remote cluster pod, verification reads a signed read-only snapshot via Pod-Bridge (`/_internal/cluster/pod/admin/migration-snapshot`).
+
+---
+
+## 7. Global Migration Limits
 
 Configure maximum archive upload size (`MaxUploadBytes`), concurrent migration worker count, and IMAP batch sizing from **System -> Limits -> Migration** (`/admin/ui/limits`), `PUT /admin/migration-settings`, `hermex-admin set-migration-settings`, or MCP `set_migration_settings`.

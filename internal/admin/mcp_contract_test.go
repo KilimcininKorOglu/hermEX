@@ -2179,8 +2179,54 @@ func (e *contractEnv) runCloudMigrationMCPContracts() {
 		epID := e.contractMigrationEndpointLifecycle(tokSrv.URL)
 		e.contractXOAUTH2AndSingleCloudJob(epID)
 		e.contractCloudBatchMCP(epID)
+		e.contractMigrationVerifyMCP()
 		e.callOK("delete_migration_endpoint", map[string]any{"id": epID})
 	})
+}
+
+func (e *contractEnv) contractMigrationVerifyMCP() {
+	listRaw := e.callOK("list_migration_verifications", map[string]any{})
+	if strings.TrimSpace(listRaw) != "[]" {
+		e.t.Fatalf("list_migration_verifications expected [], got %s", listRaw)
+	}
+	callMustFail(e.t, e.sess, "verify_migration", map[string]any{
+		"target_email": "alice@contract.test",
+		"source_kind":  "exchange_ews",
+	})
+	callMustFail(e.t, e.sess, "show_migration_verification", map[string]any{"id": 0})
+	callMustFail(e.t, e.sess, "delete_migration_verification", map[string]any{"id": 0})
+
+	graphSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(r.URL.Path, "/mailFolders/delta") {
+			if _, err := w.Write([]byte(`{"value":[{"id":"f1","displayName":"Inbox","wellKnownName":"inbox"}]}`)); err != nil {
+				e.t.Logf("graph folders write: %v", err)
+			}
+			return
+		}
+		if _, err := w.Write([]byte(`{"value":[]}`)); err != nil {
+			e.t.Logf("graph msgs write: %v", err)
+		}
+	}))
+	defer graphSrv.Close()
+	verRaw := e.callOK("verify_migration", map[string]any{
+		"target_email": "alice@contract.test",
+		"source_kind":  "m365_graph",
+		"source_user":  "alice@old.test",
+		"base_url":     graphSrv.URL,
+		"access_token": "tok",
+		"auth_mode":    "xoauth2",
+	})
+	var verResp struct {
+		Verification struct {
+			ID int64 `json:"id"`
+		} `json:"verification"`
+	}
+	if err := json.Unmarshal([]byte(verRaw), &verResp); err != nil || verResp.Verification.ID <= 0 {
+		e.t.Fatalf("verify_migration unexpected response: err=%v raw=%s", err, verRaw)
+	}
+	e.callOK("show_migration_verification", map[string]any{"id": verResp.Verification.ID})
+	e.callOK("delete_migration_verification", map[string]any{"id": verResp.Verification.ID})
 }
 
 func (e *contractEnv) withAllowInternalSources(fn func()) {

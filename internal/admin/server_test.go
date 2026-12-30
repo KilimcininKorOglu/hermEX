@@ -457,6 +457,8 @@ type fakeDir struct {
 	nextMigrationEPID      int64
 	migrationBatches       map[int64]directory.MigrationBatch
 	nextMigrationBatchID   int64
+	migrationVerifications map[int64]directory.MigrationVerification
+	nextMigrationVerifyID  int64
 	webauthnCreds          map[string][]directory.WebAuthnCredential
 	webauthnCleared        []string
 	workspaces             map[string]directory.TeamWorkspace
@@ -5437,6 +5439,58 @@ func (f *fakeDir) DeleteMigrationBatch(batchID int64) (bool, error) {
 
 func (f *fakeDir) RecomputeMigrationBatchStatus(int64) error {
 	return nil
+}
+
+func (f *fakeDir) CreateMigrationVerification(v directory.MigrationVerification) (int64, error) {
+	if f.migrationVerifications == nil {
+		f.migrationVerifications = map[int64]directory.MigrationVerification{}
+	}
+	f.nextMigrationVerifyID++
+	v.ID = f.nextMigrationVerifyID
+	f.migrationVerifications[v.ID] = v
+	return v.ID, nil
+}
+
+func (f *fakeDir) GetMigrationVerification(id int64) (directory.MigrationVerification, bool, error) {
+	v, ok := f.migrationVerifications[id]
+	return v, ok, nil
+}
+
+func (f *fakeDir) ListMigrationVerifications(flt directory.MigrationVerificationFilter) ([]directory.MigrationVerification, error) {
+	out := []directory.MigrationVerification{}
+	for _, v := range f.migrationVerifications {
+		if !fakeVerifyMatches(v, flt) {
+			continue
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+func fakeVerifyMatches(v directory.MigrationVerification, flt directory.MigrationVerificationFilter) bool {
+	if !flt.AllDomains {
+		match := false
+		for _, id := range flt.DomainIDs {
+			if v.DomainID == id {
+				match = true
+			}
+		}
+		if !match {
+			return false
+		}
+	}
+	if flt.TargetEmail != "" && !strings.EqualFold(v.TargetEmail, flt.TargetEmail) {
+		return false
+	}
+	return flt.JobID == 0 || v.JobID == flt.JobID
+}
+
+func (f *fakeDir) DeleteMigrationVerification(id int64) (bool, error) {
+	if _, ok := f.migrationVerifications[id]; !ok {
+		return false, nil
+	}
+	delete(f.migrationVerifications, id)
+	return true, nil
 }
 
 func (f *fakeDir) ListDomainCannedResponses(domainID int64) ([]directory.CannedResponse, error) {

@@ -99,6 +99,8 @@ const (
 	PathAdminZAPRollback = "/_internal/cluster/pod/admin/zap-rollback"
 	// PathAdminContactDedup executes contact deduplication, merge, undo, and enrichment actions on a mailbox pod.
 	PathAdminContactDedup = "/_internal/cluster/pod/admin/contact-dedup"
+	// PathAdminMigrationSnapshot returns a read-only Shadow Parity snapshot for a remote mailbox.
+	PathAdminMigrationSnapshot = "/_internal/cluster/pod/admin/migration-snapshot"
 	// PathRoomKiosk executes room-kiosk state, quick-book, early-end, and release actions on a room's host pod.
 	PathRoomKiosk = "/_internal/cluster/pod/room-kiosk"
 )

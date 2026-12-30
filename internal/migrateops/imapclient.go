@@ -39,6 +39,10 @@ type imapMsgMeta struct {
 	Flags        []string
 	InternalDate time.Time
 	MessageID    string
+	Subject      string
+	From         string
+	DateHeader   string
+	Size         int64
 }
 
 type imapClient struct {
@@ -491,6 +495,21 @@ func (c *imapClient) fetchBatchMeta(uids []uint32) ([]imapMsgMeta, error) {
 	return out, nil
 }
 
+func (c *imapClient) fetchBatchParityMeta(uids []uint32) ([]imapMsgMeta, error) {
+	setStr := formatUIDSet(uids)
+	lines, err := c.roundTrip("UID FETCH " + setStr + " (RFC822.SIZE INTERNALDATE BODY.PEEK[HEADER.FIELDS (MESSAGE-ID SUBJECT FROM DATE)])")
+	if err != nil {
+		return nil, err
+	}
+	out := make([]imapMsgMeta, 0, len(lines))
+	for _, line := range lines {
+		if meta, ok := parseFetchMetaBlock(line); ok {
+			out = append(out, meta)
+		}
+	}
+	return out, nil
+}
+
 func formatUIDSet(uids []uint32) string {
 	parts := make([]string, len(uids))
 	for i, u := range uids {
@@ -515,8 +534,29 @@ func parseFetchMetaBlock(block string) (imapMsgMeta, bool) {
 		UID:          uid,
 		Flags:        extractFetchFlags(hdr),
 		InternalDate: extractFetchDate(hdr),
-		MessageID:    extractHeaderMessageID(body),
+		MessageID:    extractHeaderField(body, "Message-ID"),
+		Subject:      extractHeaderField(body, "Subject"),
+		From:         extractHeaderField(body, "From"),
+		DateHeader:   extractHeaderField(body, "Date"),
+		Size:         extractFetchSize(hdr),
 	}, true
+}
+
+func extractFetchSize(hdr string) int64 {
+	upper := strings.ToUpper(hdr)
+	idx := strings.Index(upper, "RFC822.SIZE ")
+	if idx < 0 {
+		return 0
+	}
+	fields := strings.Fields(hdr[idx+12:])
+	if len(fields) == 0 {
+		return 0
+	}
+	sz, err := strconv.ParseInt(strings.TrimRight(fields[0], ")"), 10, 64)
+	if err != nil || sz < 0 {
+		return 0
+	}
+	return sz
 }
 
 func extractFetchUID(hdr string) (uint32, bool) {
@@ -565,9 +605,9 @@ func extractFetchDate(hdr string) time.Time {
 	return t.UTC()
 }
 
-func extractHeaderMessageID(hdrBody string) string {
+func extractHeaderField(hdrBody, name string) string {
 	for line := range strings.SplitSeq(strings.ReplaceAll(hdrBody, "\r\n", "\n"), "\n") {
-		if k, v, ok := strings.Cut(line, ":"); ok && strings.EqualFold(strings.TrimSpace(k), "Message-ID") {
+		if k, v, ok := strings.Cut(line, ":"); ok && strings.EqualFold(strings.TrimSpace(k), name) {
 			return strings.TrimSpace(v)
 		}
 	}

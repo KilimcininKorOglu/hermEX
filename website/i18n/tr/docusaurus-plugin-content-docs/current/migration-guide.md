@@ -15,15 +15,15 @@ hermEX; eski IMAP sunucularından, Microsoft 365'ten, şirket içi Exchange'den,
 
 ## 1. Migrasyon Yöntemleri Özeti
 
-| Kaynak / Yöntem | Protokoller ve Standartlar | Taşınan Veriler | Artımlı Sync ve Cutover |
-|---|---|---|---|
-| **Microsoft 365 Graph** | Graph REST API v1.0, OAuth2 Client Credentials (RFC 6749) | Posta klasörleri, iletiler, takvimler, kişiler, görevler | Delta token'lar + planlı/manuel cutover |
-| **Exchange Server EWS** | `[MS-OXWSSYNC]` (`SyncFolderHierarchy`/`SyncFolderItems`), NTLM/Basic/OAuth2 | Posta, takvim, kişiler, görevler, delegate/klasör ACL'leri | Watermark `SyncState` + cutover |
-| **Google Workspace** | Gmail/Calendar/People/Tasks API'leri, Service Account JWT (RFC 7523) | Etiket/klasörler, posta, takvimler, kişiler, görevler | History/syncToken delta + cutover |
-| **IMAP (`XOAUTH2` ve Basic)** | IMAP4rev1/rev2 (`IDLE`/UIDVALIDITY), SASL `XOAUTH2` (RFC 7628) | Klasörler, iletiler, flag'ler (`\Seen`, `\Flagged`, `\Answered`) | `UIDVALIDITY` + `UIDNEXT` delta sync |
-| **PST / MBOX / vCard** | Unicode/ANSI `[MS-PST]`, RFC 4155 MBOXRD, RFC 6350 vCard | İletiler, takvimler, kişiler, görevler (PST içinden) | Tek seferlik içe/dışa aktarım (`--dry-run`) |
-| **Toplu CSV** | RFC 4180 CSV | Kullanıcı/kota/maildir oluşturma ve domain alias yükleme | Satır doğrulamalı (`--dry-run`) |
-| **Canlı Pod Move (`pod_move`)** | İmzalı dahili Pod-Bridge aktarımı | Kullanıcının tüm `objectstore` deposu + `homeserver` geçişi | Kesintisiz aşamalı cutover |
+| Kaynak / Yöntem                 | Protokoller ve Standartlar                                                   | Taşınan Veriler                                                  | Artımlı Sync ve Cutover                     |
+|---------------------------------|------------------------------------------------------------------------------|------------------------------------------------------------------|---------------------------------------------|
+| **Microsoft 365 Graph**         | Graph REST API v1.0, OAuth2 Client Credentials (RFC 6749)                    | Posta klasörleri, iletiler, takvimler, kişiler, görevler         | Delta token'lar + planlı/manuel cutover     |
+| **Exchange Server EWS**         | `[MS-OXWSSYNC]` (`SyncFolderHierarchy`/`SyncFolderItems`), NTLM/Basic/OAuth2 | Posta, takvim, kişiler, görevler, delegate/klasör ACL'leri       | Watermark `SyncState` + cutover             |
+| **Google Workspace**            | Gmail/Calendar/People/Tasks API'leri, Service Account JWT (RFC 7523)         | Etiket/klasörler, posta, takvimler, kişiler, görevler            | History/syncToken delta + cutover           |
+| **IMAP (`XOAUTH2` ve Basic)**   | IMAP4rev1/rev2 (`IDLE`/UIDVALIDITY), SASL `XOAUTH2` (RFC 7628)               | Klasörler, iletiler, flag'ler (`\Seen`, `\Flagged`, `\Answered`) | `UIDVALIDITY` + `UIDNEXT` delta sync        |
+| **PST / MBOX / vCard**          | Unicode/ANSI `[MS-PST]`, RFC 4155 MBOXRD, RFC 6350 vCard                     | İletiler, takvimler, kişiler, görevler (PST içinden)             | Tek seferlik içe/dışa aktarım (`--dry-run`) |
+| **Toplu CSV**                   | RFC 4180 CSV                                                                 | Kullanıcı/kota/maildir oluşturma ve domain alias yükleme         | Satır doğrulamalı (`--dry-run`)             |
+| **Canlı Pod Move (`pod_move`)** | İmzalı dahili Pod-Bridge aktarımı                                            | Kullanıcının tüm `objectstore` deposu + `homeserver` geçişi      | Kesintisiz aşamalı cutover                  |
 
 ---
 
@@ -154,6 +154,36 @@ Veya REST (`POST /admin/migrations/pod-move`) / MCP (`move_mailbox`) üzerinden:
 
 ---
 
-## 6. Küresel Migrasyon Limitleri
+## 6. Migrasyon Sonrası Shadow Parity Doğrulaması (`hermex-admin migrate verify`)
+
+MX kesimi yapmadan veya eski posta sunucusunu kapatmadan önce hedef hermEX posta kutusunun kaynakla uyuştuğunu klasör yapısı, ileti adedi, boyut (opsiyonel byte veya yüzde toleranslı), `Message-ID` kümesi ve canonical özet hash (`Message-ID`, `Subject`, `From`, UTC `Date`, `--deep` modunda normalize gövde/ek hash'i) üzerinden doğrulayabilirsiniz.
+
+Desteklenen doğrulama kaynakları: `imap` (parola, `XOAUTH2`, `OAUTHBEARER`), `m365_graph`, `google_workspace` ve `pst`. Tüm çalıştırmalar salt-okunurdur ve `migration_verifications` tablosuna kaydedilir.
+
+```bash
+# Yerel PST arşivi ile doğrulama (exit 0=pass, 1=drift, 2=error)
+hermex-admin migrate verify \
+  --email=alice@example.com \
+  --pst-file=/tmp/alice.pst \
+  --deep \
+  --size-tolerance-pct=5
+
+# Kayıtlı migrasyon endpoint'i ile doğrulama (IMAP, Microsoft Graph veya Google Workspace)
+hermex-admin migrate verify \
+  --email=alice@example.com \
+  --endpoint-id=1 \
+  --source-user=alice@legacy.example \
+  --deep \
+  --json
+```
+
+- **Admin Panel**: `/admin/ui/migration` sayfasından doğrulama çalıştırabilir, geçmiş raporları inceleyebilir ve silebilirsiniz.
+- **REST API**: `POST /admin/migrations/verify` (IMAP/Graph/Google için JSON veya PST için `multipart/form-data` `file` yükleme; HTTP üzerinden `pst_path` reddedilir), `GET /admin/migrations/verifications`, `GET /admin/migrations/verifications/{id}`, `DELETE /admin/migrations/verifications/{id}`.
+- **MCP**: `verify_migration`, `list_migration_verifications`, `show_migration_verification`, `delete_migration_verification`.
+- **Çoklu Pod**: Hedef posta kutusu başka bir pod üzerindeyse Pod-Bridge (`/_internal/cluster/pod/admin/migration-snapshot`) üzerinden imzalı salt-okunur snapshot okunur.
+
+---
+
+## 7. Küresel Migrasyon Limitleri
 
 Maksimum arşiv yükleme boyutunu (`MaxUploadBytes`), eşzamanlı worker sayısını ve IMAP paket boyutlarını **System -> Limits -> Migration** (`/admin/ui/limits`), `PUT /admin/migration-settings`, `hermex-admin set-migration-settings` veya MCP `set_migration_settings` ile ayarlayın.

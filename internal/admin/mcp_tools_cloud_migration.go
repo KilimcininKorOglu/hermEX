@@ -3,6 +3,7 @@ package admin
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -107,6 +108,75 @@ func (s *Server) registerCloudMigrationMCPTools(srv *mcp.Server, sess mcpSession
 	s.registerMigrationEndpointMCPTools(srv, sess)
 	s.registerMigrationBatchMCPTools(srv, sess)
 	s.registerCloudJobMCPTools(srv, sess)
+	s.registerMigrationVerifyMCPTools(srv, sess)
+}
+
+type mcpVerifyMigrationIn struct {
+	TargetEmail        string   `json:"target_email"`
+	SourceKind         string   `json:"source_kind,omitempty" jsonschema:"imap, m365_graph, or google_workspace"`
+	EndpointID         int64    `json:"endpoint_id,omitempty"`
+	JobID              int64    `json:"job_id,omitempty"`
+	SourceUser         string   `json:"source_user,omitempty"`
+	Host               string   `json:"host,omitempty"`
+	Port               int      `json:"port,omitempty"`
+	TLSMode            string   `json:"tls_mode,omitempty"`
+	VerifyTLS          *bool    `json:"verify_tls,omitempty"`
+	Password           string   `json:"password,omitempty"`
+	AuthMode           string   `json:"auth_mode,omitempty"`
+	AccessToken        string   `json:"access_token,omitempty"`
+	RefreshToken       string   `json:"refresh_token,omitempty"`
+	TokenURL           string   `json:"token_url,omitempty"`
+	ClientID           string   `json:"client_id,omitempty"`
+	ClientSecret       string   `json:"client_secret,omitempty"`
+	Scopes             string   `json:"scopes,omitempty"`
+	BaseURL            string   `json:"base_url,omitempty"`
+	FolderPrefix       string   `json:"folder_prefix,omitempty"`
+	Exclude            []string `json:"exclude,omitempty"`
+	Deep               bool     `json:"deep,omitempty"`
+	SizeToleranceBytes int64    `json:"size_tolerance_bytes,omitempty"`
+	SizeTolerancePct   float64  `json:"size_tolerance_pct,omitempty"`
+}
+
+type mcpListVerificationsIn struct {
+	TargetEmail string `json:"target_email,omitempty"`
+	JobID       int64  `json:"job_id,omitempty"`
+	Limit       int    `json:"limit,omitempty"`
+}
+
+func (s *Server) registerMigrationVerifyMCPTools(srv *mcp.Server, sess mcpSession) {
+	apiCallTool(s, srv, sess, tierDomainWrite, true, "verify_migration",
+		"Run a read-only Shadow Parity verification comparing IMAP, Microsoft Graph, or Google Workspace against a target hermEX mailbox (use multipart REST/UI or CLI --pst-file for PST archives)",
+		func(in mcpVerifyMigrationIn) (string, string, any, error) {
+			return http.MethodPost, "/admin/migrations/verify", in, nil
+		})
+	apiCallTool(s, srv, sess, tierDomainRead, false, "list_migration_verifications",
+		"List stored Shadow Parity migration verification reports visible to the caller's domain scope",
+		func(in mcpListVerificationsIn) (string, string, any, error) {
+			path := fmt.Sprintf("/admin/migrations/verifications?limit=%d", in.Limit)
+			if in.TargetEmail != "" {
+				path += "&target_email=" + url.QueryEscape(in.TargetEmail)
+			}
+			if in.JobID > 0 {
+				path += fmt.Sprintf("&job_id=%d", in.JobID)
+			}
+			return http.MethodGet, path, nil, nil
+		})
+	apiCallTool(s, srv, sess, tierDomainRead, false, "show_migration_verification",
+		"Show one stored Shadow Parity verification report by ID",
+		func(in mcpIDIn) (string, string, any, error) {
+			if in.ID <= 0 {
+				return "", "", nil, fmt.Errorf("positive id is required")
+			}
+			return http.MethodGet, fmt.Sprintf("/admin/migrations/verifications/%d", in.ID), nil, nil
+		})
+	apiCallTool(s, srv, sess, tierDomainWrite, true, "delete_migration_verification",
+		"Delete one stored Shadow Parity verification report by ID",
+		func(in mcpIDIn) (string, string, any, error) {
+			if in.ID <= 0 {
+				return "", "", nil, fmt.Errorf("positive id is required")
+			}
+			return http.MethodDelete, fmt.Sprintf("/admin/migrations/verifications/%d", in.ID), nil, nil
+		})
 }
 
 func (s *Server) registerMigrationEndpointMCPTools(srv *mcp.Server, sess mcpSession) {

@@ -92,6 +92,42 @@ func (s *Server) migrationPageData(r *http.Request, userID int64, notice panelNo
 	return s.migrationPageDataForScope(r, userID, all, ids, notice)
 }
 
+type migrationVerificationView struct {
+	ID              int64
+	SourceKind      string
+	SourceRef       string
+	TargetEmail     string
+	Status          string
+	Passed          bool
+	DeepMode        bool
+	FoldersMatched  int
+	FoldersMissing  int
+	FoldersExtra    int
+	MessagesMatched int
+	MessagesMissing int
+	MessagesExtra   int
+	HashMismatches  int
+	SizeMismatches  int
+	ErrorMessage    string
+	Created         stamp
+}
+
+func toMigrationVerificationViews(in []directory.MigrationVerification, c clock) []migrationVerificationView {
+	out := make([]migrationVerificationView, 0, len(in))
+	for i := range in {
+		v := in[i]
+		out = append(out, migrationVerificationView{
+			ID: v.ID, SourceKind: v.SourceKind, SourceRef: v.SourceRef, TargetEmail: v.TargetEmail,
+			Status: v.Status, Passed: v.Passed, DeepMode: v.DeepMode,
+			FoldersMatched: v.FoldersMatched, FoldersMissing: v.FoldersMissing, FoldersExtra: v.FoldersExtra,
+			MessagesMatched: v.MessagesMatched, MessagesMissing: v.MessagesMissing, MessagesExtra: v.MessagesExtra,
+			HashMismatches: v.HashMismatches, SizeMismatches: v.SizeMismatches, ErrorMessage: v.ErrorMessage,
+			Created: c.unix(v.FinishedAt / 1000),
+		})
+	}
+	return out
+}
+
 func (s *Server) migrationPageDataForScope(r *http.Request, userID int64, all bool, ids map[int64]bool, notice panelNotice) map[string]any {
 	users := s.scopedUserList(all, ids)
 	servers := enabledServerList(s.dir)
@@ -99,6 +135,9 @@ func (s *Server) migrationPageDataForScope(r *http.Request, userID int64, all bo
 	endpoints, epErr := s.dir.ListMigrationEndpoints(domainIDList(ids), all)
 	batches, bErr := s.dir.ListMigrationBatches(domainIDList(ids), all)
 	jobs, err := s.dir.ListMigrationJobs(domainIDList(ids), all, 100)
+	vers, vErr := s.dir.ListMigrationVerifications(directory.MigrationVerificationFilter{
+		DomainIDs: domainIDList(ids), AllDomains: all, Limit: 50,
+	})
 	c := requestClock(r)
 	views := make([]migrationJobView, 0, len(jobs))
 	for i := range jobs {
@@ -107,20 +146,22 @@ func (s *Server) migrationPageDataForScope(r *http.Request, userID int64, all bo
 	epViews := toMigrationEndpointViews(endpoints)
 	batchViews := toMigrationBatchViews(batches, c)
 	return map[string]any{
-		"Nav":           "migration",
-		"CSRF":          csrfCookieValue(r),
-		"Notice":        notice,
-		"IsSystemAdmin": isSystemAdminPerms(s.adminPerms(userID)),
-		"Domains":       domains,
-		"Users":         users,
-		"Servers":       servers,
-		"Endpoints":     epViews,
-		"EndpointsErr":  s.listFailure("what.migrations", epErr),
-		"Batches":       batchViews,
-		"BatchesErr":    s.listFailure("what.migrations", bErr),
-		"Jobs":          views,
-		"JobsError":     s.listFailure("what.migrations", err),
-		"MaxUploadMB":   s.effectiveMigrationSettings().MaxUploadBytes >> 20,
+		"Nav":              "migration",
+		"CSRF":             csrfCookieValue(r),
+		"Notice":           notice,
+		"IsSystemAdmin":    isSystemAdminPerms(s.adminPerms(userID)),
+		"Domains":          domains,
+		"Users":            users,
+		"Servers":          servers,
+		"Endpoints":        epViews,
+		"EndpointsErr":     s.listFailure("what.migrations", epErr),
+		"Batches":          batchViews,
+		"BatchesErr":       s.listFailure("what.migrations", bErr),
+		"Jobs":             views,
+		"JobsError":        s.listFailure("what.migrations", err),
+		"Verifications":    toMigrationVerificationViews(vers, c),
+		"VerificationsErr": s.listFailure("what.migrations", vErr),
+		"MaxUploadMB":      s.effectiveMigrationSettings().MaxUploadBytes >> 20,
 	}
 }
 

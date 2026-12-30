@@ -138,6 +138,46 @@
 </section>
 
 <section class="card">
+{{template "card-head" (dict "Icon" "shield-check" "Title" "migration.verifyTitle" "Desc" "migration.verifyDesc")}}
+<form class="form-grid" hx-post="/admin/ui/migration/verify" hx-encoding="multipart/form-data" hx-target="#migration-verify-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "migration.targetUser"}}
+<select name="target_email" required>
+{{range .Users}}<option value="{{.Username}}">{{.Username}}</option>{{end}}
+</select></label>
+<label>{{t "migration.verifySourceKind"}}
+<select name="source_kind">
+<option value="pst">PST (.pst)</option>
+<option value="imap">IMAP</option>
+<option value="m365_graph">Microsoft 365 Graph</option>
+<option value="google_workspace">Google Workspace</option>
+</select></label>
+<label>{{t "migration.endpointOptional"}}
+<select name="endpoint_id">
+<option value="0">-</option>
+{{range .Endpoints}}<option value="{{.ID}}">{{.Name}} ({{.Provider}})</option>{{end}}
+</select></label>
+<label>{{t "migration.sourceUser"}} <input type="text" name="source_user"></label>
+<label>{{t "migration.sourceHost"}} <input type="text" name="host" placeholder="imap.example.com"></label>
+<label>{{t "migration.sourcePort"}} <input type="number" name="port" value="993" min="0" max="65535"></label>
+<label>{{t "migration.security"}}
+<select name="tls_mode">
+<option value="ssl">SSL/TLS (993)</option>
+<option value="starttls">STARTTLS (143)</option>
+<option value="none">{{t "migration.tlsNone"}}</option>
+</select></label>
+<label>{{t "migration.sourcePass"}} <input type="password" name="password"></label>
+<label>{{t "migration.verifyTolBytes"}} <input type="number" name="size_tolerance_bytes" value="0" min="0"></label>
+<label>{{t "migration.verifyTolPct"}} <input type="number" name="size_tolerance_pct" value="0" min="0" max="100" step="0.1"></label>
+<label>{{t "migration.pstFile"}} ({{.MaxUploadMB}} MB) <input type="file" name="file" accept=".pst"></label>
+<div class="checks">
+<label class="check"><input type="checkbox" name="deep" value="1"> {{t "migration.verifyDeep"}}</label>
+</div>
+<button type="submit">{{t "migration.verifyRun"}}</button>
+</form>
+<div id="migration-verify-panel">{{template "migration-verify-panel" .}}</div>
+</section>
+
+<section class="card">
 {{template "card-head" (dict "Icon" "archive" "Title" "migration.archiveTitle" "Desc" "migration.archiveDesc")}}
 <form class="form-grid" method="get" action="/admin/ui/migration/export">
 <label>{{t "migration.targetUser"}}
@@ -309,6 +349,26 @@
 {{end}}
 
 {{define "migration-archive-result"}}{{template "notice" .Notice}}{{end}}
+
+{{define "migration-verify-panel"}}
+{{template "notice" .Notice}}
+<table class="grid">
+<thead><tr><th>ID</th><th>{{t "migration.colTarget"}}</th><th>{{t "migration.colSource"}}</th><th>{{t "migration.colStatus"}}</th><th>{{t "migration.verifyColFolders"}}</th><th>{{t "migration.verifyColMessages"}}</th><th>{{t "migration.verifyColMismatches"}}</th><th>{{t "migration.colActions"}}</th></tr></thead>
+<tbody>
+{{range .Verifications}}<tr>
+<td>#{{.ID}}</td>
+<td>{{.TargetEmail}}</td>
+<td>{{.SourceKind}}{{if .SourceRef}} ({{.SourceRef}}){{end}}</td>
+<td><span class="badge">{{.Status}}</span>{{if .DeepMode}} <small>deep</small>{{end}}</td>
+<td>{{.FoldersMatched}} ok / {{.FoldersMissing}} miss / {{.FoldersExtra}} extra</td>
+<td>{{.MessagesMatched}} ok / {{.MessagesMissing}} miss / {{.MessagesExtra}} extra</td>
+<td>hash: {{.HashMismatches}} / size: {{.SizeMismatches}}{{if .ErrorMessage}} <small class="error">{{.ErrorMessage}}</small>{{end}}</td>
+<td class="nowrap"><button type="button" class="secondary" hx-post="/admin/ui/migration/verifications/{{.ID}}/delete" hx-target="#migration-verify-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>{{t "migration.delete"}}</button></td>
+</tr>
+{{else}}<tr><td colspan="8" class="empty{{if .VerificationsErr}} failed{{end}}">{{t (or .VerificationsErr "migration.verifyNone")}}</td></tr>{{end}}
+</tbody>
+</table>
+{{end}}
 
 {{define "migration-contacts-result"}}{{template "notice" .Notice}}{{end}}
 

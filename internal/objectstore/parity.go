@@ -1,0 +1,355 @@
+package objectstore
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"mime"
+	"mime/multipart"
+	"net/mail"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"hermex/internal/mapi"
+)
+
+// ParityMessage holds normalized mail identity, size, and digest fields used
+// for cross-provider Shadow Parity verification.
+type ParityMessage struct {
+	FolderKey string `json:"folder_key"`
+	MessageID string `json:"message_id"`
+	Subject   string `json:"subject,omitempty"`
+	From      string `json:"from,omitempty"`
+	DateUnix  int64  `json:"date_unix,omitempty"`
+	Size      int64  `json:"size"`
+	BodyHash  string `json:"body_hash,omitempty"`
+	Digest    string `json:"digest"`
+}
+
+// ParityFolder summarizes one mail folder inside a ParitySnapshot.
+type ParityFolder struct {
+	Key          string `json:"key"`
+	Path         string `json:"path"`
+	MessageCount int    `json:"message_count"`
+	TotalBytes   int64  `json:"total_bytes"`
+}
+
+// ParitySnapshot captures a read-only folder, count, size, and digest inventory
+// of a source or destination mailbox.
+type ParitySnapshot struct {
+	Folders    []ParityFolder  `json:"folders"`
+	Messages   []ParityMessage `json:"messages"`
+	TotalBytes int64           `json:"total_bytes"`
+}
+
+var parityFolderAliases = map[string]string{
+	"inbox":                "inbox",
+	"sent":                 "sent",
+	"sent items":           "sent",
+	"sent mail":            "sent",
+	"sent messages":        "sent",
+	"gönderilenler":        "sent",
+	"gönderilmiş öğeler":   "sent",
+	"draft":                "drafts",
+	"drafts":               "drafts",
+	"taslaklar":            "drafts",
+	"trash":                "trash",
+	"deleted":              "trash",
+	"deleted items":        "trash",
+	"deleted messages":     "trash",
+	"bin":                  "trash",
+	"çöp kutusu":           "trash",
+	"silinmiş öğeler":      "trash",
+	"junk":                 "junk",
+	"junk e-mail":          "junk",
+	"junk email":           "junk",
+	"spam":                 "junk",
+	"önemsiz e-posta":      "junk",
+	"archive":              "archive",
+	"arşiv":                "archive",
+	"outbox":               "outbox",
+	"snoozed":              "snoozed",
+	"conversation history": "conversation history",
+}
+
+// NormalizeParityFolderPath maps provider-specific folder names and well-known
+// localized names onto a canonical lowercase slash-separated path key.
+func NormalizeParityFolderPath(raw string) string {
+	trimmed := strings.Trim(strings.TrimSpace(raw), "/")
+	if trimmed == "" {
+		return ""
+	}
+	parts := strings.Split(trimmed, "/")
+	clean := make([]string, 0, len(parts))
+	for _, p := range parts {
+		seg := strings.ToLower(strings.TrimSpace(p))
+		if seg == "" {
+			continue
+		}
+		if len(clean) == 0 {
+			if alias, ok := parityFolderAliases[seg]; ok {
+				seg = alias
+			}
+		}
+		clean = append(clean, seg)
+	}
+	if len(clean) == 0 {
+		return ""
+	}
+	return strings.Join(clean, "/")
+}
+
+// NormalizeParitySubject collapses whitespace and lowercases a message subject.
+func NormalizeParitySubject(raw string) string {
+	fields := strings.Fields(strings.ToLower(strings.TrimSpace(raw)))
+	return strings.Join(fields, " ")
+}
+
+// NormalizeParityAddress extracts a lowercase RFC 5322 email address when parseable.
+func NormalizeParityAddress(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if addr, err := mail.ParseAddress(trimmed); err == nil && strings.TrimSpace(addr.Address) != "" {
+		return strings.ToLower(strings.TrimSpace(addr.Address))
+	}
+	return strings.ToLower(strings.Trim(trimmed, "<> "))
+}
+
+// CanonicalMessageDigest computes a deterministic SHA-256 digest over normalized
+// message metadata and optional normalized body hash.
+func CanonicalMessageDigest(m ParityMessage, deep bool) string {
+	h := sha256.New()
+	writeHashString(h, "msg_id="+NormalizeDedupMessageID(m.MessageID)+"\n")
+	writeHashString(h, "subject="+NormalizeParitySubject(m.Subject)+"\n")
+	writeHashString(h, "from="+NormalizeParityAddress(m.From)+"\n")
+	writeHashString(h, "date="+strconv.FormatInt(m.DateUnix, 10)+"\n")
+	if deep && m.BodyHash != "" {
+		writeHashString(h, "body="+strings.ToLower(strings.TrimSpace(m.BodyHash))+"\n")
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// CanonicalBodyHashFromParts computes a deterministic SHA-256 digest over
+// normalized text body and sorted attachment metadata tokens.
+func CanonicalBodyHashFromParts(bodyText string, attTokens []string) string {
+	normText := normalizeParityText(bodyText)
+	sorted := slices.Clone(attTokens)
+	slices.Sort(sorted)
+	h := sha256.New()
+	writeHashString(h, "text="+normText+"\n")
+	for _, tok := range sorted {
+		writeHashString(h, "att="+strings.ToLower(strings.TrimSpace(tok))+"\n")
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func writeHashString(w io.Writer, s string) {
+	if _, err := io.WriteString(w, s); err != nil {
+		return
+	}
+}
+
+func normalizeParityText(raw string) string {
+	replaced := strings.ReplaceAll(raw, "\r\n", "\n")
+	replaced = strings.ReplaceAll(replaced, "\r", "\n")
+	return strings.Join(strings.Fields(replaced), " ")
+}
+
+// ExtractEMLParityMeta parses RFC 5322 message headers and optional normalized
+// body/attachment hash without mutating any store state.
+func ExtractEMLParityMeta(folderKey string, raw []byte, deep bool) ParityMessage {
+	pm := ParityMessage{FolderKey: NormalizeParityFolderPath(folderKey), Size: int64(len(raw))}
+	msg, err := mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		if deep {
+			pm.BodyHash = CanonicalBodyHashFromParts(string(raw), nil)
+		}
+		pm.Digest = CanonicalMessageDigest(pm, deep)
+		return pm
+	}
+	pm.MessageID = NormalizeDedupMessageID(msg.Header.Get("Message-ID"))
+	pm.Subject = NormalizeParitySubject(decodeMIMEWordSafe(msg.Header.Get("Subject")))
+	pm.From = NormalizeParityAddress(msg.Header.Get("From"))
+	if dt, dErr := msg.Header.Date(); dErr == nil && !dt.IsZero() {
+		pm.DateUnix = dt.UTC().Unix()
+	}
+	if deep {
+		pm.BodyHash = extractMIMEBodyHash(msg.Header.Get("Content-Type"), msg.Body)
+	}
+	pm.Digest = CanonicalMessageDigest(pm, deep)
+	return pm
+}
+
+func decodeMIMEWordSafe(raw string) string {
+	dec := new(mime.WordDecoder)
+	out, err := dec.DecodeHeader(raw)
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
+func extractMIMEBodyHash(contentType string, body io.Reader) string {
+	data, err := io.ReadAll(io.LimitReader(body, 64<<20))
+	if err != nil {
+		return ""
+	}
+	mt, params, pErr := mime.ParseMediaType(contentType)
+	if pErr != nil || !strings.HasPrefix(strings.ToLower(mt), "multipart/") || params["boundary"] == "" {
+		return CanonicalBodyHashFromParts(string(data), nil)
+	}
+	texts, atts := walkMultipartParity(params["boundary"], data)
+	return CanonicalBodyHashFromParts(strings.Join(texts, "\n"), atts)
+}
+
+func walkMultipartParity(boundary string, data []byte) ([]string, []string) {
+	mr := multipart.NewReader(bytes.NewReader(data), boundary)
+	var texts []string
+	var atts []string
+	for {
+		part, err := mr.NextPart()
+		if err != nil {
+			break
+		}
+		partBody, rErr := io.ReadAll(io.LimitReader(part, 32<<20))
+		if cErr := part.Close(); cErr != nil && rErr == nil {
+			rErr = cErr
+		}
+		if rErr != nil {
+			continue
+		}
+		pTexts, pAtts := classifyMIMEPart(part, partBody)
+		texts = append(texts, pTexts...)
+		atts = append(atts, pAtts...)
+	}
+	return texts, atts
+}
+
+func classifyMIMEPart(part *multipart.Part, body []byte) ([]string, []string) {
+	mt, params, err := mime.ParseMediaType(part.Header.Get("Content-Type"))
+	if err == nil && strings.HasPrefix(strings.ToLower(mt), "multipart/") && params["boundary"] != "" {
+		return walkMultipartParity(params["boundary"], body)
+	}
+	if fn := part.FileName(); fn != "" {
+		return nil, []string{fmt.Sprintf("%s:%d", strings.ToLower(strings.TrimSpace(fn)), len(body))}
+	}
+	if err == nil && strings.EqualFold(mt, "text/plain") {
+		return []string{string(body)}, nil
+	}
+	return nil, nil
+}
+
+// BuildParitySnapshot constructs a read-only Shadow Parity snapshot across all
+// mail folders in the store. It never writes cache files or modifies index rows.
+func (s *Store) BuildParitySnapshot(deep bool) (ParitySnapshot, error) {
+	folders, err := s.MailFolderIDs()
+	if err != nil {
+		return ParitySnapshot{}, err
+	}
+	snap := ParitySnapshot{
+		Folders:  make([]ParityFolder, 0, len(folders)),
+		Messages: []ParityMessage{},
+	}
+	for _, fp := range folders {
+		pf, msgs, fErr := s.buildFolderParity(fp, deep)
+		if fErr != nil {
+			return ParitySnapshot{}, fErr
+		}
+		snap.Folders = append(snap.Folders, pf)
+		snap.Messages = append(snap.Messages, msgs...)
+		snap.TotalBytes += pf.TotalBytes
+	}
+	return snap, nil
+}
+
+func (s *Store) buildFolderParity(fp FolderPathInfo, deep bool) (ParityFolder, []ParityMessage, error) {
+	key := NormalizeParityFolderPath(fp.Path)
+	msgs, err := s.ListMessages(fp.ID)
+	if err != nil {
+		return ParityFolder{}, nil, err
+	}
+	pf := ParityFolder{Key: key, Path: fp.Path, MessageCount: len(msgs)}
+	out := make([]ParityMessage, 0, len(msgs))
+	for _, m := range msgs {
+		pm, pErr := s.buildMessageParity(fp.ID, key, m, deep)
+		if pErr != nil {
+			return ParityFolder{}, nil, pErr
+		}
+		pf.TotalBytes += pm.Size
+		out = append(out, pm)
+	}
+	return pf, out, nil
+}
+
+func (s *Store) buildMessageParity(folderID int64, folderKey string, m MessageInfo, deep bool) (ParityMessage, error) {
+	props, err := s.GetMessageProperties(
+		m.ID,
+		mapi.PrInternetMessageID,
+		mapi.PrSubject,
+		mapi.PrSenderEmailAddress,
+		mapi.PrSentRepresentingEmailAddress,
+		mapi.PrClientSubmitTime,
+		mapi.PrMessageDeliveryTime,
+	)
+	if err != nil {
+		return ParityMessage{}, err
+	}
+	mid, hasMID := stringProp(props, mapi.PrInternetMessageID)
+	if !hasMID {
+		mid = ""
+	}
+	subj, hasSubj := stringProp(props, mapi.PrSubject)
+	if !hasSubj {
+		subj = m.Subject
+	}
+	sender := paritySenderFromProps(props, m.Sender)
+	dateUnix := parityDateFromProps(props, m.InternalDate)
+	pm := ParityMessage{
+		FolderKey: folderKey,
+		MessageID: NormalizeDedupMessageID(mid),
+		Subject:   NormalizeParitySubject(subj),
+		From:      NormalizeParityAddress(sender),
+		DateUnix:  dateUnix,
+		Size:      m.Size,
+	}
+	if deep {
+		raw, rErr := s.ReadMessageRawReadOnly(folderID, m.UID)
+		if rErr != nil {
+			return ParityMessage{}, rErr
+		}
+		extracted := ExtractEMLParityMeta(folderKey, raw, true)
+		pm.BodyHash = extracted.BodyHash
+	}
+	pm.Digest = CanonicalMessageDigest(pm, deep)
+	return pm, nil
+}
+
+func paritySenderFromProps(props mapi.PropertyValues, fallback string) string {
+	if s, ok := stringProp(props, mapi.PrSenderEmailAddress); ok && strings.TrimSpace(s) != "" {
+		return s
+	}
+	if s, ok := stringProp(props, mapi.PrSentRepresentingEmailAddress); ok && strings.TrimSpace(s) != "" {
+		return s
+	}
+	return fallback
+}
+
+func parityDateFromProps(props mapi.PropertyValues, fallback time.Time) int64 {
+	for _, tag := range []mapi.PropTag{mapi.PrClientSubmitTime, mapi.PrMessageDeliveryTime} {
+		if v, ok := props.Get(tag); ok {
+			if nt, okT := v.(uint64); okT && nt > 0 {
+				return mapi.NTTimeToUnix(nt).UTC().Unix()
+			}
+		}
+	}
+	if fallback.IsZero() {
+		return 0
+	}
+	return fallback.UTC().Unix()
+}
