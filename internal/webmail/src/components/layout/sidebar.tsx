@@ -374,40 +374,52 @@ const savedSearchInput = (form: SavedSearchForm, name: string) => ({
   base_folders: form.baseFolders,
 })
 
+function sidebarLogoSizeClass(size: string | undefined): string {
+  if (size === "sm") return "h-7 w-7"
+  if (size === "lg") return "h-11 w-11"
+  return "h-9 w-9"
+}
+
+function showSidebarLogoMark(mode: string | undefined, isExpanded: boolean): boolean {
+  if (mode === "name-only") return !isExpanded
+  return true
+}
+
+function showSidebarBrandText(mode: string | undefined, isExpanded: boolean): boolean {
+  if (!isExpanded) return false
+  return mode !== "logo-only"
+}
+
+function SidebarBrandIcon({ logoSrc, appName, sizeClass }: { logoSrc: string | undefined; appName: string; sizeClass: string }) {
+  if (logoSrc) {
+    return <img src={logoSrc} alt={appName} className={cn(sizeClass, "shrink-0 rounded-lg object-contain")} />
+  }
+  return (
+    <div className={cn(sizeClass, "flex shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground")}>
+      <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2">
+        <path d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+      </svg>
+    </div>
+  )
+}
+
 // SidebarLogo renders the brand mark and, when expanded, the collapse button.
 const SidebarLogo = ({ isExpanded, onToggle }: { isExpanded: boolean; onToggle: () => void }) => {
   const branding = useBrandingContext()
   const appName = branding?.app_name || "hermEX"
   const logoSrc = safeBrandingURL(branding?.logo_url)
+  const sizeClass = sidebarLogoSizeClass(branding?.logo_size)
+  const mode = branding?.sidebar_logo_mode
+  const showLogo = showSidebarLogoMark(mode, isExpanded)
+  const showText = showSidebarBrandText(mode, isExpanded)
   return (
-    <div className="flex h-16 shrink-0 items-center justify-between border-b px-4">
+    <div className="flex h-16 shrink-0 items-center justify-between border-b px-4 text-[var(--color-sidebar-foreground,inherit)]">
       <div className={cn("flex items-center gap-3", !isExpanded && "justify-center w-full")}>
-        {logoSrc ? (
-          <img src={logoSrc} alt={appName} className="h-9 w-9 shrink-0 rounded-lg object-contain" />
-        ) : (
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-primary to-primary/80 shadow-lg shadow-primary/25">
-            <svg
-              viewBox="0 0 24 24"
-              className="h-5 w-5 text-primary-foreground"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-            >
-              <path d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
-            </svg>
-          </div>
-        )}
-        {isExpanded && (
-          <span className="font-semibold text-lg tracking-tight truncate">{appName}</span>
-        )}
+        {showLogo && <SidebarBrandIcon logoSrc={logoSrc} appName={appName} sizeClass={sizeClass} />}
+        {showText && <span className="font-semibold text-lg tracking-tight truncate">{appName}</span>}
       </div>
       {isExpanded && (
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-8 w-8"
-          onClick={onToggle}
-        >
+        <Button variant="ghost" size="icon" className="h-8 w-8" onClick={onToggle}>
           <ChevronLeft className="h-4 w-4" />
         </Button>
       )}

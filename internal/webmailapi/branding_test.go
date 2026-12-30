@@ -154,12 +154,20 @@ func TestHandleBrandingExtendedAndAssetSandbox(t *testing.T) {
 		StaticAccounts: directory.StaticAccounts{},
 		eff: map[string]directory.DomainBranding{
 			"acme.test": {
-				AppName:      "Acme Mail",
-				PrimaryColor: "#112233",
-				AccentColor:  "#2255aa",
-				FaviconURL:   "/api/v1/branding/assets/domain/1/favicon?v=abcdef123456",
-				PrivacyURL:   "https://acme.test/privacy",
-				TermsURL:     "https://acme.test/terms",
+				AppName:         "Acme Mail",
+				PrimaryColor:    "#112233",
+				AccentColor:     "#2255aa",
+				BorderColor:     "#cbd5e1",
+				ButtonTextColor: "#ffffff",
+				BorderRadius:    "lg",
+				FontFamily:      "inter",
+				LogoAlign:       "center",
+				LoginLayout:     "centered",
+				LogoSize:        "lg",
+				SidebarLogoMode: "logo-only",
+				FaviconURL:      "/api/v1/branding/assets/domain/1/favicon?v=abcdef123456",
+				PrivacyURL:      "https://acme.test/privacy",
+				TermsURL:        "https://acme.test/terms",
 			},
 		},
 		asset: map[string]directory.BrandingAsset{
@@ -181,8 +189,11 @@ func TestHandleBrandingExtendedAndAssetSandbox(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatalf("decode branding: %v", err)
 	}
-	if out["privacy_url"] != "https://acme.test/privacy" || out["accent_color"] != "#2255aa" {
+	if out["privacy_url"] != "https://acme.test/privacy" || out["accent_color"] != "#2255aa" || out["border_radius"] != "lg" || out["login_layout"] != "centered" || out["sidebar_logo_mode"] != "logo-only" {
 		t.Fatalf("unexpected extended branding: %+v", out)
+	}
+	if _, hasDraft := out["draft"]; hasDraft {
+		t.Fatalf("public branding endpoint must never expose draft: %+v", out)
 	}
 
 	assetRec := httptest.NewRecorder()

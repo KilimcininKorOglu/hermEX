@@ -36,6 +36,10 @@ describe("BrandingContext", () => {
         app_name: "Acme Webmail",
         primary_color: "#0f766e",
         accent_color: "#115e59",
+        border_color: "#cbd5e1",
+        button_text_color: "#ffffff",
+        border_radius: "lg",
+        font_family: "inter",
         favicon_url: "/api/v1/branding/assets/domain/1/favicon?v=abcdef123456",
       }),
     } as Response)
@@ -60,7 +64,47 @@ describe("BrandingContext", () => {
 
     expect(host.textContent).toBe("Acme Webmail")
     expect(document.documentElement.style.getPropertyValue("--color-primary")).toBe("#0f766e")
+    expect(document.documentElement.style.getPropertyValue("--color-border")).toBe("#cbd5e1")
+    expect(document.documentElement.style.getPropertyValue("--color-primary-foreground")).toBe("#ffffff")
+    expect(document.documentElement.style.getPropertyValue("--radius")).toBe("0.75rem")
+    expect(document.documentElement.style.getPropertyValue("--font-sans")).toContain("Inter")
     expect(document.querySelector('link[rel="icon"]')?.getAttribute("href")).toBe("/api/v1/branding/assets/domain/1/favicon?v=abcdef123456")
+    await act(async () => root.unmount())
+    host.remove()
+  })
+
+  it("ignores disallowed CSS tokens and invalid hex values", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        app_name: "Safe Webmail",
+        border_color: "url(https://evil.test)",
+        border_radius: "999px; background:red",
+        font_family: "Comic Sans MS",
+      }),
+    } as Response)
+
+    const host = document.createElement("div")
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <ThemeProvider defaultTheme="light">
+            <BrandingProvider>
+              <Probe />
+            </BrandingProvider>
+          </ThemeProvider>
+        </I18nProvider>,
+      )
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    expect(document.documentElement.style.getPropertyValue("--color-border")).toBe("")
+    expect(document.documentElement.style.getPropertyValue("--radius")).toBe("")
+    expect(document.documentElement.style.getPropertyValue("--font-sans")).toBe("")
     await act(async () => root.unmount())
     host.remove()
   })

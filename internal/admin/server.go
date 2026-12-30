@@ -450,8 +450,18 @@ type Directory interface {
 	SetDomainSpamThreshold(domain string, threshold *int) error
 	GetDomainBranding(domain string) (directory.DomainBranding, bool, error)
 	SetDomainBranding(domain string, b directory.DomainBranding) error
+	GetDomainBrandingState(domain string) (directory.BrandingThemeState, error)
+	SetDomainBrandingDraft(domain string, b directory.DomainBranding) error
+	DiscardDomainBrandingDraft(domain string) error
+	PublishDomainBranding(domain string) error
+	RollbackDomainBranding(domain string) (bool, error)
 	GetOrgBranding(orgID int64) (directory.DomainBranding, bool, error)
 	SetOrgBranding(orgID int64, b directory.DomainBranding) (bool, error)
+	GetOrgBrandingState(orgID int64) (directory.BrandingThemeState, error)
+	SetOrgBrandingDraft(orgID int64, b directory.DomainBranding) (bool, error)
+	DiscardOrgBrandingDraft(orgID int64) (bool, error)
+	PublishOrgBranding(orgID int64) (bool, error)
+	RollbackOrgBranding(orgID int64) (bool, error)
 	GetEffectiveDomainBranding(domain string) (directory.DomainBranding, bool, error)
 	UpsertBrandingAsset(scopeType string, scopeID int64, kind string, data []byte) (directory.BrandingAsset, error)
 	GetBrandingAsset(scopeType string, scopeID int64, kind string) (directory.BrandingAsset, bool, error)
@@ -1915,6 +1925,16 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /admin/orgs/{orgID}/branding", s.protect(s.requireSystem(http.HandlerFunc(s.handleGetOrgBranding))))
 	mux.Handle("PUT /admin/orgs/{orgID}/branding", s.protect(s.requireSystem(http.HandlerFunc(s.handleSetOrgBranding))))
 	mux.HandleFunc("PUT /admin/ui/orgs/{orgID}/branding", s.handleUISaveOrgBranding)
+	mux.HandleFunc("GET /admin/ui/branding/editor", s.handleUIBrandingEditor)
+	mux.HandleFunc("PUT /admin/ui/branding/editor/{scope}/{id}/draft", s.handleUISaveBrandingDraft)
+	mux.HandleFunc("POST /admin/ui/branding/editor/{scope}/{id}/publish", s.handleUIPublishBranding)
+	mux.HandleFunc("POST /admin/ui/branding/editor/{scope}/{id}/discard", s.handleUIDiscardBrandingDraft)
+	mux.HandleFunc("POST /admin/ui/branding/editor/{scope}/{id}/rollback", s.handleUIRollbackBranding)
+	mux.Handle("GET /admin/branding/editor/{scope}/{id}", s.protect(http.HandlerFunc(s.handleGetBrandingThemeAPI)))
+	mux.Handle("PUT /admin/branding/editor/{scope}/{id}/draft", s.protect(http.HandlerFunc(s.handleSetBrandingDraftAPI)))
+	mux.Handle("POST /admin/branding/editor/{scope}/{id}/publish", s.protect(http.HandlerFunc(s.handlePublishBrandingAPI)))
+	mux.Handle("POST /admin/branding/editor/{scope}/{id}/discard", s.protect(http.HandlerFunc(s.handleDiscardBrandingDraftAPI)))
+	mux.Handle("POST /admin/branding/editor/{scope}/{id}/rollback", s.protect(http.HandlerFunc(s.handleRollbackBrandingAPI)))
 	mux.Handle("POST /admin/branding/assets/{scope}/{id}/{kind}", s.protect(http.HandlerFunc(s.handleUploadBrandingAsset)))
 	mux.Handle("DELETE /admin/branding/assets/{scope}/{id}/{kind}", s.protect(http.HandlerFunc(s.handleDeleteBrandingAsset)))
 	mux.HandleFunc("POST /admin/ui/branding/assets/{scope}/{id}", s.handleUIUploadBrandingAsset)

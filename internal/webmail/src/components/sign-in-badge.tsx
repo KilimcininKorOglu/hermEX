@@ -1,10 +1,16 @@
 import type { CSSProperties, ReactNode } from "react"
 import { useI18n } from "@/hooks/useI18n"
 import { LoginPrefs } from "@/components/login-prefs"
+import { useTheme } from "@/components/theme-provider"
 import {
+  BRANDING_CARD_SHADOW_MAP,
+  BRANDING_FONT_MAP,
+  BRANDING_RADIUS_MAP,
   type Branding,
   safeBrandingURL,
+  safeEnum,
   safeHex,
+  safeToken,
   useBrandingContext,
 } from "@/contexts/BrandingContext"
 import "@/styles/badge.css"
@@ -36,18 +42,45 @@ export function inkFor(color: string): string {
   return contrast(band, luminance(0x15, 0x14, 0x13)) > contrast(band, 1) ? DARK_INK : LIGHT_INK
 }
 
-function badgeStyle(branding: Branding | null): CSSProperties | undefined {
-  if (!branding) return undefined
-  const vars: Record<string, string> = {}
-  const color = safeHex(branding.primary_color)
-  if (color) {
-    vars["--badge-brand"] = color
-    vars["--badge-brand-ink"] = inkFor(color)
+function pickThemeColor(isDark: boolean, darkVal?: string, lightVal?: string): string | undefined {
+  return safeHex(isDark ? darkVal || lightVal : lightVal)
+}
+
+function setHexVar(vars: Record<string, string>, name: string, val: string | undefined): void {
+  if (val) vars[name] = val
+}
+
+function applyBadgeColors(vars: Record<string, string>, branding: Branding, isDark: boolean): void {
+  const primary = pickThemeColor(isDark, branding.dark_primary_color, branding.primary_color)
+  if (primary) {
+    vars["--badge-brand"] = primary
+    const btnInk = pickThemeColor(isDark, branding.dark_button_text_color, branding.button_text_color)
+    vars["--badge-brand-ink"] = btnInk || inkFor(primary)
   }
-  const bgColor = safeHex(branding.login_bg_color)
-  if (bgColor) vars["--badge-panel-bg"] = bgColor
+  setHexVar(vars, "--badge-panel-bg", safeHex(branding.login_bg_color))
+  setHexVar(vars, "--badge-card-bg", pickThemeColor(isDark, branding.dark_login_card_color, branding.login_card_color))
+  setHexVar(vars, "--badge-line", pickThemeColor(isDark, branding.dark_border_color, branding.border_color))
+  setHexVar(vars, "--badge-input", pickThemeColor(isDark, branding.dark_input_color, branding.input_color))
+}
+
+function applyBadgeTokens(vars: Record<string, string>, branding: Branding): void {
   const bgURL = safeBrandingURL(branding.login_bg_url)
   if (bgURL) vars["--badge-panel-image"] = `url("${bgURL}")`
+  const cardRadius = safeToken(branding.login_card_radius, BRANDING_RADIUS_MAP)
+  if (cardRadius) vars["--badge-card-radius"] = cardRadius
+  const fieldRadius = safeToken(branding.border_radius, BRANDING_RADIUS_MAP)
+  if (fieldRadius) vars["--badge-radius"] = fieldRadius
+  const cardShadow = safeToken(branding.login_card_shadow, BRANDING_CARD_SHADOW_MAP)
+  if (cardShadow) vars["--badge-card-shadow"] = cardShadow
+  const font = safeToken(branding.font_family, BRANDING_FONT_MAP)
+  if (font) vars["--badge-font"] = font
+}
+
+function badgeStyle(branding: Branding | null, isDark: boolean): CSSProperties | undefined {
+  if (!branding) return undefined
+  const vars: Record<string, string> = {}
+  applyBadgeColors(vars, branding, isDark)
+  applyBadgeTokens(vars, branding)
   return Object.keys(vars).length > 0 ? (vars as CSSProperties) : undefined
 }
 
@@ -101,6 +134,15 @@ export function LoginFooter({
   )
 }
 
+function badgeLayoutAttrs(branding: Branding | null) {
+  return {
+    layout: safeEnum(branding?.login_layout, ["centered", "split"] as const) ?? "split",
+    logoAlign: safeEnum(branding?.logo_align, ["left", "center", "right"] as const) ?? "left",
+    logoSize: safeEnum(branding?.logo_size, ["sm", "md", "lg"] as const) ?? "md",
+    buttonStyle: safeEnum(branding?.button_style, ["solid", "outline"] as const) ?? "solid",
+  }
+}
+
 export function SignInBadge({
   branding,
   state,
@@ -111,10 +153,19 @@ export function SignInBadge({
   children: ReactNode
 }) {
   const { t } = useI18n()
+  const { resolvedTheme } = useTheme()
   const appName = branding?.app_name || "hermEX"
   const logoSrc = safeBrandingURL(branding?.logo_url) || "/favicon.svg"
+  const attrs = badgeLayoutAttrs(branding)
   return (
-    <div className="badge-page" style={badgeStyle(branding)}>
+    <div
+      className="badge-page"
+      data-layout={attrs.layout}
+      data-logo-align={attrs.logoAlign}
+      data-logo-size={attrs.logoSize}
+      data-button-style={attrs.buttonStyle}
+      style={badgeStyle(branding, resolvedTheme === "dark")}
+    >
       <div className="badge-prefs">
         <LoginPrefs />
       </div>

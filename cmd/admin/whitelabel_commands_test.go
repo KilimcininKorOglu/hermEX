@@ -6,7 +6,7 @@ import (
 	"hermex/internal/directory"
 )
 
-func assertCLIFlagParsing(t *testing.T) {
+func assertSystemEmailFlagParsing(t *testing.T) {
 	t.Helper()
 	set := directory.DefaultSystemEmailSettings()
 	if err := applySystemEmailSettingsFlags([]string{"--threshold=10"}, &set); err == nil {
@@ -18,13 +18,51 @@ func assertCLIFlagParsing(t *testing.T) {
 	if !set.WelcomeAutoSend || set.QuotaWarnThresholdPct != 90 {
 		t.Fatalf("unexpected parsed settings: %+v", set)
 	}
+}
+
+func assertBrandingFlagParsing(t *testing.T) {
+	t.Helper()
 	var b directory.DomainBranding
-	if err := parseBrandingOptions([]string{"--accent=#123456", "--privacy=https://example.com/privacy", "--legal=Acme Corp"}, &b); err != nil {
+	args := []string{
+		"--accent=#123456",
+		"--privacy=https://example.com/privacy",
+		"--legal=Acme Corp",
+		"--radius=lg",
+		"--font=inter",
+		"--login-layout=centered",
+		"--logo-align=center",
+		"--logo-size=lg",
+		"--sidebar-logo-mode=logo-only",
+	}
+	if err := parseBrandingOptions(args, &b); err != nil {
 		t.Fatalf("parseBrandingOptions: %v", err)
 	}
-	if b.AccentColor != "#123456" || b.PrivacyURL != "https://example.com/privacy" || b.LegalNotice != "Acme Corp" {
-		t.Fatalf("unexpected parsed branding: %+v", b)
+	checks := []struct {
+		name string
+		got  string
+		want string
+	}{
+		{"AccentColor", b.AccentColor, "#123456"},
+		{"PrivacyURL", b.PrivacyURL, "https://example.com/privacy"},
+		{"LegalNotice", b.LegalNotice, "Acme Corp"},
+		{"BorderRadius", b.BorderRadius, "lg"},
+		{"FontFamily", b.FontFamily, "inter"},
+		{"LoginLayout", b.LoginLayout, "centered"},
+		{"LogoAlign", b.LogoAlign, "center"},
+		{"LogoSize", b.LogoSize, "lg"},
+		{"SidebarLogoMode", b.SidebarLogoMode, "logo-only"},
 	}
+	for _, c := range checks {
+		if c.got != c.want {
+			t.Fatalf("%s = %q, want %q (%+v)", c.name, c.got, c.want, b)
+		}
+	}
+}
+
+func assertCLIFlagParsing(t *testing.T) {
+	t.Helper()
+	assertSystemEmailFlagParsing(t)
+	assertBrandingFlagParsing(t)
 	assertTemplateLangFlagParsing(t)
 }
 
@@ -53,6 +91,11 @@ func TestWhiteLabelCLICommandsAndValidation(t *testing.T) {
 	}
 	want := []string{
 		"set-org-branding",
+		"branding-theme",
+		"set-branding-draft",
+		"publish-branding",
+		"discard-branding-draft",
+		"rollback-branding",
 		"upload-branding-asset",
 		"delete-branding-asset",
 		"show-system-email-settings",

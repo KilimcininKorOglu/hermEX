@@ -1,0 +1,268 @@
+{{define "branding_editor.html"}}{{template "head" .}}
+<link rel="stylesheet" href="{{asset "branding-editor.css"}}">
+<script src="{{asset "branding-editor.js"}}" defer></script>
+<div class="layout">
+{{template "sidebar" .}}
+<main id="main-content">
+<header class="page-head">
+<div>
+<h1>{{t "themeEditor.pageTitle"}}</h1>
+<p class="page-desc">{{t "themeEditor.pageDesc"}}</p>
+</div>
+<div class="actions">
+<form method="get" action="/admin/ui/branding/editor" class="te-scope-picker">
+<label for="te-scope">{{t "themeEditor.scope"}}
+<select id="te-scope" name="scope">
+{{if .Domains}}<option value="domain"{{if eq .SelectedKind "domain"}} selected{{end}}>{{t "whitelabel.scopeDomain"}}</option>{{end}}
+{{if .Orgs}}<option value="org"{{if eq .SelectedKind "org"}} selected{{end}}>{{t "whitelabel.scopeOrg"}}</option>{{end}}
+</select></label>
+<label for="te-target-id">{{t "themeEditor.target"}}
+<select id="te-target-id" name="id">
+{{range .Domains}}<option value="{{.ID}}" data-scope="domain"{{if and (eq $.SelectedKind "domain") (eq $.SelectedID .ID)}} selected{{end}}>{{.Name}}</option>{{end}}
+{{range .Orgs}}<option value="{{.ID}}" data-scope="org"{{if and (eq $.SelectedKind "org") (eq $.SelectedID .ID)}} selected{{end}}>{{.Name}}</option>{{end}}
+</select></label>
+<button type="submit" class="secondary">{{t "themeEditor.loadTarget"}}</button>
+</form>
+</div>
+</header>
+{{template "user-status" .}}
+
+{{if .Forbidden}}<p class="error">{{t "themeEditor.forbidden"}}</p>
+{{else if .NotFound}}<p class="error">{{t "themeEditor.notFound"}}</p>
+{{else if .LoadError}}<p class="error">{{t .LoadError}}</p>
+{{else if .Target}}
+<div class="te-workspace" id="te-workspace" data-initial-theme="{{.EditorInitialJSON}}"
+     data-label-pass="{{t "themeEditor.contrastPass"}}"
+     data-label-warn="{{t "themeEditor.contrastWarn"}}"
+     data-label-email="{{t "themeEditor.previewEmail"}}"
+     data-label-password="{{t "themeEditor.previewPassword"}}"
+     data-label-signin="{{t "themeEditor.previewSignIn"}}">
+<section class="te-controls card">
+<div class="te-status-row">
+<span class="te-target-label">{{.Target.Scope}}: <strong>{{.Target.Label}}</strong></span>
+{{if .State.HasDraft}}<span class="badge warn">{{t "themeEditor.draftPending"}}</span>{{end}}
+{{if .State.HasPrevious}}<span class="badge">{{t "themeEditor.rollbackAvailable"}}</span>{{end}}
+</div>
+
+<div class="te-tabs" role="tablist">
+<button type="button" role="tab" class="te-tab is-active" data-tab="light">{{t "themeEditor.tabLight"}}</button>
+<button type="button" role="tab" class="te-tab" data-tab="dark">{{t "themeEditor.tabDark"}}</button>
+<button type="button" role="tab" class="te-tab" data-tab="layout">{{t "themeEditor.tabLayout"}}</button>
+<button type="button" role="tab" class="te-tab" data-tab="tokens">{{t "themeEditor.tabTokens"}}</button>
+<button type="button" role="tab" class="te-tab" data-tab="identity">{{t "themeEditor.tabIdentity"}}</button>
+</div>
+
+<form id="te-form" class="te-form" hx-put="/admin/ui/branding/editor/{{.Target.Scope}}/{{.Target.ID}}/draft"
+      hx-target="#user-status" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+
+<div class="te-panel is-active" data-panel="light">
+<div class="form-grid">
+<label>{{t "domainDetail.primaryColor"}} <input type="text" name="primary_color" value="{{.FormBrand.PrimaryColor}}" placeholder="#4f46e5" data-color-token></label>
+<label>{{t "themeEditor.buttonTextColor"}} <input type="text" name="button_text_color" value="{{.FormBrand.ButtonTextColor}}" placeholder="#ffffff" data-color-token></label>
+<label>{{t "whitelabel.accentColor"}} <input type="text" name="accent_color" value="{{.FormBrand.AccentColor}}" placeholder="#4338ca" data-color-token></label>
+<label>{{t "whitelabel.backgroundColor"}} <input type="text" name="background_color" value="{{.FormBrand.BackgroundColor}}" placeholder="#ffffff" data-color-token></label>
+<label>{{t "whitelabel.surfaceColor"}} <input type="text" name="surface_color" value="{{.FormBrand.SurfaceColor}}" placeholder="#ffffff" data-color-token></label>
+<label>{{t "whitelabel.textColor"}} <input type="text" name="text_color" value="{{.FormBrand.TextColor}}" placeholder="#0f172a" data-color-token></label>
+<label>{{t "whitelabel.sidebarColor"}} <input type="text" name="sidebar_color" value="{{.FormBrand.SidebarColor}}" placeholder="#f8fafc" data-color-token></label>
+<label>{{t "themeEditor.sidebarTextColor"}} <input type="text" name="sidebar_text_color" value="{{.FormBrand.SidebarTextColor}}" placeholder="#0f172a" data-color-token></label>
+<label>{{t "themeEditor.borderColor"}} <input type="text" name="border_color" value="{{.FormBrand.BorderColor}}" placeholder="#e2e8f0" data-color-token></label>
+<label>{{t "themeEditor.mutedColor"}} <input type="text" name="muted_color" value="{{.FormBrand.MutedColor}}" placeholder="#f1f5f9" data-color-token></label>
+<label>{{t "themeEditor.inputColor"}} <input type="text" name="input_color" value="{{.FormBrand.InputColor}}" placeholder="#ffffff" data-color-token></label>
+<label>{{t "themeEditor.ringColor"}} <input type="text" name="ring_color" value="{{.FormBrand.RingColor}}" placeholder="#4f46e5" data-color-token></label>
+<label>{{t "whitelabel.loginBgColor"}} <input type="text" name="login_bg_color" value="{{.FormBrand.LoginBgColor}}" placeholder="#0f172a" data-color-token></label>
+<label>{{t "themeEditor.loginCardColor"}} <input type="text" name="login_card_color" value="{{.FormBrand.LoginCardColor}}" placeholder="#ffffff" data-color-token></label>
+</div>
+</div>
+
+<div class="te-panel" data-panel="dark">
+<div class="form-grid">
+<label>{{t "whitelabel.darkPrimaryColor"}} <input type="text" name="dark_primary_color" value="{{.FormBrand.DarkPrimaryColor}}" placeholder="#6366f1" data-color-token></label>
+<label>{{t "themeEditor.darkButtonTextColor"}} <input type="text" name="dark_button_text_color" value="{{.FormBrand.DarkButtonTextColor}}" placeholder="#0f172a" data-color-token></label>
+<label>{{t "whitelabel.darkBackgroundColor"}} <input type="text" name="dark_background_color" value="{{.FormBrand.DarkBackgroundColor}}" placeholder="#000000" data-color-token></label>
+<label>{{t "whitelabel.darkSurfaceColor"}} <input type="text" name="dark_surface_color" value="{{.FormBrand.DarkSurfaceColor}}" placeholder="#141414" data-color-token></label>
+<label>{{t "whitelabel.darkTextColor"}} <input type="text" name="dark_text_color" value="{{.FormBrand.DarkTextColor}}" placeholder="#fafafa" data-color-token></label>
+<label>{{t "themeEditor.darkSidebarColor"}} <input type="text" name="dark_sidebar_color" value="{{.FormBrand.DarkSidebarColor}}" placeholder="#0f0f0f" data-color-token></label>
+<label>{{t "themeEditor.darkSidebarTextColor"}} <input type="text" name="dark_sidebar_text_color" value="{{.FormBrand.DarkSidebarTextColor}}" placeholder="#fafafa" data-color-token></label>
+<label>{{t "themeEditor.darkBorderColor"}} <input type="text" name="dark_border_color" value="{{.FormBrand.DarkBorderColor}}" placeholder="#262626" data-color-token></label>
+<label>{{t "themeEditor.darkMutedColor"}} <input type="text" name="dark_muted_color" value="{{.FormBrand.DarkMutedColor}}" placeholder="#262626" data-color-token></label>
+<label>{{t "themeEditor.darkInputColor"}} <input type="text" name="dark_input_color" value="{{.FormBrand.DarkInputColor}}" placeholder="#262626" data-color-token></label>
+<label>{{t "themeEditor.darkRingColor"}} <input type="text" name="dark_ring_color" value="{{.FormBrand.DarkRingColor}}" placeholder="#d4d4d4" data-color-token></label>
+<label>{{t "themeEditor.darkLoginCardColor"}} <input type="text" name="dark_login_card_color" value="{{.FormBrand.DarkLoginCardColor}}" placeholder="#1f1f1f" data-color-token></label>
+</div>
+</div>
+
+<div class="te-panel" data-panel="layout">
+<div class="form-grid">
+<label>{{t "themeEditor.loginLayout"}}
+<select name="login_layout">
+<option value="">{{t "themeEditor.inheritDefault"}}</option>
+{{range .LayoutOpts}}<option value="{{.}}"{{if eq $.FormBrand.LoginLayout .}} selected{{end}}>{{.}}</option>{{end}}
+</select></label>
+<label>{{t "themeEditor.logoAlign"}}
+<select name="logo_align">
+<option value="">{{t "themeEditor.inheritDefault"}}</option>
+{{range .AlignOpts}}<option value="{{.}}"{{if eq $.FormBrand.LogoAlign .}} selected{{end}}>{{.}}</option>{{end}}
+</select></label>
+<label>{{t "themeEditor.logoSize"}}
+<select name="logo_size">
+<option value="">{{t "themeEditor.inheritDefault"}}</option>
+{{range .SizeOpts}}<option value="{{.}}"{{if eq $.FormBrand.LogoSize .}} selected{{end}}>{{.}}</option>{{end}}
+</select></label>
+<label>{{t "themeEditor.sidebarLogoMode"}}
+<select name="sidebar_logo_mode">
+<option value="">{{t "themeEditor.inheritDefault"}}</option>
+{{range .SidebarOpts}}<option value="{{.}}"{{if eq $.FormBrand.SidebarLogoMode .}} selected{{end}}>{{.}}</option>{{end}}
+</select></label>
+</div>
+</div>
+
+<div class="te-panel" data-panel="tokens">
+<div class="form-grid">
+<label>{{t "themeEditor.borderRadius"}}
+<select name="border_radius">
+<option value="">{{t "themeEditor.inheritDefault"}}</option>
+{{range .RadiusOpts}}<option value="{{.}}"{{if eq $.FormBrand.BorderRadius .}} selected{{end}}>{{.}}</option>{{end}}
+</select></label>
+<label>{{t "themeEditor.fontFamily"}}
+<select name="font_family">
+<option value="">{{t "themeEditor.inheritDefault"}}</option>
+{{range .FontOpts}}<option value="{{.}}"{{if eq $.FormBrand.FontFamily .}} selected{{end}}>{{.}}</option>{{end}}
+</select></label>
+<label>{{t "themeEditor.loginCardRadius"}}
+<select name="login_card_radius">
+<option value="">{{t "themeEditor.inheritDefault"}}</option>
+{{range .RadiusOpts}}<option value="{{.}}"{{if eq $.FormBrand.LoginCardRadius .}} selected{{end}}>{{.}}</option>{{end}}
+</select></label>
+<label>{{t "themeEditor.loginCardShadow"}}
+<select name="login_card_shadow">
+<option value="">{{t "themeEditor.inheritDefault"}}</option>
+{{range .ShadowOpts}}<option value="{{.}}"{{if eq $.FormBrand.LoginCardShadow .}} selected{{end}}>{{.}}</option>{{end}}
+</select></label>
+<label>{{t "themeEditor.buttonStyle"}}
+<select name="button_style">
+<option value="">{{t "themeEditor.inheritDefault"}}</option>
+{{range .ButtonOpts}}<option value="{{.}}"{{if eq $.FormBrand.ButtonStyle .}} selected{{end}}>{{.}}</option>{{end}}
+</select></label>
+</div>
+</div>
+
+<div class="te-panel" data-panel="identity">
+<div class="form-grid">
+<label>{{t "domainDetail.appName"}} <input type="text" name="app_name" value="{{.FormBrand.AppName}}" placeholder="hermEX"></label>
+<label>{{t "domainDetail.logoURL"}} <input type="url" name="logo_url" value="{{.FormBrand.LogoURL}}" placeholder="https://example.com/logo.png"></label>
+<label>{{t "whitelabel.faviconURL"}} <input type="url" name="favicon_url" value="{{.FormBrand.FaviconURL}}" placeholder="https://example.com/favicon.svg"></label>
+<label>{{t "whitelabel.loginBgURL"}} <input type="url" name="login_bg_url" value="{{.FormBrand.LoginBgURL}}" placeholder="https://example.com/bg.jpg"></label>
+<label>{{t "domainDetail.footerText"}} <input type="text" name="footer_text" value="{{.FormBrand.FooterText}}"></label>
+<label>{{t "whitelabel.privacyURL"}} <input type="url" name="privacy_url" value="{{.FormBrand.PrivacyURL}}" placeholder="https://example.com/privacy"></label>
+<label>{{t "whitelabel.termsURL"}} <input type="url" name="terms_url" value="{{.FormBrand.TermsURL}}" placeholder="https://example.com/terms"></label>
+<label>{{t "whitelabel.supportURL"}} <input type="url" name="support_url" value="{{.FormBrand.SupportURL}}" placeholder="https://example.com/support"></label>
+<label class="full">{{t "whitelabel.legalNotice"}} <input type="text" name="legal_notice" value="{{.FormBrand.LegalNotice}}"></label>
+</div>
+</div>
+
+<div class="te-actions">
+<button type="submit" class="secondary">{{t "themeEditor.saveDraft"}}</button>
+<button type="button" class="primary" {{if not .State.HasDraft}}disabled{{end}}
+        hx-post="/admin/ui/branding/editor/{{.Target.Scope}}/{{.Target.ID}}/publish"
+        hx-target="#user-status" hx-swap="outerHTML"
+        hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>{{t "themeEditor.publish"}}</button>
+<button type="button" class="danger" {{if not .State.HasDraft}}disabled{{end}}
+        hx-post="/admin/ui/branding/editor/{{.Target.Scope}}/{{.Target.ID}}/discard"
+        hx-target="#user-status" hx-swap="outerHTML"
+        hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>{{t "themeEditor.discardDraft"}}</button>
+<button type="button" class="secondary" {{if not .State.HasPrevious}}disabled{{end}}
+        hx-post="/admin/ui/branding/editor/{{.Target.Scope}}/{{.Target.ID}}/rollback"
+        hx-target="#user-status" hx-swap="outerHTML"
+        hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>{{t "themeEditor.rollback"}}</button>
+</div>
+</form>
+
+<div class="te-contrast">
+<h3>{{t "themeEditor.contrastTitle"}}</h3>
+<table class="grid">
+<thead><tr><th>{{t "themeEditor.contrastPair"}}</th><th>{{t "themeEditor.contrastRatio"}}</th><th>{{t "themeEditor.contrastStatus"}}</th></tr></thead>
+<tbody id="te-contrast-body">
+{{range .Contrast.Checks}}
+<tr>
+<td><code>{{.Pair}}</code></td>
+<td>{{printf "%.2f:1" .Ratio}}</td>
+<td>{{if .PassAA}}<span class="badge ok">AA</span>{{else}}<span class="badge warn">{{t "themeEditor.contrastWarn"}}</span>{{end}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+</div>
+</section>
+
+<section class="te-preview-pane card">
+<div class="te-preview-toolbar">
+<div class="te-seg" role="group" aria-label="{{t "themeEditor.previewSurface"}}">
+<button type="button" class="te-seg-btn is-active" data-preview-surface="login">{{t "themeEditor.surfaceLogin"}}</button>
+<button type="button" class="te-seg-btn" data-preview-surface="webmail">{{t "themeEditor.surfaceWebmail"}}</button>
+</div>
+<div class="te-seg" role="group" aria-label="{{t "themeEditor.previewMode"}}">
+<button type="button" class="te-seg-btn is-active" data-preview-mode="light">{{t "themeEditor.modeLight"}}</button>
+<button type="button" class="te-seg-btn" data-preview-mode="dark">{{t "themeEditor.modeDark"}}</button>
+</div>
+</div>
+
+<div id="te-preview-stage" class="te-stage" data-surface="login" data-mode="light" data-layout="split" data-logo-align="left" data-logo-size="md" data-button-style="solid" data-sidebar-logo-mode="logo-and-name">
+<div class="te-login-preview">
+<div class="te-login-brand-panel">
+<div class="te-preview-logo-wrap">
+<img id="te-preview-logo-login" class="te-preview-logo" alt="" src="{{asset "favicon.svg"}}">
+</div>
+</div>
+<div class="te-login-card">
+<div class="te-login-head">
+<img id="te-preview-logo-centered" class="te-preview-logo te-centered-only" alt="" src="{{asset "favicon.svg"}}">
+<h3 id="te-preview-app-login">hermEX</h3>
+</div>
+<div class="te-mock-field">
+<span id="te-label-email">{{t "themeEditor.previewEmail"}}</span>
+<div class="te-mock-input">alice@example.com</div>
+</div>
+<div class="te-mock-field">
+<span id="te-label-password">{{t "themeEditor.previewPassword"}}</span>
+<div class="te-mock-input">••••••••</div>
+</div>
+<button type="button" class="te-mock-submit" id="te-mock-signin">{{t "themeEditor.previewSignIn"}}</button>
+<p class="te-mock-footer" id="te-preview-footer">hermEX</p>
+</div>
+</div>
+
+<div class="te-webmail-preview">
+<aside class="te-wm-sidebar">
+<div class="te-wm-brand">
+<img id="te-preview-logo-wm" class="te-wm-logo" alt="" src="{{asset "favicon.svg"}}">
+<span id="te-preview-app-wm">hermEX</span>
+</div>
+<button type="button" class="te-wm-compose">{{t "themeEditor.previewCompose"}}</button>
+<div class="te-wm-nav is-active">{{t "themeEditor.previewInbox"}}</div>
+<div class="te-wm-nav">{{t "themeEditor.previewSent"}}</div>
+<div class="te-wm-nav">{{t "themeEditor.previewCalendar"}}</div>
+</aside>
+<div class="te-wm-main">
+<div class="te-wm-topbar">
+<div class="te-wm-search">{{t "themeEditor.previewSearch"}}</div>
+<div class="te-wm-avatar">A</div>
+</div>
+<div class="te-wm-content">
+<div class="te-wm-card">
+<div class="te-wm-row"><strong>{{t "themeEditor.previewMailTitle"}}</strong><span class="te-wm-badge">{{t "themeEditor.previewUnread"}}</span></div>
+<p class="te-wm-muted">{{t "themeEditor.previewMailBody"}}</p>
+<div class="te-wm-actions">
+<button type="button" class="te-wm-btn-primary">{{t "themeEditor.previewReply"}}</button>
+<button type="button" class="te-wm-btn-muted">{{t "themeEditor.previewArchive"}}</button>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</section>
+</div>
+{{end}}
+</main>
+</div>
+{{template "foot" .}}{{end}}

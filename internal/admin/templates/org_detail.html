@@ -39,6 +39,7 @@
 
 <section class="card">
 {{template "card-head" (dict "Icon" "layout-dashboard" "Title" "whitelabel.orgTitle" "Desc" "whitelabel.orgDesc")}}
+<p><a class="btn secondary" href="/admin/ui/branding/editor?scope=org&amp;id={{.Org.ID}}">{{t "themeEditor.openEditor"}}</a></p>
 {{with index .ReadFailed "orgBranding"}}<p class="error">{{t .}}</p>{{else}}
 <form class="form-grid" hx-put="/admin/ui/orgs/{{.Org.ID}}/branding" hx-target="#user-status" hx-swap="outerHTML"
       hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>

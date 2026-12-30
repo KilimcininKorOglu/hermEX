@@ -30,29 +30,74 @@ func (s *Server) addDomainBrandingAssets(data map[string]any, domID int64) {
 	}
 }
 
-func brandingFromForm(r *http.Request) directory.DomainBranding {
-	return directory.DomainBranding{
-		AppName:             strings.TrimSpace(r.PostFormValue("app_name")),
-		LogoURL:             strings.TrimSpace(r.PostFormValue("logo_url")),
-		FaviconURL:          strings.TrimSpace(r.PostFormValue("favicon_url")),
-		LoginBgURL:          strings.TrimSpace(r.PostFormValue("login_bg_url")),
-		LoginBgColor:        strings.TrimSpace(r.PostFormValue("login_bg_color")),
-		PrimaryColor:        strings.TrimSpace(r.PostFormValue("primary_color")),
-		AccentColor:         strings.TrimSpace(r.PostFormValue("accent_color")),
-		BackgroundColor:     strings.TrimSpace(r.PostFormValue("background_color")),
-		SurfaceColor:        strings.TrimSpace(r.PostFormValue("surface_color")),
-		TextColor:           strings.TrimSpace(r.PostFormValue("text_color")),
-		SidebarColor:        strings.TrimSpace(r.PostFormValue("sidebar_color")),
-		DarkPrimaryColor:    strings.TrimSpace(r.PostFormValue("dark_primary_color")),
-		DarkBackgroundColor: strings.TrimSpace(r.PostFormValue("dark_background_color")),
-		DarkSurfaceColor:    strings.TrimSpace(r.PostFormValue("dark_surface_color")),
-		DarkTextColor:       strings.TrimSpace(r.PostFormValue("dark_text_color")),
-		FooterText:          strings.TrimSpace(r.PostFormValue("footer_text")),
-		PrivacyURL:          strings.TrimSpace(r.PostFormValue("privacy_url")),
-		TermsURL:            strings.TrimSpace(r.PostFormValue("terms_url")),
-		SupportURL:          strings.TrimSpace(r.PostFormValue("support_url")),
-		LegalNotice:         strings.TrimSpace(r.PostFormValue("legal_notice")),
+func brandingFieldPointers(b *directory.DomainBranding) map[string]*string {
+	return map[string]*string{
+		"app_name":                &b.AppName,
+		"logo_url":                &b.LogoURL,
+		"favicon_url":             &b.FaviconURL,
+		"login_bg_url":            &b.LoginBgURL,
+		"login_bg_color":          &b.LoginBgColor,
+		"primary_color":           &b.PrimaryColor,
+		"accent_color":            &b.AccentColor,
+		"background_color":        &b.BackgroundColor,
+		"surface_color":           &b.SurfaceColor,
+		"text_color":              &b.TextColor,
+		"sidebar_color":           &b.SidebarColor,
+		"border_color":            &b.BorderColor,
+		"muted_color":             &b.MutedColor,
+		"sidebar_text_color":      &b.SidebarTextColor,
+		"input_color":             &b.InputColor,
+		"button_text_color":       &b.ButtonTextColor,
+		"ring_color":              &b.RingColor,
+		"login_card_color":        &b.LoginCardColor,
+		"dark_primary_color":      &b.DarkPrimaryColor,
+		"dark_background_color":   &b.DarkBackgroundColor,
+		"dark_surface_color":      &b.DarkSurfaceColor,
+		"dark_text_color":         &b.DarkTextColor,
+		"dark_border_color":       &b.DarkBorderColor,
+		"dark_muted_color":        &b.DarkMutedColor,
+		"dark_sidebar_color":      &b.DarkSidebarColor,
+		"dark_sidebar_text_color": &b.DarkSidebarTextColor,
+		"dark_input_color":        &b.DarkInputColor,
+		"dark_button_text_color":  &b.DarkButtonTextColor,
+		"dark_ring_color":         &b.DarkRingColor,
+		"dark_login_card_color":   &b.DarkLoginCardColor,
+		"border_radius":           &b.BorderRadius,
+		"font_family":             &b.FontFamily,
+		"login_card_radius":       &b.LoginCardRadius,
+		"login_card_shadow":       &b.LoginCardShadow,
+		"button_style":            &b.ButtonStyle,
+		"logo_align":              &b.LogoAlign,
+		"login_layout":            &b.LoginLayout,
+		"logo_size":               &b.LogoSize,
+		"sidebar_logo_mode":       &b.SidebarLogoMode,
+		"footer_text":             &b.FooterText,
+		"privacy_url":             &b.PrivacyURL,
+		"terms_url":               &b.TermsURL,
+		"support_url":             &b.SupportURL,
+		"legal_notice":            &b.LegalNotice,
 	}
+}
+
+func applyBrandingFormValues(r *http.Request, b *directory.DomainBranding) error {
+	if err := r.ParseForm(); err != nil {
+		return err
+	}
+	fields := brandingFieldPointers(b)
+	for key, dst := range fields {
+		if _, present := r.PostForm[key]; present {
+			*dst = strings.TrimSpace(r.PostFormValue(key))
+		}
+	}
+	return nil
+}
+
+func brandingFromForm(r *http.Request) (directory.DomainBranding, error) {
+	var b directory.DomainBranding
+	if err := applyBrandingFormValues(r, &b); err != nil {
+		return directory.DomainBranding{}, err
+	}
+	return b, nil
 }
 
 func (s *Server) handleGetOrgBranding(w http.ResponseWriter, r *http.Request) {
@@ -104,8 +149,15 @@ func (s *Server) handleUISaveOrgBranding(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	data := map[string]any{}
-	b := brandingFromForm(r)
-	if err := b.Validate(); err != nil {
+	b, _, gErr := s.dir.GetOrgBranding(orgID)
+	if gErr != nil {
+		data["Error"] = s.notice("domainDetail.brandingFailed", gErr)
+		s.render(w, r, "user-status", data)
+		return
+	}
+	if fErr := applyBrandingFormValues(r, &b); fErr != nil {
+		data["Error"] = "domainDetail.brandingInvalid"
+	} else if err := b.Validate(); err != nil {
 		data["Error"] = "domainDetail.brandingInvalid"
 	} else if found, sErr := s.dir.SetOrgBranding(orgID, b); sErr != nil {
 		data["Error"] = s.notice("domainDetail.brandingFailed", sErr)

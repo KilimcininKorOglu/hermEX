@@ -26,7 +26,7 @@ var (
 func loadAdminCSSClasses(t *testing.T) map[string]bool {
 	t.Helper()
 	classes := make(map[string]bool)
-	for _, asset := range []string{"static/style.css", "static/badge.css"} {
+	for _, asset := range []string{"static/style.css", "static/badge.css", "static/branding-editor.css"} {
 		raw, err := fs.ReadFile(staticFS, asset)
 		if err != nil {
 			t.Fatalf("read %s: %v", asset, err)

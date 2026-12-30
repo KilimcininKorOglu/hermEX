@@ -29,7 +29,7 @@
 	padding: 4.5rem 1rem 2rem 18vw;
 	background: var(--badge-ground);
 	color: var(--badge-text);
-	font-family: "Segoe UI", "Segoe UI Web (West European)", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", sans-serif;
+	font-family: var(--badge-font, "Segoe UI", "Segoe UI Web (West European)", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", sans-serif);
 	font-size: 14px;
 	line-height: 1.5;
 }
@@ -166,7 +166,7 @@
 	margin: 0;
 	padding: 0 0.5rem;
 	border: 1px solid var(--badge-line-strong);
-	border-radius: 0;
+	border-radius: var(--badge-radius, 0);
 	background: var(--badge-input);
 	color: var(--badge-text);
 	font: inherit;
@@ -187,7 +187,7 @@
 	margin: 0.5rem 0 0;
 	padding: 0 1.25rem;
 	border: 1px solid var(--badge-brand);
-	border-radius: 0;
+	border-radius: var(--badge-radius, 0);
 	background: var(--badge-brand);
 	color: var(--badge-brand-ink);
 	font: inherit;
@@ -195,6 +195,14 @@
 	font-weight: 600;
 	box-shadow: none;
 	cursor: pointer;
+}
+.badge-page[data-button-style="outline"] .badge-submit {
+	background: transparent;
+	color: var(--badge-brand);
+}
+.badge-page[data-button-style="outline"] .badge-submit:hover {
+	background: var(--badge-brand);
+	color: var(--badge-brand-ink);
 }
 .badge-page .badge-submit:hover { background: color-mix(in srgb, var(--badge-brand) 85%, #000000); }
 .badge-page .badge-submit:focus-visible { outline: 1px dashed var(--badge-text); outline-offset: 2px; }
@@ -291,9 +299,48 @@ a.badge-submit { display: block; text-align: center; text-decoration: none; }
 		transform: translate(-50%, -50%);
 	}
 	.badge-photo img { width: 9rem; height: 9rem; }
+	.badge-page[data-logo-size="sm"] .badge-photo img { width: 6rem; height: 6rem; }
+	.badge-page[data-logo-size="lg"] .badge-photo img { width: 11rem; height: 11rem; }
+
+	.badge-page[data-layout="centered"] {
+		padding: 4.5rem 1.5rem 2rem;
+		align-items: center;
+		background-color: var(--badge-panel-bg, var(--badge-ground));
+		background-image: var(--badge-panel-image, none);
+		background-size: cover;
+		background-position: center;
+	}
+	.badge-page[data-layout="centered"]::before { display: none; }
+	.badge-page[data-layout="centered"] .badge {
+		width: min(26rem, 100%);
+		padding: 2rem;
+		border: 1px solid var(--badge-line);
+		border-radius: var(--badge-card-radius, 0.5rem);
+		background: var(--badge-card-bg, var(--badge-ground));
+		box-shadow: var(--badge-card-shadow, none);
+	}
+	.badge-page[data-layout="centered"] .badge-photo {
+		position: static;
+		top: auto;
+		left: auto;
+		transform: none;
+		margin: 0 0 0.75rem;
+	}
+	.badge-page[data-layout="centered"] .badge-photo img { width: 3.5rem; height: 3.5rem; }
+	.badge-page[data-layout="centered"][data-logo-size="sm"] .badge-photo img { width: 2.5rem; height: 2.5rem; }
+	.badge-page[data-layout="centered"][data-logo-size="lg"] .badge-photo img { width: 4.5rem; height: 4.5rem; }
 }
+
+.badge-page[data-logo-align="center"] .badge-photo img { margin-left: auto; margin-right: auto; }
+.badge-page[data-logo-align="right"] .badge-photo img { margin-left: auto; }
+.badge-page[data-logo-align="center"][data-layout="centered"] .badge-band,
+.badge-page[data-logo-align="center"][data-layout="centered"] .badge-foot-wrap { text-align: center; }
+.badge-page[data-logo-align="right"][data-layout="centered"] .badge-band,
+.badge-page[data-logo-align="right"][data-layout="centered"] .badge-foot-wrap { text-align: right; }
 
 @media (max-width: 640px) {
 	.badge-page { padding-left: 1.5rem; padding-right: 1.5rem; }
 	.badge-name { font-size: 32px; }
+	.badge-page[data-logo-size="sm"] .badge-photo img { width: 2.5rem; height: 2.5rem; }
+	.badge-page[data-logo-size="lg"] .badge-photo img { width: 4.5rem; height: 4.5rem; }
 }

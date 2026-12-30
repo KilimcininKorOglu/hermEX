@@ -254,7 +254,15 @@ type fakeDir struct {
 	auditSettingsFound       bool
 	branding                 directory.DomainBranding
 	brandingSet              bool
+	brandingDraft            directory.DomainBranding
+	brandingDraftSet         bool
+	brandingPrev             directory.DomainBranding
+	brandingPrevSet          bool
+	brandingPubAt            int64
 	orgBranding              map[int64]directory.DomainBranding
+	orgBrandingDraft         map[int64]directory.DomainBranding
+	orgBrandingPrev          map[int64]directory.DomainBranding
+	orgBrandingPubAt         map[int64]int64
 	brandingAssets           map[string]directory.BrandingAsset
 	systemEmailTemplates     map[string]directory.SystemEmailTemplate
 	systemEmailSettings      directory.SystemEmailSettings
@@ -2399,6 +2407,54 @@ func (f *fakeDir) SetDomainBranding(_ string, b directory.DomainBranding) error 
 	f.branding, f.brandingSet = b, true
 	return nil
 }
+func (f *fakeDir) GetDomainBrandingState(string) (directory.BrandingThemeState, error) {
+	if err := f.readErrs["GetDomainBrandingState"]; err != nil {
+		return directory.BrandingThemeState{}, err
+	}
+	target := f.branding
+	if f.brandingDraftSet {
+		target = directory.MergeBranding(f.brandingDraft, f.branding)
+	}
+	return directory.BrandingThemeState{
+		Published:   f.branding,
+		Draft:       f.brandingDraft,
+		Previous:    f.brandingPrev,
+		HasDraft:    f.brandingDraftSet && !f.brandingDraft.Empty(),
+		HasPrevious: f.brandingPrevSet && !f.brandingPrev.Empty(),
+		PublishedAt: f.brandingPubAt,
+		Contrast:    directory.ComputeBrandingContrast(target),
+	}, nil
+}
+func (f *fakeDir) SetDomainBrandingDraft(_ string, b directory.DomainBranding) error {
+	if err := b.Validate(); err != nil {
+		return err
+	}
+	f.brandingDraft, f.brandingDraftSet = b, !b.Empty()
+	return nil
+}
+func (f *fakeDir) DiscardDomainBrandingDraft(string) error {
+	f.brandingDraft, f.brandingDraftSet = directory.DomainBranding{}, false
+	return nil
+}
+func (f *fakeDir) PublishDomainBranding(string) error {
+	if !f.brandingDraftSet || f.brandingDraft.Empty() {
+		return directory.ErrNoBrandingDraft
+	}
+	f.brandingPrev, f.brandingPrevSet = f.branding, !f.branding.Empty()
+	f.branding, f.brandingSet = f.brandingDraft, true
+	f.brandingDraft, f.brandingDraftSet = directory.DomainBranding{}, false
+	f.brandingPubAt = 1700000000
+	return nil
+}
+func (f *fakeDir) RollbackDomainBranding(string) (bool, error) {
+	if !f.brandingPrevSet || f.brandingPrev.Empty() {
+		return false, nil
+	}
+	f.branding, f.brandingPrev = f.brandingPrev, f.branding
+	f.brandingSet, f.brandingPrevSet = !f.branding.Empty(), !f.brandingPrev.Empty()
+	f.brandingPubAt = 1700000100
+	return true, nil
+}
 
 func (f *fakeDir) GetOrgBranding(orgID int64) (directory.DomainBranding, bool, error) {
 	if err := f.readErrs["GetOrgBranding"]; err != nil {
@@ -2419,6 +2475,79 @@ func (f *fakeDir) SetOrgBranding(orgID int64, b directory.DomainBranding) (bool,
 		f.orgBranding = map[int64]directory.DomainBranding{}
 	}
 	f.orgBranding[orgID] = b
+	return true, nil
+}
+
+func (f *fakeDir) GetOrgBrandingState(orgID int64) (directory.BrandingThemeState, error) {
+	if err := f.readErrs["GetOrgBrandingState"]; err != nil {
+		return directory.BrandingThemeState{}, err
+	}
+	pub := f.orgBranding[orgID]
+	draft := f.orgBrandingDraft[orgID]
+	prev := f.orgBrandingPrev[orgID]
+	target := pub
+	if !draft.Empty() {
+		target = directory.MergeBranding(draft, pub)
+	}
+	return directory.BrandingThemeState{
+		Published:   pub,
+		Draft:       draft,
+		Previous:    prev,
+		HasDraft:    !draft.Empty(),
+		HasPrevious: !prev.Empty(),
+		PublishedAt: f.orgBrandingPubAt[orgID],
+		Contrast:    directory.ComputeBrandingContrast(target),
+	}, nil
+}
+
+func (f *fakeDir) SetOrgBrandingDraft(orgID int64, b directory.DomainBranding) (bool, error) {
+	if err := b.Validate(); err != nil {
+		return false, err
+	}
+	if f.orgBrandingDraft == nil {
+		f.orgBrandingDraft = map[int64]directory.DomainBranding{}
+	}
+	f.orgBrandingDraft[orgID] = b
+	return true, nil
+}
+
+func (f *fakeDir) DiscardOrgBrandingDraft(orgID int64) (bool, error) {
+	delete(f.orgBrandingDraft, orgID)
+	return true, nil
+}
+
+func (f *fakeDir) PublishOrgBranding(orgID int64) (bool, error) {
+	draft, ok := f.orgBrandingDraft[orgID]
+	if !ok || draft.Empty() {
+		return true, directory.ErrNoBrandingDraft
+	}
+	if f.orgBranding == nil {
+		f.orgBranding = map[int64]directory.DomainBranding{}
+	}
+	if f.orgBrandingPrev == nil {
+		f.orgBrandingPrev = map[int64]directory.DomainBranding{}
+	}
+	if f.orgBrandingPubAt == nil {
+		f.orgBrandingPubAt = map[int64]int64{}
+	}
+	f.orgBrandingPrev[orgID] = f.orgBranding[orgID]
+	f.orgBranding[orgID] = draft
+	delete(f.orgBrandingDraft, orgID)
+	f.orgBrandingPubAt[orgID] = 1700000000
+	return true, nil
+}
+
+func (f *fakeDir) RollbackOrgBranding(orgID int64) (bool, error) {
+	prev, ok := f.orgBrandingPrev[orgID]
+	if !ok || prev.Empty() {
+		return false, nil
+	}
+	f.orgBrandingPrev[orgID] = f.orgBranding[orgID]
+	f.orgBranding[orgID] = prev
+	if f.orgBrandingPubAt == nil {
+		f.orgBrandingPubAt = map[int64]int64{}
+	}
+	f.orgBrandingPubAt[orgID] = 1700000100
 	return true, nil
 }
 

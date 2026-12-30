@@ -15,7 +15,12 @@ import (
 )
 
 var whiteLabelCommands = []command{
-	{name: "set-org-branding", args: "<org-id> [--name=] [--color=] [--accent=] [--logo=] [--favicon=] [--login-bg=] [--privacy=] [--terms=] [--support=] [--legal=] [--footer=]", note: "get or update organization white-label branding", minArgs: 2, maxArgs: 13, run: runSetOrgBranding},
+	{name: "set-org-branding", args: "<org-id> [options]...", note: "get or update organization white-label branding", minArgs: 2, maxArgs: 0, run: runSetOrgBranding},
+	{name: "branding-theme", args: "<domain|org> <name-or-id>", note: "show published, draft, rollback snapshot, and WCAG contrast report for a theme", minArgs: 3, maxArgs: 3, run: runBrandingTheme},
+	{name: "set-branding-draft", args: "<domain|org> <name-or-id> <option> [options]...", note: "save a white-label theme draft without publishing live", minArgs: 4, maxArgs: 0, run: runSetBrandingDraft},
+	{name: "publish-branding", args: "<domain|org> <name-or-id>", note: "publish a pending white-label theme draft and keep the previous snapshot", minArgs: 3, maxArgs: 3, run: runPublishBranding},
+	{name: "discard-branding-draft", args: "<domain|org> <name-or-id>", note: "discard a pending white-label theme draft", minArgs: 3, maxArgs: 3, run: runDiscardBrandingDraft},
+	{name: "rollback-branding", args: "<domain|org> <name-or-id>", note: "swap the published white-label theme with the previous snapshot", minArgs: 3, maxArgs: 3, run: runRollbackBranding},
 	{name: "upload-branding-asset", args: "<org|domain> <id> <logo|favicon|login_bg> <file>", note: "upload a white-label image asset into the database", minArgs: 5, maxArgs: 5, run: runUploadBrandingAsset},
 	{name: "delete-branding-asset", args: "<org|domain> <id> <logo|favicon|login_bg>", note: "delete an uploaded white-label image asset", minArgs: 4, maxArgs: 4, run: runDeleteBrandingAsset},
 	{name: "show-system-email-settings", note: "show automatic welcome and quota warning settings", minArgs: 0, maxArgs: 0, run: runShowSystemEmailSettings},
@@ -87,6 +92,158 @@ func runSetOrgBranding(c *cmdContext) {
 		log.Fatalf("hermex-admin: set-org-branding: org %d not found", orgID)
 	}
 	outf("branding for org %d updated\n", orgID)
+}
+
+func parseBrandingTargetArgs(scopeRaw, targetRaw string) (scope, domain string, orgID int64) {
+	scope = strings.ToLower(strings.TrimSpace(scopeRaw))
+	switch scope {
+	case directory.BrandingScopeDomain:
+		return scope, strings.ToLower(strings.TrimSpace(targetRaw)), 0
+	case directory.BrandingScopeOrg:
+		id, err := strconv.ParseInt(targetRaw, 10, 64)
+		if err != nil || id <= 0 {
+			log.Fatalf("hermex-admin: invalid org-id %q", targetRaw)
+		}
+		return scope, "", id
+	default:
+		log.Fatalf("hermex-admin: invalid branding scope %q (want domain or org)", scopeRaw)
+		return "", "", 0
+	}
+}
+
+func runBrandingTheme(c *cmdContext) {
+	scope, domain, orgID := parseBrandingTargetArgs(c.args[1], c.args[2])
+	var (
+		state directory.BrandingThemeState
+		err   error
+	)
+	if scope == directory.BrandingScopeDomain {
+		if err = requireDomain(c.dir, domain); err != nil {
+			log.Fatalf("hermex-admin: branding-theme: %v", err)
+		}
+		state, err = c.dir.GetDomainBrandingState(domain)
+	} else {
+		state, err = c.dir.GetOrgBrandingState(orgID)
+	}
+	if err != nil {
+		log.Fatalf("hermex-admin: branding-theme: %v", err)
+	}
+	raw, mErr := json.MarshalIndent(state, "", "  ")
+	if mErr != nil {
+		log.Fatalf("hermex-admin: branding-theme: %v", mErr)
+	}
+	outln(string(raw))
+}
+
+func runSetBrandingDraft(c *cmdContext) {
+	scope, domain, orgID := parseBrandingTargetArgs(c.args[1], c.args[2])
+	var (
+		state directory.BrandingThemeState
+		err   error
+	)
+	if scope == directory.BrandingScopeDomain {
+		if err = requireDomain(c.dir, domain); err != nil {
+			log.Fatalf("hermex-admin: set-branding-draft: %v", err)
+		}
+		state, err = c.dir.GetDomainBrandingState(domain)
+	} else {
+		state, err = c.dir.GetOrgBrandingState(orgID)
+	}
+	if err != nil {
+		log.Fatalf("hermex-admin: set-branding-draft: %v", err)
+	}
+	base := state.Published
+	if state.HasDraft {
+		base = directory.MergeBranding(state.Draft, state.Published)
+	}
+	if err := parseBrandingOptions(c.args[3:], &base); err != nil {
+		log.Fatalf("hermex-admin: set-branding-draft: %v", err)
+	}
+	if scope == directory.BrandingScopeDomain {
+		if err := c.dir.SetDomainBrandingDraft(domain, base); err != nil {
+			log.Fatalf("hermex-admin: set-branding-draft: %v", err)
+		}
+		outf("branding draft saved for domain %s\n", domain)
+		return
+	}
+	ok, err := c.dir.SetOrgBrandingDraft(orgID, base)
+	if err != nil {
+		log.Fatalf("hermex-admin: set-branding-draft: %v", err)
+	}
+	if !ok {
+		log.Fatalf("hermex-admin: set-branding-draft: org %d not found", orgID)
+	}
+	outf("branding draft saved for org %d\n", orgID)
+}
+
+func runPublishBranding(c *cmdContext) {
+	scope, domain, orgID := parseBrandingTargetArgs(c.args[1], c.args[2])
+	if scope == directory.BrandingScopeDomain {
+		if err := requireDomain(c.dir, domain); err != nil {
+			log.Fatalf("hermex-admin: publish-branding: %v", err)
+		}
+		if err := c.dir.PublishDomainBranding(domain); err != nil {
+			log.Fatalf("hermex-admin: publish-branding: %v", err)
+		}
+		outf("branding published for domain %s\n", domain)
+		return
+	}
+	ok, err := c.dir.PublishOrgBranding(orgID)
+	if err != nil {
+		log.Fatalf("hermex-admin: publish-branding: %v", err)
+	}
+	if !ok {
+		log.Fatalf("hermex-admin: publish-branding: org %d not found", orgID)
+	}
+	outf("branding published for org %d\n", orgID)
+}
+
+func runDiscardBrandingDraft(c *cmdContext) {
+	scope, domain, orgID := parseBrandingTargetArgs(c.args[1], c.args[2])
+	if scope == directory.BrandingScopeDomain {
+		if err := requireDomain(c.dir, domain); err != nil {
+			log.Fatalf("hermex-admin: discard-branding-draft: %v", err)
+		}
+		if err := c.dir.DiscardDomainBrandingDraft(domain); err != nil {
+			log.Fatalf("hermex-admin: discard-branding-draft: %v", err)
+		}
+		outf("branding draft discarded for domain %s\n", domain)
+		return
+	}
+	ok, err := c.dir.DiscardOrgBrandingDraft(orgID)
+	if err != nil {
+		log.Fatalf("hermex-admin: discard-branding-draft: %v", err)
+	}
+	if !ok {
+		log.Fatalf("hermex-admin: discard-branding-draft: org %d not found", orgID)
+	}
+	outf("branding draft discarded for org %d\n", orgID)
+}
+
+func runRollbackBranding(c *cmdContext) {
+	scope, domain, orgID := parseBrandingTargetArgs(c.args[1], c.args[2])
+	if scope == directory.BrandingScopeDomain {
+		if err := requireDomain(c.dir, domain); err != nil {
+			log.Fatalf("hermex-admin: rollback-branding: %v", err)
+		}
+		rolled, err := c.dir.RollbackDomainBranding(domain)
+		if err != nil {
+			log.Fatalf("hermex-admin: rollback-branding: %v", err)
+		}
+		if !rolled {
+			log.Fatalf("hermex-admin: rollback-branding: no previous snapshot for domain %s", domain)
+		}
+		outf("branding rolled back for domain %s\n", domain)
+		return
+	}
+	rolled, err := c.dir.RollbackOrgBranding(orgID)
+	if err != nil {
+		log.Fatalf("hermex-admin: rollback-branding: %v", err)
+	}
+	if !rolled {
+		log.Fatalf("hermex-admin: rollback-branding: no previous snapshot for org %d", orgID)
+	}
+	outf("branding rolled back for org %d\n", orgID)
 }
 
 func runUploadBrandingAsset(c *cmdContext) {

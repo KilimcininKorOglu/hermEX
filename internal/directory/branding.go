@@ -16,26 +16,50 @@ import (
 // Empty fields fall back along alias -> domain -> organization -> global default.
 // All fields are comparable strings so callers can compare values directly.
 type DomainBranding struct {
-	AppName             string `json:"app_name,omitempty"`
-	LogoURL             string `json:"logo_url,omitempty"`
-	FaviconURL          string `json:"favicon_url,omitempty"`
-	LoginBgURL          string `json:"login_bg_url,omitempty"`
-	LoginBgColor        string `json:"login_bg_color,omitempty"`
-	PrimaryColor        string `json:"primary_color,omitempty"`
-	AccentColor         string `json:"accent_color,omitempty"`
-	BackgroundColor     string `json:"background_color,omitempty"`
-	SurfaceColor        string `json:"surface_color,omitempty"`
-	TextColor           string `json:"text_color,omitempty"`
-	SidebarColor        string `json:"sidebar_color,omitempty"`
-	DarkPrimaryColor    string `json:"dark_primary_color,omitempty"`
-	DarkBackgroundColor string `json:"dark_background_color,omitempty"`
-	DarkSurfaceColor    string `json:"dark_surface_color,omitempty"`
-	DarkTextColor       string `json:"dark_text_color,omitempty"`
-	FooterText          string `json:"footer_text,omitempty"`
-	PrivacyURL          string `json:"privacy_url,omitempty"`
-	TermsURL            string `json:"terms_url,omitempty"`
-	SupportURL          string `json:"support_url,omitempty"`
-	LegalNotice         string `json:"legal_notice,omitempty"`
+	AppName              string `json:"app_name,omitempty"`
+	LogoURL              string `json:"logo_url,omitempty"`
+	FaviconURL           string `json:"favicon_url,omitempty"`
+	LoginBgURL           string `json:"login_bg_url,omitempty"`
+	LoginBgColor         string `json:"login_bg_color,omitempty"`
+	PrimaryColor         string `json:"primary_color,omitempty"`
+	AccentColor          string `json:"accent_color,omitempty"`
+	BackgroundColor      string `json:"background_color,omitempty"`
+	SurfaceColor         string `json:"surface_color,omitempty"`
+	TextColor            string `json:"text_color,omitempty"`
+	SidebarColor         string `json:"sidebar_color,omitempty"`
+	BorderColor          string `json:"border_color,omitempty"`
+	MutedColor           string `json:"muted_color,omitempty"`
+	SidebarTextColor     string `json:"sidebar_text_color,omitempty"`
+	InputColor           string `json:"input_color,omitempty"`
+	ButtonTextColor      string `json:"button_text_color,omitempty"`
+	RingColor            string `json:"ring_color,omitempty"`
+	LoginCardColor       string `json:"login_card_color,omitempty"`
+	DarkPrimaryColor     string `json:"dark_primary_color,omitempty"`
+	DarkBackgroundColor  string `json:"dark_background_color,omitempty"`
+	DarkSurfaceColor     string `json:"dark_surface_color,omitempty"`
+	DarkTextColor        string `json:"dark_text_color,omitempty"`
+	DarkBorderColor      string `json:"dark_border_color,omitempty"`
+	DarkMutedColor       string `json:"dark_muted_color,omitempty"`
+	DarkSidebarColor     string `json:"dark_sidebar_color,omitempty"`
+	DarkSidebarTextColor string `json:"dark_sidebar_text_color,omitempty"`
+	DarkInputColor       string `json:"dark_input_color,omitempty"`
+	DarkButtonTextColor  string `json:"dark_button_text_color,omitempty"`
+	DarkRingColor        string `json:"dark_ring_color,omitempty"`
+	DarkLoginCardColor   string `json:"dark_login_card_color,omitempty"`
+	BorderRadius         string `json:"border_radius,omitempty"`
+	FontFamily           string `json:"font_family,omitempty"`
+	LoginCardRadius      string `json:"login_card_radius,omitempty"`
+	LoginCardShadow      string `json:"login_card_shadow,omitempty"`
+	ButtonStyle          string `json:"button_style,omitempty"`
+	LogoAlign            string `json:"logo_align,omitempty"`
+	LoginLayout          string `json:"login_layout,omitempty"`
+	LogoSize             string `json:"logo_size,omitempty"`
+	SidebarLogoMode      string `json:"sidebar_logo_mode,omitempty"`
+	FooterText           string `json:"footer_text,omitempty"`
+	PrivacyURL           string `json:"privacy_url,omitempty"`
+	TermsURL             string `json:"terms_url,omitempty"`
+	SupportURL           string `json:"support_url,omitempty"`
+	LegalNotice          string `json:"legal_notice,omitempty"`
 }
 
 // Bounds of the branding fields. The values are served on the unauthenticated
@@ -57,7 +81,7 @@ var brandingColor = regexp.MustCompile(`^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$`)
 // Validate reports whether every set field has its allowed shape. An empty field
 // is valid: it falls back along alias -> domain -> organization -> global default.
 func (b DomainBranding) Validate() error {
-	if !validateBrandingTexts(b) || !validateBrandingColors(b) || !validateBrandingURLs(b) {
+	if !validateBrandingTexts(b) || !validateBrandingColors(b) || !validateBrandingURLs(b) || !validateBrandingTokens(b) || !validateBrandingLayout(b) {
 		return ErrInvalidBranding
 	}
 	return nil
@@ -78,10 +102,25 @@ func validateBrandingColors(b DomainBranding) bool {
 		b.SurfaceColor,
 		b.TextColor,
 		b.SidebarColor,
+		b.BorderColor,
+		b.MutedColor,
+		b.SidebarTextColor,
+		b.InputColor,
+		b.ButtonTextColor,
+		b.RingColor,
+		b.LoginCardColor,
 		b.DarkPrimaryColor,
 		b.DarkBackgroundColor,
 		b.DarkSurfaceColor,
 		b.DarkTextColor,
+		b.DarkBorderColor,
+		b.DarkMutedColor,
+		b.DarkSidebarColor,
+		b.DarkSidebarTextColor,
+		b.DarkInputColor,
+		b.DarkButtonTextColor,
+		b.DarkRingColor,
+		b.DarkLoginCardColor,
 	}
 	for i := range colors {
 		if colors[i] != "" && !brandingColor.MatchString(colors[i]) {
@@ -89,6 +128,25 @@ func validateBrandingColors(b DomainBranding) bool {
 		}
 	}
 	return true
+}
+
+func inBrandingAllowlist(val string, allowed map[string]bool) bool {
+	return val == "" || allowed[val]
+}
+
+func validateBrandingTokens(b DomainBranding) bool {
+	return inBrandingAllowlist(b.BorderRadius, allowedBrandingRadii) &&
+		inBrandingAllowlist(b.FontFamily, allowedBrandingFonts) &&
+		inBrandingAllowlist(b.LoginCardRadius, allowedBrandingRadii) &&
+		inBrandingAllowlist(b.LoginCardShadow, allowedBrandingCardShadows) &&
+		inBrandingAllowlist(b.ButtonStyle, allowedBrandingButtonStyles)
+}
+
+func validateBrandingLayout(b DomainBranding) bool {
+	return inBrandingAllowlist(b.LogoAlign, allowedBrandingLogoAligns) &&
+		inBrandingAllowlist(b.LoginLayout, allowedBrandingLoginLayouts) &&
+		inBrandingAllowlist(b.LogoSize, allowedBrandingLogoSizes) &&
+		inBrandingAllowlist(b.SidebarLogoMode, allowedBrandingSidebarModes)
 }
 
 func validateBrandingURLs(b DomainBranding) bool {
@@ -136,34 +194,59 @@ func (b DomainBranding) Empty() bool {
 
 // MergeBranding fills empty fields of base with values from fallback.
 func MergeBranding(base, fallback DomainBranding) DomainBranding {
-	pick := func(cur, fb string) string {
-		if cur != "" {
-			return cur
-		}
-		return fb
-	}
 	return DomainBranding{
-		AppName:             pick(base.AppName, fallback.AppName),
-		LogoURL:             pick(base.LogoURL, fallback.LogoURL),
-		FaviconURL:          pick(base.FaviconURL, fallback.FaviconURL),
-		LoginBgURL:          pick(base.LoginBgURL, fallback.LoginBgURL),
-		LoginBgColor:        pick(base.LoginBgColor, fallback.LoginBgColor),
-		PrimaryColor:        pick(base.PrimaryColor, fallback.PrimaryColor),
-		AccentColor:         pick(base.AccentColor, fallback.AccentColor),
-		BackgroundColor:     pick(base.BackgroundColor, fallback.BackgroundColor),
-		SurfaceColor:        pick(base.SurfaceColor, fallback.SurfaceColor),
-		TextColor:           pick(base.TextColor, fallback.TextColor),
-		SidebarColor:        pick(base.SidebarColor, fallback.SidebarColor),
-		DarkPrimaryColor:    pick(base.DarkPrimaryColor, fallback.DarkPrimaryColor),
-		DarkBackgroundColor: pick(base.DarkBackgroundColor, fallback.DarkBackgroundColor),
-		DarkSurfaceColor:    pick(base.DarkSurfaceColor, fallback.DarkSurfaceColor),
-		DarkTextColor:       pick(base.DarkTextColor, fallback.DarkTextColor),
-		FooterText:          pick(base.FooterText, fallback.FooterText),
-		PrivacyURL:          pick(base.PrivacyURL, fallback.PrivacyURL),
-		TermsURL:            pick(base.TermsURL, fallback.TermsURL),
-		SupportURL:          pick(base.SupportURL, fallback.SupportURL),
-		LegalNotice:         pick(base.LegalNotice, fallback.LegalNotice),
+		AppName:              pickBranding(base.AppName, fallback.AppName),
+		LogoURL:              pickBranding(base.LogoURL, fallback.LogoURL),
+		FaviconURL:           pickBranding(base.FaviconURL, fallback.FaviconURL),
+		LoginBgURL:           pickBranding(base.LoginBgURL, fallback.LoginBgURL),
+		LoginBgColor:         pickBranding(base.LoginBgColor, fallback.LoginBgColor),
+		PrimaryColor:         pickBranding(base.PrimaryColor, fallback.PrimaryColor),
+		AccentColor:          pickBranding(base.AccentColor, fallback.AccentColor),
+		BackgroundColor:      pickBranding(base.BackgroundColor, fallback.BackgroundColor),
+		SurfaceColor:         pickBranding(base.SurfaceColor, fallback.SurfaceColor),
+		TextColor:            pickBranding(base.TextColor, fallback.TextColor),
+		SidebarColor:         pickBranding(base.SidebarColor, fallback.SidebarColor),
+		BorderColor:          pickBranding(base.BorderColor, fallback.BorderColor),
+		MutedColor:           pickBranding(base.MutedColor, fallback.MutedColor),
+		SidebarTextColor:     pickBranding(base.SidebarTextColor, fallback.SidebarTextColor),
+		InputColor:           pickBranding(base.InputColor, fallback.InputColor),
+		ButtonTextColor:      pickBranding(base.ButtonTextColor, fallback.ButtonTextColor),
+		RingColor:            pickBranding(base.RingColor, fallback.RingColor),
+		LoginCardColor:       pickBranding(base.LoginCardColor, fallback.LoginCardColor),
+		DarkPrimaryColor:     pickBranding(base.DarkPrimaryColor, fallback.DarkPrimaryColor),
+		DarkBackgroundColor:  pickBranding(base.DarkBackgroundColor, fallback.DarkBackgroundColor),
+		DarkSurfaceColor:     pickBranding(base.DarkSurfaceColor, fallback.DarkSurfaceColor),
+		DarkTextColor:        pickBranding(base.DarkTextColor, fallback.DarkTextColor),
+		DarkBorderColor:      pickBranding(base.DarkBorderColor, fallback.DarkBorderColor),
+		DarkMutedColor:       pickBranding(base.DarkMutedColor, fallback.DarkMutedColor),
+		DarkSidebarColor:     pickBranding(base.DarkSidebarColor, fallback.DarkSidebarColor),
+		DarkSidebarTextColor: pickBranding(base.DarkSidebarTextColor, fallback.DarkSidebarTextColor),
+		DarkInputColor:       pickBranding(base.DarkInputColor, fallback.DarkInputColor),
+		DarkButtonTextColor:  pickBranding(base.DarkButtonTextColor, fallback.DarkButtonTextColor),
+		DarkRingColor:        pickBranding(base.DarkRingColor, fallback.DarkRingColor),
+		DarkLoginCardColor:   pickBranding(base.DarkLoginCardColor, fallback.DarkLoginCardColor),
+		BorderRadius:         pickBranding(base.BorderRadius, fallback.BorderRadius),
+		FontFamily:           pickBranding(base.FontFamily, fallback.FontFamily),
+		LoginCardRadius:      pickBranding(base.LoginCardRadius, fallback.LoginCardRadius),
+		LoginCardShadow:      pickBranding(base.LoginCardShadow, fallback.LoginCardShadow),
+		ButtonStyle:          pickBranding(base.ButtonStyle, fallback.ButtonStyle),
+		LogoAlign:            pickBranding(base.LogoAlign, fallback.LogoAlign),
+		LoginLayout:          pickBranding(base.LoginLayout, fallback.LoginLayout),
+		LogoSize:             pickBranding(base.LogoSize, fallback.LogoSize),
+		SidebarLogoMode:      pickBranding(base.SidebarLogoMode, fallback.SidebarLogoMode),
+		FooterText:           pickBranding(base.FooterText, fallback.FooterText),
+		PrivacyURL:           pickBranding(base.PrivacyURL, fallback.PrivacyURL),
+		TermsURL:             pickBranding(base.TermsURL, fallback.TermsURL),
+		SupportURL:           pickBranding(base.SupportURL, fallback.SupportURL),
+		LegalNotice:          pickBranding(base.LegalNotice, fallback.LegalNotice),
 	}
+}
+
+func pickBranding(cur, fb string) string {
+	if cur != "" {
+		return cur
+	}
+	return fb
 }
 
 func decodeBrandingNull(raw sql.NullString) (DomainBranding, bool, error) {

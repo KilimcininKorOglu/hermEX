@@ -89,6 +89,7 @@
     "senderAccess": "Sender allow/block",
     "transportRules": "Transport rules",
     "centralSignatures": "Central signatures & banners",
+    "themeEditor": "Theme editor",
     "emailTemplates": "System email templates",
     "dlp": "Data Loss Prevention",
     "moderation": "Moderation queue",
