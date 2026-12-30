@@ -8,7 +8,7 @@ export default defineConfig({
   // runtime import through it (type-only "@" imports get erased and never hit this).
   resolve: {
     alias: {
-      '@': path.resolve(__dirname, './src'),
+      '@': path.resolve(import.meta.dirname, './src'),
     },
   },
   test: {
