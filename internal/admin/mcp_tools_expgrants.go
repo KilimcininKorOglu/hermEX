@@ -105,10 +105,5 @@ func makeQuery(vals map[string]string) string {
 	if len(parts) == 0 {
 		return ""
 	}
-	var out strings.Builder
-	out.WriteString("?" + parts[0])
-	for i := 1; i < len(parts); i++ {
-		out.WriteString("&" + parts[i])
-	}
-	return out.String()
+	return "?" + strings.Join(parts, "&")
 }
