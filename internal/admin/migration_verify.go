@@ -88,7 +88,10 @@ func decodeVerifyMultipart(w http.ResponseWriter, r *http.Request, maxUpload int
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxUpload+(1<<20))
 	if err := r.ParseMultipartForm(8 << 20); err != nil {
-		return migrationVerifyReq{}, nil, http.StatusRequestEntityTooLarge, errors.New("invalid or oversized multipart request")
+		if isMaxBytesErr(err) {
+			return migrationVerifyReq{}, nil, http.StatusRequestEntityTooLarge, errors.New("uploaded PST exceeds max upload limit")
+		}
+		return migrationVerifyReq{}, nil, http.StatusBadRequest, errors.New("invalid multipart request")
 	}
 	in := verifyReqFromForm(r)
 	file, _, err := r.FormFile("file")

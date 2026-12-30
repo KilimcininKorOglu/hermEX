@@ -139,3 +139,36 @@ func TestMigrationVerifyListEmptyReturnsJSONArray(t *testing.T) {
 		t.Fatalf("expected [], got code=%d body=%q", rec.Code, rec.Body.String())
 	}
 }
+
+func TestMigrationVerifyLargeMultipartPSTPassesBoundBody(t *testing.T) {
+	// Source: multipart PST verification uploads above maxRequestBody (1 MiB) must bypass boundBody and be capped by MaxUploadBytes.
+	srv, fd, token := newCloudMigrationTestServer(t, []directory.Permission{{Name: directory.PermSystemAdmin}})
+	maildir := fd.knownUsers["alice@acme.test"].Maildir
+	st, err := objectstore.Open(maildir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	largeBody := strings.Repeat("Large PST verification line.\r\n", 45000)
+	eml := []byte("Message-ID: <large-v1@acme.test>\r\nFrom: Alice <alice@acme.test>\r\nTo: bob@other.test\r\nSubject: Large Verify\r\nDate: Wed, 01 Jan 2025 12:00:00 +0000\r\nContent-Type: text/plain\r\n\r\n" + largeBody)
+	if _, err := st.AppendMessage(int64(mapi.PrivateFIDInbox), eml, time.Unix(1735732800, 0).UTC(), 0); err != nil {
+		closeTestVerifyStore(t, st)
+		t.Fatal(err)
+	}
+	var pstBuf bytes.Buffer
+	if _, err := pst.ExportMailbox(st, &pstBuf); err != nil {
+		closeTestVerifyStore(t, st)
+		t.Fatal(err)
+	}
+	closeTestVerifyStore(t, st)
+	if pstBuf.Len() <= 1<<20 {
+		t.Fatalf("expected test PST > 1 MiB, got %d bytes", pstBuf.Len())
+	}
+	assertMultipartPSTVerifyPass(t, srv, token, pstBuf.Bytes())
+}
+
+func closeTestVerifyStore(t *testing.T, st *objectstore.Store) {
+	t.Helper()
+	if err := st.Close(); err != nil {
+		t.Logf("close store: %v", err)
+	}
+}
