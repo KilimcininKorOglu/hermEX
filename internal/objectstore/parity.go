@@ -3,11 +3,13 @@ package objectstore
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"io"
 	"mime"
 	"mime/multipart"
+	"mime/quotedprintable"
 	"net/mail"
 	"slices"
 	"strconv"
@@ -180,7 +182,7 @@ func ExtractEMLParityMeta(folderKey string, raw []byte, deep bool) ParityMessage
 		pm.DateUnix = dt.UTC().Unix()
 	}
 	if deep {
-		pm.BodyHash = extractMIMEBodyHash(msg.Header.Get("Content-Type"), msg.Body)
+		pm.BodyHash = extractMIMEBodyHash(msg.Header.Get("Content-Type"), msg.Header.Get("Content-Transfer-Encoding"), msg.Body)
 	}
 	pm.Digest = CanonicalMessageDigest(pm, deep)
 	return pm
@@ -195,17 +197,45 @@ func decodeMIMEWordSafe(raw string) string {
 	return out
 }
 
-func extractMIMEBodyHash(contentType string, body io.Reader) string {
+func extractMIMEBodyHash(contentType, transferEnc string, body io.Reader) string {
 	data, err := io.ReadAll(io.LimitReader(body, 64<<20))
 	if err != nil {
 		return ""
 	}
 	mt, params, pErr := mime.ParseMediaType(contentType)
 	if pErr != nil || !strings.HasPrefix(strings.ToLower(mt), "multipart/") || params["boundary"] == "" {
-		return CanonicalBodyHashFromParts(string(data), nil)
+		decoded := decodeTransferEncoding(transferEnc, data)
+		return CanonicalBodyHashFromParts(string(decoded), nil)
 	}
 	texts, atts := walkMultipartParity(params["boundary"], data)
 	return CanonicalBodyHashFromParts(strings.Join(texts, "\n"), atts)
+}
+
+func decodeTransferEncoding(enc string, data []byte) []byte {
+	switch strings.ToLower(strings.TrimSpace(enc)) {
+	case "quoted-printable":
+		dec, err := io.ReadAll(io.LimitReader(quotedprintable.NewReader(bytes.NewReader(data)), 64<<20))
+		if err != nil {
+			return data
+		}
+		return dec
+	case "base64":
+		cleaned := strings.Map(stripMIMEWhitespace, string(data))
+		dec, err := base64.StdEncoding.DecodeString(cleaned)
+		if err != nil {
+			return data
+		}
+		return dec
+	default:
+		return data
+	}
+}
+
+func stripMIMEWhitespace(r rune) rune {
+	if r == '\r' || r == '\n' || r == ' ' || r == '\t' {
+		return -1
+	}
+	return r
 }
 
 func walkMultipartParity(boundary string, data []byte) ([]string, []string) {
@@ -236,11 +266,12 @@ func classifyMIMEPart(part *multipart.Part, body []byte) ([]string, []string) {
 	if err == nil && strings.HasPrefix(strings.ToLower(mt), "multipart/") && params["boundary"] != "" {
 		return walkMultipartParity(params["boundary"], body)
 	}
+	decoded := decodeTransferEncoding(part.Header.Get("Content-Transfer-Encoding"), body)
 	if fn := part.FileName(); fn != "" {
-		return nil, []string{fmt.Sprintf("%s:%d", strings.ToLower(strings.TrimSpace(fn)), len(body))}
+		return nil, []string{fmt.Sprintf("%s:%d", strings.ToLower(strings.TrimSpace(fn)), len(decoded))}
 	}
 	if err == nil && strings.EqualFold(mt, "text/plain") {
-		return []string{string(body)}, nil
+		return []string{string(decoded)}, nil
 	}
 	return nil, nil
 }

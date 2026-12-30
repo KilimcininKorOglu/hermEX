@@ -73,3 +73,19 @@ func assertNoPIMFoldersInSnapshot(t *testing.T, folders []ParityFolder) {
 		}
 	}
 }
+
+func TestExtractEMLParityMetaDecodesTransferEncodings(t *testing.T) {
+	// Source: RFC 2045 Section 6 transfer encodings must decode before canonical body hashing and attachment size tokens.
+	qpRaw := []byte("Message-ID: <qp-1@example.test>\r\nFrom: alice@example.test\r\nSubject: =?utf-8?q?T=C3=BCrk=C3=A7e?=\r\nDate: Tue, 01 Dec 2026 18:43:42 +0000\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nMerhaba.=20\r\n.Dot-stuffing sat=C4=B1r=C4=B1.\r\n")
+	qpMeta := ExtractEMLParityMeta("INBOX", qpRaw, true)
+	wantQPHash := CanonicalBodyHashFromParts("Merhaba.\n.Dot-stuffing satırı.", nil)
+	if qpMeta.BodyHash != wantQPHash {
+		t.Fatalf("quoted-printable body hash mismatch: got %s want %s", qpMeta.BodyHash, wantQPHash)
+	}
+	mpRaw := []byte("Message-ID: <mp-1@example.test>\r\nFrom: alice@example.test\r\nSubject: Att\r\nDate: Mon, 30 Nov 2026 18:12:18 +0000\r\nContent-Type: multipart/mixed; boundary=\"bnd\"\r\n\r\n--bnd\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\nEWS CreateItem E2E body.\r\n--bnd\r\nContent-Disposition: attachment; filename=\"e2e.txt\"\r\nContent-Transfer-Encoding: base64\r\nContent-Type: application/octet-stream; name=\"e2e.txt\"\r\n\r\naGVsbG8gZXdz\r\n--bnd--\r\n")
+	mpMeta := ExtractEMLParityMeta("Drafts", mpRaw, true)
+	wantMPHash := CanonicalBodyHashFromParts("EWS CreateItem E2E body.", []string{"e2e.txt:9"})
+	if mpMeta.BodyHash != wantMPHash {
+		t.Fatalf("multipart base64 attachment hash mismatch: got %s want %s", mpMeta.BodyHash, wantMPHash)
+	}
+}
