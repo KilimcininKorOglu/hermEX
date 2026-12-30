@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/tls"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -92,5 +93,26 @@ func assertReportEndpointValidation(t *testing.T, h http.Handler, store *fakeTra
 	h.ServeHTTP(okRec, okReq)
 	if okRec.Code != http.StatusNoContent || len(store.reports) != 1 || strings.Contains(store.reports[0].DocumentURI, "tok=1") {
 		t.Fatalf("valid CSP report failed: code=%d reports=%+v", okRec.Code, store.reports)
+	}
+}
+
+func TestHTTP3TLSConfigPreservesECHCallback(t *testing.T) {
+	// Source: Go crypto/tls reads GetEncryptedClientHelloKeys prior to GetConfigForClient.
+	called := false
+	src := &tls.Config{
+		GetEncryptedClientHelloKeys: func(*tls.ClientHelloInfo) ([]tls.EncryptedClientHelloKey, error) {
+			called = true
+			return nil, nil
+		},
+	}
+	h3TLS := buildHTTP3TLSConfig(src)
+	if h3TLS.GetEncryptedClientHelloKeys == nil {
+		t.Fatal("HTTP/3 tls.Config dropped GetEncryptedClientHelloKeys")
+	}
+	if _, err := h3TLS.GetEncryptedClientHelloKeys(nil); err != nil {
+		t.Fatal(err)
+	}
+	if !called {
+		t.Fatal("HTTP/3 tls.Config did not invoke underlying GetEncryptedClientHelloKeys")
 	}
 }

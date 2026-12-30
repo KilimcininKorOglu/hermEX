@@ -21,6 +21,7 @@ import (
 
 	"hermex/internal/config"
 	"hermex/internal/directory"
+	"hermex/internal/tlsech"
 )
 
 // genCertPEM returns a throwaway self-signed certificate and key in PEM, so the
@@ -420,4 +421,162 @@ func assertNegotiatedCurve(t *testing.T, srvCfg *tls.Config, want tls.CurveID) {
 	if got != want {
 		t.Fatalf("negotiated CurveID = %v (%d), want %v (%d)", got, got, want, want)
 	}
+}
+
+func TestProviderAndACMEProviderDynamicECHHandshake(t *testing.T) {
+	// Source: RFC 9849 ECH + Go crypto/tls handshake_server.go reads GetEncryptedClientHelloKeys before GetConfigForClient.
+	certPEM, keyPEM := genSANCertPEM(t, "mail.example.test")
+	pair, err := tls.X509KeyPair([]byte(certPEM), []byte(keyPEM))
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM([]byte(certPEM)) {
+		t.Fatal("failed to add test cert to root pool")
+	}
+	gen, err := tlsech.GenerateKey(42, "mail.example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tlsKey, err := tlsech.BuildTLSKey(gen.ConfigListB64, gen.PrivateKeyB64, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	p := &Provider{fileCert: &pair}
+	p.snap.Store(&snapshot{byName: map[string]*tls.Certificate{}})
+	tc, err := p.TLSConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.SetECHKeys([]tls.EncryptedClientHelloKey{tlsKey})
+	assertDynamicECHAccepted(t, tc, roots, gen.ConfigList, "Provider")
+
+	acme, err := NewACMEWithStorage(nil, &certmagic.FileStorage{Path: t.TempDir()}, directory.TLSSettings{
+		Mode: "acme", ACMEEmail: "ops@example.com", ACMEAgreed: true, PQCEnabled: true,
+	}, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	acme.fileCert = &pair
+	atc, err := acme.TLSConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	acme.SetECHKeys([]tls.EncryptedClientHelloKey{tlsKey})
+	assertDynamicECHAccepted(t, atc, roots, gen.ConfigList, "ACMEProvider")
+
+	p.SetECHKeys(nil)
+	assertDynamicECHNotAccepted(t, tc, roots, gen.ConfigList)
+}
+
+func assertDynamicECHAccepted(t *testing.T, srvCfg *tls.Config, roots *x509.CertPool, cfgList []byte, label string) {
+	t.Helper()
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", srvCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srvECH := make(chan bool, 1)
+	srvErr := make(chan error, 1)
+	go func() {
+		c, aErr := ln.Accept()
+		if aErr != nil {
+			srvErr <- aErr
+			srvECH <- false
+			return
+		}
+		tc := c.(*tls.Conn)
+		hErr := tc.Handshake()
+		srvECH <- tc.ConnectionState().ECHAccepted
+		srvErr <- errors.Join(hErr, c.Close())
+	}()
+	cc, err := tls.Dial("tcp", ln.Addr().String(), &tls.Config{
+		MinVersion:                     tls.VersionTLS13,
+		ServerName:                     "mail.example.test",
+		RootCAs:                        roots,
+		EncryptedClientHelloConfigList: cfgList,
+	})
+	if err != nil {
+		if cErr := ln.Close(); cErr != nil {
+			t.Errorf("close ln: %v", cErr)
+		}
+		t.Fatalf("%s ECH dial failed: %v", label, err)
+	}
+	cliOK := cc.ConnectionState().ECHAccepted
+	srvOK := <-srvECH
+	if err := errors.Join(cc.Close(), ln.Close(), <-srvErr); err != nil {
+		t.Fatalf("%s close: %v", label, err)
+	}
+	if !cliOK || !srvOK {
+		t.Fatalf("%s ECHAccepted mismatch: cli=%t srv=%t", label, cliOK, srvOK)
+	}
+}
+
+func assertDynamicECHNotAccepted(t *testing.T, srvCfg *tls.Config, roots *x509.CertPool, cfgList []byte) {
+	t.Helper()
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", srvCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		c, aErr := ln.Accept()
+		if aErr != nil {
+			done <- aErr
+			return
+		}
+		hErr := c.(*tls.Conn).Handshake()
+		done <- errors.Join(hErr, c.Close())
+	}()
+	cc, err := tls.Dial("tcp", ln.Addr().String(), &tls.Config{
+		MinVersion:                     tls.VersionTLS13,
+		ServerName:                     "mail.example.test",
+		RootCAs:                        roots,
+		EncryptedClientHelloConfigList: cfgList,
+	})
+	if err == nil {
+		cliOK := cc.ConnectionState().ECHAccepted
+		if cErr := cc.Close(); cErr != nil {
+			t.Errorf("close cc: %v", cErr)
+		}
+		if cliOK {
+			if lErr := ln.Close(); lErr != nil {
+				t.Errorf("close ln: %v", lErr)
+			}
+			t.Fatal("expected ECHAccepted=false after SetECHKeys(nil)")
+		}
+	}
+	if lErr := ln.Close(); lErr != nil {
+		t.Errorf("close ln: %v", lErr)
+	}
+	if dErr := <-done; dErr != nil {
+		t.Logf("server saw expected non-ECH handshake result: %v", dErr)
+	}
+}
+
+func genSANCertPEM(t *testing.T, dnsName string) (certPEM, keyPEM string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: dnsName},
+		DNSNames:     []string{dnsName},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kder, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})),
+		string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kder}))
 }

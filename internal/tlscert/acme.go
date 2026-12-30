@@ -237,26 +237,28 @@ func (p *ACMEProvider) TLSConfig() (*tls.Config, error) {
 	p.mu.RUnlock()
 	tc := cfg.TLSConfig()
 	tc.GetCertificate = p.getCertificate
+	tc.GetEncryptedClientHelloKeys = p.getECHKeys
 	tc.MinVersion = tls.VersionTLS12
 	tc.CurvePreferences = config.DefaultCurvePreferences()
 	tc.NextProtos = append([]string{"h2", "http/1.1"}, tc.NextProtos...)
 	tc.GetConfigForClient = func(*tls.ClientHelloInfo) (*tls.Config, error) {
-		pqcOff := p.pqcDisabled.Load()
-		echPtr := p.echKeys.Load()
-		if !pqcOff && (echPtr == nil || len(*echPtr) == 0) {
+		if !p.pqcDisabled.Load() {
 			return tc, nil
 		}
 		cloned := tc.Clone()
 		cloned.GetConfigForClient = nil
-		if pqcOff {
-			cloned.CurvePreferences = config.ClassicCurvePreferences()
-		}
-		if echPtr != nil && len(*echPtr) > 0 {
-			cloned.EncryptedClientHelloKeys = *echPtr
-		}
+		cloned.CurvePreferences = config.ClassicCurvePreferences()
 		return cloned, nil
 	}
 	return tc, nil
+}
+
+func (p *ACMEProvider) getECHKeys(*tls.ClientHelloInfo) ([]tls.EncryptedClientHelloKey, error) {
+	echPtr := p.echKeys.Load()
+	if echPtr == nil || len(*echPtr) == 0 {
+		return nil, nil
+	}
+	return *echPtr, nil
 }
 
 // getCertificate resolves TLS-ALPN-01 challenge handshakes and managed certificates.

@@ -98,14 +98,7 @@ func (m *http3Manager) startListener() {
 		m.warn("http3.tls", err)
 		return
 	}
-	h3TLS := http3.ConfigureTLSConfig(&tls.Config{
-		MinVersion:               tls.VersionTLS13,
-		GetCertificate:           tc.GetCertificate,
-		GetConfigForClient:       tc.GetConfigForClient,
-		Certificates:             tc.Certificates,
-		CurvePreferences:         tc.CurvePreferences,
-		EncryptedClientHelloKeys: tc.EncryptedClientHelloKeys,
-	})
+	h3TLS := buildHTTP3TLSConfig(tc)
 	pc, err := net.ListenPacket("udp", m.addr)
 	if err != nil {
 		m.warn("http3.listen", err)
@@ -181,6 +174,18 @@ func (m *http3Manager) warn(name string, err error) {
 	if m.logger != nil {
 		m.logger.Warn(logging.Gateway, name, logging.Fields{"addr": m.addr, "error": err.Error()})
 	}
+}
+
+func buildHTTP3TLSConfig(tc *tls.Config) *tls.Config {
+	return http3.ConfigureTLSConfig(&tls.Config{
+		MinVersion:                  tls.VersionTLS13,
+		GetCertificate:              tc.GetCertificate,
+		GetConfigForClient:          tc.GetConfigForClient,
+		GetEncryptedClientHelloKeys: tc.GetEncryptedClientHelloKeys,
+		Certificates:                tc.Certificates,
+		CurvePreferences:            tc.CurvePreferences,
+		EncryptedClientHelloKeys:    tc.EncryptedClientHelloKeys,
+	})
 }
 
 func altSvcPort(addr string) string {

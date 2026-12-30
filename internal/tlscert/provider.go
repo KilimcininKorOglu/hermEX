@@ -122,28 +122,30 @@ func (p *Provider) SetECHKeys(keys []tls.EncryptedClientHelloKey) {
 // certificate replaced in the store is served without rebuilding the listener.
 func (p *Provider) TLSConfig() (*tls.Config, error) {
 	base := &tls.Config{
-		GetCertificate:         p.getCertificate,
-		MinVersion:             tls.VersionTLS12,
-		CurvePreferences:       config.DefaultCurvePreferences(),
-		SessionTicketsDisabled: false,
+		GetCertificate:              p.getCertificate,
+		GetEncryptedClientHelloKeys: p.getECHKeys,
+		MinVersion:                  tls.VersionTLS12,
+		CurvePreferences:            config.DefaultCurvePreferences(),
+		SessionTicketsDisabled:      false,
 	}
 	base.GetConfigForClient = func(*tls.ClientHelloInfo) (*tls.Config, error) {
-		pqcOff := p.pqcDisabled.Load()
-		echPtr := p.echKeys.Load()
-		if !pqcOff && (echPtr == nil || len(*echPtr) == 0) {
+		if !p.pqcDisabled.Load() {
 			return base, nil
 		}
 		cloned := base.Clone()
 		cloned.GetConfigForClient = nil
-		if pqcOff {
-			cloned.CurvePreferences = config.ClassicCurvePreferences()
-		}
-		if echPtr != nil && len(*echPtr) > 0 {
-			cloned.EncryptedClientHelloKeys = *echPtr
-		}
+		cloned.CurvePreferences = config.ClassicCurvePreferences()
 		return cloned, nil
 	}
 	return base, nil
+}
+
+func (p *Provider) getECHKeys(*tls.ClientHelloInfo) ([]tls.EncryptedClientHelloKey, error) {
+	echPtr := p.echKeys.Load()
+	if echPtr == nil || len(*echPtr) == 0 {
+		return nil, nil
+	}
+	return *echPtr, nil
 }
 
 // getCertificate picks the certificate for a handshake: an exact SNI match in the
