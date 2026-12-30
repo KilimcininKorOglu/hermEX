@@ -14,7 +14,7 @@ export type ShortcutAction =
   | { event: string; preventDefault: boolean }
   | { chord: "g"; preventDefault: true }
 
-export interface ShortcutItem {
+interface ShortcutItem {
   keys: string[]
   description: string
   level: "basic" | "extended"

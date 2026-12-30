@@ -1,6 +1,6 @@
 // Browser WebAuthn helper utilities using native navigator.credentials APIs.
 
-export interface ServerPublicKeyCredentialDescriptor {
+interface ServerPublicKeyCredentialDescriptor {
   type: 'public-key'
   id: string
   transports?: string[]
