@@ -319,8 +319,8 @@ func buildInlineTokenProvider(in migrationVerifyReq, allowInternal bool) (*migra
 
 func (s *Server) runVerificationAgainstTarget(ctx context.Context, u directory.UserDetail, opts migrateops.VerifyOptions) (migrateops.ParityReport, error) {
 	if nodeID, remote := s.remoteUserNode(u.Username); remote {
-		opts.TargetSnapshotFunc = func(c context.Context, deep bool) (objectstore.ParitySnapshot, error) {
-			return s.bridge.AdminMigrationSnapshot(c, nodeID, u.Maildir, deep)
+		opts.TargetSnapshotFunc = func(c context.Context, deep bool, mode string) (objectstore.ParitySnapshot, error) {
+			return s.bridge.AdminMigrationSnapshot(c, nodeID, u.Maildir, deep, mode)
 		}
 		return migrateops.VerifyMigration(ctx, nil, opts)
 	}

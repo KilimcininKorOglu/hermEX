@@ -276,9 +276,28 @@ func classifyMIMEPart(part *multipart.Part, body []byte) ([]string, []string) {
 	return nil, nil
 }
 
+// Parity snapshot comparison modes for source-consistent deep body hashing.
+const (
+	ParityModeMIME = "mime"
+	ParityModeMAPI = "mapi"
+)
+
 // BuildParitySnapshot constructs a read-only Shadow Parity snapshot across all
-// mail folders in the store. It never writes cache files or modifies index rows.
+// mail folders in the store using MIME mode. It never writes cache files or modifies index rows.
 func (s *Store) BuildParitySnapshot(deep bool) (ParitySnapshot, error) {
+	return s.BuildParitySnapshotMode(deep, ParityModeMIME)
+}
+
+// BuildParitySnapshotMode constructs a read-only Shadow Parity snapshot using
+// either MIME ("mime", matching IMAP/Graph/Google) or native MAPI ("mapi", matching MS-PST).
+func (s *Store) BuildParitySnapshotMode(deep bool, mode string) (ParitySnapshot, error) {
+	normMode := strings.ToLower(strings.TrimSpace(mode))
+	if normMode == "" {
+		normMode = ParityModeMIME
+	}
+	if normMode != ParityModeMIME && normMode != ParityModeMAPI {
+		return ParitySnapshot{}, fmt.Errorf("objectstore: unsupported parity mode %q", mode)
+	}
 	folders, err := s.MailFolderIDs()
 	if err != nil {
 		return ParitySnapshot{}, err
@@ -288,7 +307,7 @@ func (s *Store) BuildParitySnapshot(deep bool) (ParitySnapshot, error) {
 		Messages: []ParityMessage{},
 	}
 	for _, fp := range folders {
-		pf, msgs, fErr := s.buildFolderParity(fp, deep)
+		pf, msgs, fErr := s.buildFolderParity(fp, deep, normMode)
 		if fErr != nil {
 			return ParitySnapshot{}, fErr
 		}
@@ -299,7 +318,7 @@ func (s *Store) BuildParitySnapshot(deep bool) (ParitySnapshot, error) {
 	return snap, nil
 }
 
-func (s *Store) buildFolderParity(fp FolderPathInfo, deep bool) (ParityFolder, []ParityMessage, error) {
+func (s *Store) buildFolderParity(fp FolderPathInfo, deep bool, mode string) (ParityFolder, []ParityMessage, error) {
 	key := NormalizeParityFolderPath(fp.Path)
 	msgs, err := s.ListMessages(fp.ID)
 	if err != nil {
@@ -308,7 +327,7 @@ func (s *Store) buildFolderParity(fp FolderPathInfo, deep bool) (ParityFolder, [
 	pf := ParityFolder{Key: key, Path: fp.Path, MessageCount: len(msgs)}
 	out := make([]ParityMessage, 0, len(msgs))
 	for _, m := range msgs {
-		pm, pErr := s.buildMessageParity(fp.ID, key, m, deep)
+		pm, pErr := s.buildMessageParity(fp.ID, key, m, deep, mode)
 		if pErr != nil {
 			return ParityFolder{}, nil, pErr
 		}
@@ -318,7 +337,7 @@ func (s *Store) buildFolderParity(fp FolderPathInfo, deep bool) (ParityFolder, [
 	return pf, out, nil
 }
 
-func (s *Store) buildMessageParity(folderID int64, folderKey string, m MessageInfo, deep bool) (ParityMessage, error) {
+func (s *Store) buildMessageParity(folderID int64, folderKey string, m MessageInfo, deep bool, mode string) (ParityMessage, error) {
 	props, err := s.GetMessageProperties(
 		m.ID,
 		mapi.PrInternetMessageID,
@@ -327,6 +346,7 @@ func (s *Store) buildMessageParity(folderID int64, folderKey string, m MessageIn
 		mapi.PrSentRepresentingEmailAddress,
 		mapi.PrClientSubmitTime,
 		mapi.PrMessageDeliveryTime,
+		mapi.PrCreationTime,
 	)
 	if err != nil {
 		return ParityMessage{}, err
@@ -339,26 +359,69 @@ func (s *Store) buildMessageParity(folderID int64, folderKey string, m MessageIn
 	if !hasSubj {
 		subj = m.Subject
 	}
-	sender := paritySenderFromProps(props, m.Sender)
-	dateUnix := parityDateFromProps(props, m.InternalDate)
 	pm := ParityMessage{
 		FolderKey: folderKey,
 		MessageID: NormalizeDedupMessageID(mid),
 		Subject:   NormalizeParitySubject(subj),
-		From:      NormalizeParityAddress(sender),
-		DateUnix:  dateUnix,
+		From:      NormalizeParityAddress(paritySenderFromProps(props, m.Sender)),
+		DateUnix:  parityDateFromProps(props, m.InternalDate),
 		Size:      m.Size,
 	}
 	if deep {
-		raw, rErr := s.ReadMessageRawReadOnly(folderID, m.UID)
-		if rErr != nil {
-			return ParityMessage{}, rErr
+		bh, hErr := s.computeMessageBodyHash(folderID, m.ID, m.UID, folderKey, mode)
+		if hErr != nil {
+			return ParityMessage{}, hErr
 		}
-		extracted := ExtractEMLParityMeta(folderKey, raw, true)
-		pm.BodyHash = extracted.BodyHash
+		pm.BodyHash = bh
 	}
 	pm.Digest = CanonicalMessageDigest(pm, deep)
 	return pm, nil
+}
+
+func (s *Store) computeMessageBodyHash(folderID, messageID int64, uid uint32, folderKey, mode string) (string, error) {
+	if mode == ParityModeMAPI {
+		return s.computeMAPIBodyHash(messageID)
+	}
+	raw, err := s.ReadMessageRawReadOnly(folderID, uid)
+	if err != nil {
+		return "", err
+	}
+	return ExtractEMLParityMeta(folderKey, raw, true).BodyHash, nil
+}
+
+func (s *Store) computeMAPIBodyHash(messageID int64) (string, error) {
+	msg, err := s.OpenMessage(messageID)
+	if err != nil {
+		return "", err
+	}
+	body, hasBody := stringProp(msg.Props, mapi.PrBody)
+	if !hasBody {
+		body = ""
+	}
+	var atts []string
+	for _, a := range msg.Attachments {
+		if tok, ok := mapiAttachParityToken(a.Props); ok {
+			atts = append(atts, tok)
+		}
+	}
+	return CanonicalBodyHashFromParts(body, atts), nil
+}
+
+func mapiAttachParityToken(props mapi.PropertyValues) (string, bool) {
+	name, ok := stringProp(props, mapi.PrAttachLongFilename)
+	if !ok || name == "" {
+		name, ok = stringProp(props, mapi.PrAttachFilename)
+		if !ok || name == "" {
+			return "", false
+		}
+	}
+	sz := 0
+	if raw, has := props.Get(mapi.PrAttachDataBin); has {
+		if b, okB := raw.([]byte); okB {
+			sz = len(b)
+		}
+	}
+	return fmt.Sprintf("%s:%d", strings.ToLower(strings.TrimSpace(name)), sz), true
 }
 
 func paritySenderFromProps(props mapi.PropertyValues, fallback string) string {
@@ -372,7 +435,7 @@ func paritySenderFromProps(props mapi.PropertyValues, fallback string) string {
 }
 
 func parityDateFromProps(props mapi.PropertyValues, fallback time.Time) int64 {
-	for _, tag := range []mapi.PropTag{mapi.PrClientSubmitTime, mapi.PrMessageDeliveryTime} {
+	for _, tag := range []mapi.PropTag{mapi.PrClientSubmitTime, mapi.PrMessageDeliveryTime, mapi.PrCreationTime} {
 		if v, ok := props.Get(tag); ok {
 			if nt, okT := v.(uint64); okT && nt > 0 {
 				return mapi.NTTimeToUnix(nt).UTC().Unix()

@@ -11,12 +11,13 @@ import (
 type MigrationSnapshotReq struct {
 	StorePath string `json:"store_path"`
 	Deep      bool   `json:"deep,omitempty"`
+	Mode      string `json:"mode,omitempty"`
 }
 
 // AdminMigrationSnapshot returns a remote mailbox's read-only ParitySnapshot from nodeID.
-func (c *Client) AdminMigrationSnapshot(ctx context.Context, nodeID int, storePath string, deep bool) (objectstore.ParitySnapshot, error) {
+func (c *Client) AdminMigrationSnapshot(ctx context.Context, nodeID int, storePath string, deep bool, mode string) (objectstore.ParitySnapshot, error) {
 	var resp objectstore.ParitySnapshot
-	req := MigrationSnapshotReq{StorePath: storePath, Deep: deep}
+	req := MigrationSnapshotReq{StorePath: storePath, Deep: deep, Mode: mode}
 	if err := c.postNodeJSON(ctx, nodeID, PathAdminMigrationSnapshot, req, &resp); err != nil {
 		return objectstore.ParitySnapshot{}, err
 	}
@@ -39,7 +40,7 @@ func (h *Handler) handleAdminMigrationSnapshot(w http.ResponseWriter, r *http.Re
 		return
 	}
 	defer h.closeLogged(st, "podbridge.migration_snapshot.close", clean)
-	snap, err := st.BuildParitySnapshot(req.Deep)
+	snap, err := st.BuildParitySnapshotMode(req.Deep, req.Mode)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

@@ -89,3 +89,39 @@ func TestExtractEMLParityMetaDecodesTransferEncodings(t *testing.T) {
 		t.Fatalf("multipart base64 attachment hash mismatch: got %s want %s", mpMeta.BodyHash, wantMPHash)
 	}
 }
+
+func TestBuildParitySnapshotMAPIModeMatchesWrapperAttachments(t *testing.T) {
+	// Source: MAPI/PST parity mode must hash native MAPI body and attachment tokens (including wrapper filenames like GpgOL_MIME_structure.mime) and reject unknown modes.
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if cErr := st.Close(); cErr != nil {
+			t.Logf("close store: %v", cErr)
+		}
+	})
+	raw := []byte("Message-ID: <wrap-1@example.test>\r\nFrom: alice@example.test\r\nSubject: Enc\r\nDate: Sun, 06 Dec 2026 15:19:34 +0000\r\nContent-Type: multipart/encrypted; protocol=\"application/pgp-encrypted\"; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: application/pgp-encrypted\r\n\r\nVersion: 1\r\n--b\r\nContent-Type: application/octet-stream; name=\"encrypted.asc\"\r\n\r\nCIPHER\r\n--b--\r\n")
+	if _, err := st.AppendMessage(int64(mapi.PrivateFIDInbox), raw, time.Unix(1796570374, 0).UTC(), 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.BuildParitySnapshotMode(true, "bogus"); err == nil {
+		t.Fatal("expected unsupported parity mode rejection")
+	}
+	assertMAPIModeDiffersFromMIMEMode(t, st)
+}
+
+func assertMAPIModeDiffersFromMIMEMode(t *testing.T, st *Store) {
+	t.Helper()
+	mapiSnap, err := st.BuildParitySnapshotMode(true, ParityModeMAPI)
+	if err != nil || len(mapiSnap.Messages) != 1 || mapiSnap.Messages[0].BodyHash == "" {
+		t.Fatalf("BuildParitySnapshotMode(mapi) unexpected: %+v err=%v", mapiSnap, err)
+	}
+	mimeSnap, err := st.BuildParitySnapshotMode(true, ParityModeMIME)
+	if err != nil || len(mimeSnap.Messages) != 1 {
+		t.Fatalf("BuildParitySnapshotMode(mime) unexpected: %+v err=%v", mimeSnap, err)
+	}
+	if mapiSnap.Messages[0].BodyHash == mimeSnap.Messages[0].BodyHash {
+		t.Fatalf("expected mapi mode native attachment hash to differ from mime mode wrapper parse: %s", mapiSnap.Messages[0].BodyHash)
+	}
+}

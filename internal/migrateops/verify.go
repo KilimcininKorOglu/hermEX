@@ -31,7 +31,7 @@ type VerifyOptions struct {
 	Google             GoogleConfig
 	PSTReader          io.ReaderAt
 	PSTSize            int64
-	TargetSnapshotFunc func(ctx context.Context, deep bool) (objectstore.ParitySnapshot, error)
+	TargetSnapshotFunc func(ctx context.Context, deep bool, mode string) (objectstore.ParitySnapshot, error)
 }
 
 // FolderParityDiff records per-folder count and byte comparison results.
@@ -120,13 +120,17 @@ func validateVerifyOptions(opts *VerifyOptions) error {
 }
 
 func loadTargetParitySnapshot(ctx context.Context, dst *objectstore.Store, opts VerifyOptions) (objectstore.ParitySnapshot, error) {
+	mode := objectstore.ParityModeMIME
+	if opts.SourceKind == directory.MigrationVerifySourcePST {
+		mode = objectstore.ParityModeMAPI
+	}
 	if opts.TargetSnapshotFunc != nil {
-		return opts.TargetSnapshotFunc(ctx, opts.Deep)
+		return opts.TargetSnapshotFunc(ctx, opts.Deep, mode)
 	}
 	if dst == nil {
 		return objectstore.ParitySnapshot{}, errors.New("migrateops: target mailbox store is required")
 	}
-	return dst.BuildParitySnapshot(opts.Deep)
+	return dst.BuildParitySnapshotMode(opts.Deep, mode)
 }
 
 // CompareParitySnapshots compares source and target mailbox snapshots across

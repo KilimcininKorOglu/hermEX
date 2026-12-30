@@ -290,8 +290,8 @@ func runCLIVerifyAgainstTarget(c *cmdContext, u directory.UserDetail, opts migra
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	if nodeID, remote := c.maint().remoteUserNode(u.Username); remote {
-		opts.TargetSnapshotFunc = func(cCtx context.Context, deep bool) (objectstore.ParitySnapshot, error) {
-			return c.bridge.AdminMigrationSnapshot(cCtx, nodeID, u.Maildir, deep)
+		opts.TargetSnapshotFunc = func(cCtx context.Context, deep bool, mode string) (objectstore.ParitySnapshot, error) {
+			return c.bridge.AdminMigrationSnapshot(cCtx, nodeID, u.Maildir, deep, mode)
 		}
 		return migrateops.VerifyMigration(ctx, nil, opts)
 	}

@@ -14,14 +14,14 @@ func TestAdminMigrationSnapshotRPC(t *testing.T) {
 	// Source: horizontal parity across pods via signed pod-bridge snapshot RPC, rejecting path traversal.
 	bh := newBridgeHarness(t, 1)
 	seedBridgeBobSnapshotStore(t, bh.bobDir)
-	snap, err := bh.client.AdminMigrationSnapshot(context.Background(), 1, bh.bobDir, true)
+	snap, err := bh.client.AdminMigrationSnapshot(context.Background(), 1, bh.bobDir, true, objectstore.ParityModeMAPI)
 	if err != nil || len(snap.Messages) != 1 || snap.Messages[0].MessageID != "msgid:pod-snap-1@hermex.test" {
 		t.Fatalf("AdminMigrationSnapshot unexpected: snap=%+v err=%v", snap, err)
 	}
 	if snap.Messages[0].BodyHash == "" || snap.Messages[0].Digest == "" {
 		t.Fatalf("expected populated body hash and digest, got %+v", snap.Messages[0])
 	}
-	if _, err := bh.client.AdminMigrationSnapshot(context.Background(), 1, bh.bobDir+"/../../etc/passwd", false); err == nil || !strings.Contains(err.Error(), "403") {
+	if _, err := bh.client.AdminMigrationSnapshot(context.Background(), 1, bh.bobDir+"/../../etc/passwd", false, ""); err == nil || !strings.Contains(err.Error(), "403") {
 		t.Fatalf("expected traversal path rejected with 403, got %v", err)
 	}
 }
