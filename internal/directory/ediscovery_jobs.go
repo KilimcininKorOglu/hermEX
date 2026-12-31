@@ -168,8 +168,12 @@ func validSearchScope(st string) bool {
 
 // GetEDiscoverySearch fetches a search by ID.
 func (d *SQLDirectory) GetEDiscoverySearch(id int64) (EDiscoverySearch, bool, error) {
-	row := d.db.QueryRow(ediscoverySearchSelect+` WHERE id = ?`, id)
-	s, err := scanEDiscoverySearch(row)
+	var s EDiscoverySearch
+	err := d.readQueryRowScan(ediscoverySearchSelect+` WHERE id = ?`, []any{id}, func(row *sql.Row) error {
+		var sErr error
+		s, sErr = scanEDiscoverySearch(row)
+		return sErr
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return EDiscoverySearch{}, false, nil
 	}
@@ -185,7 +189,7 @@ func (d *SQLDirectory) ListEDiscoverySearches(caseID int64) (out []EDiscoverySea
 		args = append(args, caseID)
 	}
 	q += ` ORDER BY id DESC`
-	rows, err := d.db.Query(q, args...)
+	rows, err := d.readQuery(q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -291,8 +295,12 @@ func (d *SQLDirectory) CreateEDiscoveryExport(e EDiscoveryExport) (int64, error)
 
 // GetEDiscoveryExport fetches one legal export record by ID.
 func (d *SQLDirectory) GetEDiscoveryExport(id int64) (EDiscoveryExport, bool, error) {
-	row := d.db.QueryRow(ediscoveryExportSelect+` WHERE id = ?`, id)
-	e, err := scanEDiscoveryExport(row)
+	var e EDiscoveryExport
+	err := d.readQueryRowScan(ediscoveryExportSelect+` WHERE id = ?`, []any{id}, func(row *sql.Row) error {
+		var sErr error
+		e, sErr = scanEDiscoveryExport(row)
+		return sErr
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return EDiscoveryExport{}, false, nil
 	}
@@ -308,7 +316,7 @@ func (d *SQLDirectory) ListEDiscoveryExports(caseID int64) (out []EDiscoveryExpo
 		args = append(args, caseID)
 	}
 	q += ` ORDER BY id DESC`
-	rows, err := d.db.Query(q, args...)
+	rows, err := d.readQuery(q, args...)
 	if err != nil {
 		return nil, err
 	}

@@ -30,6 +30,7 @@ import (
 	"hermex/internal/observability"
 	"hermex/internal/pop3"
 	"hermex/internal/proxyproto"
+	"hermex/internal/reload"
 	"hermex/internal/replication"
 	"hermex/internal/serve"
 	"hermex/internal/tlscert"
@@ -80,7 +81,31 @@ func main() {
 	addImplicitTLS(cfg, provider, srv)
 
 	logger.Info(logging.System, "daemon.startup", logging.Fields{"daemon": "pop3", "addr": addr})
-	runUntilSignal(cfg, db, dir, logger, provider, srv, router, logClose)
+	reloader := reload.New(reload.Options{
+		Daemon:      "pop3",
+		ConfigPath:  *cfgPath,
+		Initial:     cfg,
+		Logger:      logger,
+		EpochReader: dir.GetSettingsEpoch,
+		TLS:         provider,
+		OnRefresh: []func(){
+			func() { authlimit.Apply("hermex-pop3", logger, srv.Limiter, dir.GetLoginLockoutSettings) },
+			func() { connlimit.Apply("hermex-pop3", logger, conns, dir.GetConnLimitSettings) },
+			func() { applyPOP3SizeLimit(logger, dir.GetSizeLimits, srv.SetMaxCommandLine) },
+			func() {
+				if err := provider.Refresh(); err != nil {
+					logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.TLS, Name: "certificate.reload", Err: err.Error()})
+				}
+			},
+			func() {
+				if err := router.RefreshHASettings(); err != nil {
+					logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.System, Name: "cluster.ha.reload", Err: err.Error()})
+				}
+			},
+		},
+	})
+	health.SetReloadInfoProvider(reloader.HealthInfo)
+	runUntilSignal(cfg, db, dir, logger, provider, reloader, srv, router, logClose)
 }
 
 // openDirectory loads the config, opens the directory database and builds the
@@ -197,7 +222,7 @@ func runPOP3SizeMaintenance(logger *logging.Logger, read func() (directory.SizeL
 
 // runUntilSignal serves until a shutdown signal arrives, then drains the server and
 // closes the log sink and the directory database.
-func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory, logger *logging.Logger, provider *tlscert.Provider, srv *pop3.Server, router *cluster.Router, logClose func() error) {
+func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory, logger *logging.Logger, provider *tlscert.Provider, reloader *reload.Coordinator, srv *pop3.Server, router *cluster.Router, logClose func() error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	obsClose := observability.StartDaemon(ctx, "pop3", dir, logger)
@@ -207,7 +232,7 @@ func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory,
 		// failed shows as degraded before clients start failing handshakes.
 		checks = append(checks, tlscert.ExpiryCheck(provider))
 	}
-	comps := append([]lifecycle.Component{srv, lifecycle.Loop(router.RunMaintenance)},
+	comps := append([]lifecycle.Component{srv, lifecycle.Loop(router.RunMaintenance), lifecycle.Loop(reloader.Run)},
 		health.Components(cfg.HealthAddrFor("pop3"), "pop3", checks...)...)
 	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, logClose, db.Close, func() error { obsClose(); return nil }); err != nil {
 		log.Fatalf("hermex-pop3: %v", err)

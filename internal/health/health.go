@@ -25,6 +25,18 @@ type Check struct {
 	Probe func(ctx context.Context) error
 }
 
+// ReloadInfo summarizes a daemon's hot-reload and settings-epoch state on /healthz.
+type ReloadInfo struct {
+	Epoch              uint64   `json:"epoch"`
+	LogLevel           string   `json:"log_level,omitempty"`
+	ReadReplicaEnabled bool     `json:"read_replica_enabled,omitempty"`
+	LastReloadAt       int64    `json:"last_reload_at,omitempty"`
+	LastReason         string   `json:"last_reason,omitempty"`
+	RestartRequired    []string `json:"restart_required,omitempty"`
+	LastError          string   `json:"last_error,omitempty"`
+	ReloadCount        uint64   `json:"reload_count,omitempty"`
+}
+
 // Status is the JSON a daemon reports at /healthz: its identity, how long it has
 // been running, whether every readiness check passed, and per-check detail.
 type Status struct {
@@ -33,6 +45,7 @@ type Status struct {
 	Uptime     int64             `json:"uptime_seconds"`
 	OK         bool              `json:"ok"`
 	DrainState string            `json:"drain_state,omitempty"`
+	Reload     *ReloadInfo       `json:"reload,omitempty"`
 	Checks     map[string]string `json:"checks,omitempty"`
 }
 
@@ -46,7 +59,28 @@ type ReadinessStatus struct {
 	Checks     map[string]string `json:"checks,omitempty"`
 }
 
-var drainStateProvider atomic.Pointer[func() string]
+var (
+	drainStateProvider atomic.Pointer[func() string]
+	reloadInfoProvider atomic.Pointer[func() *ReloadInfo]
+)
+
+// SetReloadInfoProvider registers the callback supplying hot-reload state to /healthz.
+func SetReloadInfoProvider(fn func() *ReloadInfo) {
+	if fn == nil {
+		reloadInfoProvider.Store(nil)
+		return
+	}
+	reloadInfoProvider.Store(&fn)
+}
+
+// CurrentReloadInfo returns the latest hot-reload snapshot, or nil when unset.
+func CurrentReloadInfo() *ReloadInfo {
+	p := reloadInfoProvider.Load()
+	if p == nil || *p == nil {
+		return nil
+	}
+	return (*p)()
+}
 
 // SetDrainStateProvider registers the callback supplying this node's drain state
 // ("active", "draining", or "maintenance") to /healthz and /readyz.
@@ -115,6 +149,7 @@ func Handler(service, version string, started time.Time, checks ...Check) http.H
 			Uptime:     int64(time.Since(started).Seconds()),
 			OK:         ok,
 			DrainState: CurrentDrainState(),
+			Reload:     CurrentReloadInfo(),
 			Checks:     results,
 		}
 		code := http.StatusOK

@@ -103,7 +103,7 @@ func (d *SQLDirectory) HasDiscoveryAccessByEmail(email string) (bool, error) {
 // ListSearchableMailboxes returns every active/shared mailbox (and distribution lists when expand/include applies)
 // matching optional substring filter across primary SMTP address or display name.
 func (d *SQLDirectory) ListSearchableMailboxes(filter string, includeGroups bool) (out []SearchableMailbox, err error) {
-	rows, err := d.db.Query(
+	rows, err := d.readQuery(
 		`SELECT u.id, u.domain_id, dom.domainname, u.username, u.maildir,
 		        u.archive_maildir, u.archive_enabled, u.homeserver
 		   FROM users u
@@ -143,7 +143,7 @@ func (d *SQLDirectory) ListSearchableMailboxes(filter string, includeGroups bool
 }
 
 func (d *SQLDirectory) listSearchableDistLists(needle string) (out []SearchableMailbox, err error) {
-	rows, err := d.db.Query(
+	rows, err := d.readQuery(
 		`SELECT ml.id, ml.domain_id, dom.domainname, ml.listname
 		   FROM mlists ml
 		   JOIN domains dom ON dom.id = ml.domain_id
@@ -243,12 +243,13 @@ func (d *SQLDirectory) CreateEDiscoveryCase(c EDiscoveryCase) (int64, error) {
 
 // GetEDiscoveryCase fetches a case by ID.
 func (d *SQLDirectory) GetEDiscoveryCase(id int64) (EDiscoveryCase, bool, error) {
-	row := d.db.QueryRow(
-		`SELECT id, name, case_number, description, status, created_by, closed_by, closed_at, created_at, updated_at
-		   FROM ediscovery_cases WHERE id = ?`, id)
 	var c EDiscoveryCase
-	err := row.Scan(&c.ID, &c.Name, &c.CaseNumber, &c.Description, &c.Status,
-		&c.CreatedBy, &c.ClosedBy, &c.ClosedAt, &c.CreatedAt, &c.UpdatedAt)
+	err := d.readQueryRowScan(
+		`SELECT id, name, case_number, description, status, created_by, closed_by, closed_at, created_at, updated_at
+		   FROM ediscovery_cases WHERE id = ?`, []any{id}, func(row *sql.Row) error {
+			return row.Scan(&c.ID, &c.Name, &c.CaseNumber, &c.Description, &c.Status,
+				&c.CreatedBy, &c.ClosedBy, &c.ClosedAt, &c.CreatedAt, &c.UpdatedAt)
+		})
 	if errors.Is(err, sql.ErrNoRows) {
 		return EDiscoveryCase{}, false, nil
 	}
@@ -257,7 +258,7 @@ func (d *SQLDirectory) GetEDiscoveryCase(id int64) (EDiscoveryCase, bool, error)
 
 // ListEDiscoveryCases lists all eDiscovery cases ordered newest first.
 func (d *SQLDirectory) ListEDiscoveryCases() (out []EDiscoveryCase, err error) {
-	rows, err := d.db.Query(
+	rows, err := d.readQuery(
 		`SELECT id, name, case_number, description, status, created_by, closed_by, closed_at, created_at, updated_at
 		   FROM ediscovery_cases ORDER BY id DESC`)
 	if err != nil {
@@ -351,7 +352,7 @@ func (d *SQLDirectory) AddEDiscoveryCustodian(c EDiscoveryCustodian) (int64, err
 
 // ListEDiscoveryCustodians returns every custodian attached to caseID.
 func (d *SQLDirectory) ListEDiscoveryCustodians(caseID int64) (out []EDiscoveryCustodian, err error) {
-	rows, err := d.db.Query(
+	rows, err := d.readQuery(
 		`SELECT id, case_id, target_type, target_id, target_label, notes, added_by, created_at
 		   FROM ediscovery_case_custodians WHERE case_id = ? ORDER BY id ASC`, caseID)
 	if err != nil {

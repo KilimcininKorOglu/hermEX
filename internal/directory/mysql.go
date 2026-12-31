@@ -61,10 +61,18 @@ type SQLDirectory struct {
 	keySecret atomic.Pointer[[]byte]
 	// logger records best-effort failures (rewraps, lock teardown, maildir
 	// removal) that do not fail the caller's operation. Nil-safe via Emit.
-	logger       atomic.Pointer[logging.Logger]
-	clusterHooks atomic.Pointer[ClusterHooks]
-	auditMu      sync.Mutex
-	auditQueues  map[int]*auditShardQueue
+	logger           atomic.Pointer[logging.Logger]
+	clusterHooks     atomic.Pointer[ClusterHooks]
+	auditMu          sync.Mutex
+	auditQueues      map[int]*auditShardQueue
+	replicaMu        sync.RWMutex
+	replicaDB        *sql.DB
+	replicaDSN       string
+	replicaTarget    string
+	replicaErr       string
+	replicaUpdatedAt int64
+	replicaQueries   atomic.Uint64
+	replicaFallbacks atomic.Uint64
 }
 
 // NewSQL wraps an open database handle. A user's mailbox store is the object

@@ -88,7 +88,8 @@ func TestProviderResolutionOrder(t *testing.T) {
 	named := &tls.Certificate{}
 	file := &tls.Certificate{}
 
-	p := &Provider{fileCert: file}
+	p := &Provider{}
+	p.fileCert.Store(file)
 	p.snap.Store(&snapshot{byName: map[string]*tls.Certificate{"": def, "mail.example.com": named}})
 
 	if got, err := p.getCertificate(helloFor("mail.example.com")); err != nil || got != named {
@@ -105,7 +106,7 @@ func TestProviderResolutionOrder(t *testing.T) {
 	}
 
 	// No store certs and no file fallback: an error, not a nil certificate.
-	p.fileCert = nil
+	p.fileCert.Store(nil)
 	p.snap.Store(&snapshot{byName: map[string]*tls.Certificate{}})
 	got, err := p.getCertificate(helloFor("x"))
 	if err == nil {
@@ -352,7 +353,8 @@ func TestProviderAndACMEPQCToggle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &Provider{fileCert: &pair}
+	p := &Provider{}
+	p.fileCert.Store(&pair)
 	p.snap.Store(&snapshot{byName: map[string]*tls.Certificate{}})
 	tc, err := p.TLSConfig()
 	if err != nil {
@@ -443,7 +445,8 @@ func TestProviderAndACMEProviderDynamicECHHandshake(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	p := &Provider{fileCert: &pair}
+	p := &Provider{}
+	p.fileCert.Store(&pair)
 	p.snap.Store(&snapshot{byName: map[string]*tls.Certificate{}})
 	tc, err := p.TLSConfig()
 	if err != nil {

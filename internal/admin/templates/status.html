@@ -26,6 +26,10 @@
 {{template "card-head" (dict "Icon" "shield-check" "Title" "status.doctorTitle" "Desc" "status.doctorDesc")}}
 {{template "status-doctor" .}}
 </section>
+<section class="card">
+{{template "card-head" (dict "Icon" "refresh-cw" "Title" "status.reloadTitle" "Desc" "status.reloadDesc")}}
+{{template "status-reload" .}}
+</section>
 </div>
 </main>
 </div>
@@ -103,4 +107,39 @@
 </tbody>
 </table>
 {{end}}
+</div>{{end}}
+
+{{define "status-reload"}}<div id="status-reload">
+{{if .ReloadErr}}<p class="error">{{t .ReloadErr}}</p>{{else if .ReloadOK}}<p class="ok">{{t .ReloadOK}}</p>{{end}}
+{{if .Reload}}
+<p class="hint">{{t "status.reloadSummary" .Reload.Epoch.Epoch .Reload.Local.LogLevel .Reload.Epoch.Reason}}</p>
+{{if .Reload.Local.RestartRequired}}<p class="error">{{t "status.reloadRestartReq"}}</p>{{end}}
+<table class="grid">
+<thead><tr><th>{{t "status.colService"}}</th><th>{{t "status.reloadColEpoch"}}</th><th>{{t "status.reloadColLevel"}}</th><th>{{t "status.reloadColReplica"}}</th><th>{{t "status.colDetail"}}</th></tr></thead>
+<tbody>
+<tr>
+<td><code>read_replica_dsn</code></td>
+<td>{{.Reload.Epoch.Epoch}}</td>
+<td>{{.Reload.Local.LogLevel}}</td>
+<td>{{if .Reload.ReadReplica.Connected}}<span class="status status-ok">{{t "status.up"}}</span>{{else}}<span class="muted">{{t "status.reloadReplicaOff"}}</span>{{end}}</td>
+<td><small>{{if .Reload.ReadReplica.Target}}{{.Reload.ReadReplica.Target}} ({{.Reload.ReadReplica.Queries}}/{{.Reload.ReadReplica.Fallbacks}}){{else}}{{t "status.na"}}{{end}}{{if .Reload.ReadReplica.LastError}} {{.Reload.ReadReplica.LastError}}{{end}}</small></td>
+</tr>
+{{range .Reload.Daemons}}<tr>
+<td>{{if .PodName}}{{.PodName}}/{{end}}{{.Service}}</td>
+<td>{{.Epoch}}</td>
+<td>{{or .LogLevel "-"}}</td>
+<td>{{if .ReplicaEnabled}}<span class="status status-ok">{{t "status.up"}}</span>{{else}}<span class="muted">{{t "status.na"}}</span>{{end}}</td>
+<td><small>{{range .RestartRequired}}<span class="status status-warn">{{.}}</span> {{end}}{{.LastError}}</small></td>
+</tr>{{end}}
+</tbody>
+</table>
+{{end}}
+<div class="actions">
+<form hx-post="/admin/ui/status/reload" hx-target="#status-reload" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<button type="submit"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "refresh-cw"}}"/></svg>{{t "status.reloadRun"}}</button>
+</form>
+<form hx-post="/admin/ui/status/epoch/bump" hx-target="#status-reload" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<button type="submit">{{t "status.reloadBump"}}</button>
+</form>
+</div>
 </div>{{end}}

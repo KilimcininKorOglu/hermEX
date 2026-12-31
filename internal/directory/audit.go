@@ -534,12 +534,14 @@ func (d *SQLDirectory) ListAuditEvents(f AuditFilter) (items []AuditEvent, total
 	offset := max(f.Offset, 0)
 	where, args := buildAuditWhere(f)
 	// #nosec G202 -- static SQL clause assembly; values are parameterized
-	if err = d.db.QueryRow(`SELECT COUNT(*) FROM audit_events`+where, args...).Scan(&total); err != nil {
+	if err = d.readQueryRowScan(`SELECT COUNT(*) FROM audit_events`+where, args, func(row *sql.Row) error {
+		return row.Scan(&total)
+	}); err != nil {
 		return nil, 0, err
 	}
 	queryArgs := append(append([]any{}, args...), limit, offset)
 	// #nosec G202 -- static SQL clause assembly; values are parameterized
-	rows, err := d.db.Query(`SELECT `+auditSelectCols+` FROM audit_events`+where+` ORDER BY id DESC LIMIT ? OFFSET ?`, queryArgs...)
+	rows, err := d.readQuery(`SELECT `+auditSelectCols+` FROM audit_events`+where+` ORDER BY id DESC LIMIT ? OFFSET ?`, queryArgs...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -557,8 +559,12 @@ func (d *SQLDirectory) ListAuditEvents(f AuditFilter) (items []AuditEvent, total
 
 // GetAuditEvent fetches one audit event by id.
 func (d *SQLDirectory) GetAuditEvent(id int64) (AuditEvent, bool, error) {
-	row := d.db.QueryRow(`SELECT `+auditSelectCols+` FROM audit_events WHERE id = ?`, id)
-	ev, err := scanAuditEvent(row)
+	var ev AuditEvent
+	err := d.readQueryRowScan(`SELECT `+auditSelectCols+` FROM audit_events WHERE id = ?`, []any{id}, func(row *sql.Row) error {
+		var sErr error
+		ev, sErr = scanAuditEvent(row)
+		return sErr
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return AuditEvent{}, false, nil
 	}

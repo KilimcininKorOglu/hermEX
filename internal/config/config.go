@@ -79,10 +79,12 @@ type Config struct {
 
 	// Centralized logging (MariaDB system_logs table). Empty LogDatabaseDSN uses
 	// DatabaseDSN; set to "off" or "none" to keep logging to stderr only.
-	LogDatabaseDSN   string `json:"log_database_dsn"`   // optional override DSN for centralized MariaDB logs
-	RelayDatabaseDSN string `json:"relay_database_dsn"` // optional override DSN for MariaDB outbound relay spool; empty uses DatabaseDSN
-	LogRetentionDays int    `json:"log_retention_days"` // seeds the admin-managed log retention (days) on first run; 0 or negative keeps logs forever
-	LogSpillDir      string `json:"log_spill_dir"`      // local dir for log batches buffered while DB is unreachable
+	LogDatabaseDSN   string `json:"log_database_dsn"`           // optional override DSN for centralized MariaDB logs
+	RelayDatabaseDSN string `json:"relay_database_dsn"`         // optional override DSN for MariaDB outbound relay spool; empty uses DatabaseDSN
+	ReadReplicaDSN   string `json:"read_replica_dsn,omitempty"` // optional MariaDB read-replica DSN for heavy report/search reads; empty uses DatabaseDSN
+	LogLevel         string `json:"log_level,omitempty"`        // minimum emitted log level: debug, info (default), warn, error
+	LogRetentionDays int    `json:"log_retention_days"`         // seeds the admin-managed log retention (days) on first run; 0 or negative keeps logs forever
+	LogSpillDir      string `json:"log_spill_dir"`              // local dir for log batches buffered while DB is unreachable
 
 	// Antivirus (ClamAV clamd). Empty ClamdAddr disables AV scanning entirely; the
 	// mail path never hard-depends on it (per-domain toggles gate scanning, and an
@@ -177,6 +179,9 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 	if err := c.checkProxyProtocol(); err != nil {
+		return nil, err
+	}
+	if err := c.checkReloadable(); err != nil {
 		return nil, err
 	}
 	return &c, nil

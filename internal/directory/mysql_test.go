@@ -214,6 +214,7 @@ var cleanTableNames = []string{
 	"mailbox_move_locks", "migration_verifications", "migration_item_map", "migration_jobs", "migration_batches", "migration_endpoints", "migration_settings",
 	"sqlite_maintenance_runs", "sqlite_maintenance_settings",
 	"security_txt_policies",
+	"settings_epoch",
 	"audit_events", "audit_chain_heads", "audit_settings", "siem_sinks", "system_logs",
 	"antispam_artifacts", "oab_files", "notify_events", "acme_storage",
 	"alert_events", "alert_rule_targets", "alert_rules", "alert_targets", "observability_settings",

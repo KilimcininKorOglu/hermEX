@@ -26,6 +26,7 @@ import (
 	"hermex/internal/mobilepush"
 	"hermex/internal/notifyd"
 	"hermex/internal/observability"
+	"hermex/internal/reload"
 	"hermex/internal/serve"
 )
 
@@ -70,11 +71,20 @@ func main() {
 
 	logger.Info(logging.System, "daemon.startup", logging.Fields{"daemon": "notify", "addr": addr})
 
+	reloader := reload.New(reload.Options{
+		Daemon:      "notify",
+		ConfigPath:  *cfgPath,
+		Initial:     cfg,
+		Logger:      logger,
+		EpochReader: dir.GetSettingsEpoch,
+	})
+	health.SetReloadInfoProvider(reloader.HealthInfo)
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	obsClose := observability.StartDaemon(ctx, "notify", dir, logger)
 	log.Printf("hermex-notify listening on %s", addr)
-	comps := append([]lifecycle.Component{hs, srv.BusComponent(), pushDispatcher.WorkerComponent(pushWake)}, health.Components(cfg.HealthAddrFor("notify"), "notify")...)
+	comps := append([]lifecycle.Component{hs, srv.BusComponent(), pushDispatcher.WorkerComponent(pushWake), lifecycle.Loop(reloader.Run)}, health.Components(cfg.HealthAddrFor("notify"), "notify")...)
 	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, db.Close, logClose, func() error { obsClose(); return nil }); err != nil {
 		log.Fatalf("hermex-notify: %v", err)
 	}

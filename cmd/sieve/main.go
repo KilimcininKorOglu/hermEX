@@ -28,6 +28,7 @@ import (
 	"hermex/internal/objectstore"
 	"hermex/internal/observability"
 	"hermex/internal/proxyproto"
+	"hermex/internal/reload"
 	"hermex/internal/replication"
 	"hermex/internal/tlscert"
 )
@@ -69,7 +70,30 @@ func main() {
 	log.Printf("hermex-sieve listening on %s", addr)
 
 	logger.Info(logging.System, "daemon.startup", logging.Fields{"daemon": "sieve", "addr": addr})
-	runUntilSignal(cfg, db, dir, logger, provider, srv, router, logClose)
+	reloader := reload.New(reload.Options{
+		Daemon:      "sieve",
+		ConfigPath:  *cfgPath,
+		Initial:     cfg,
+		Logger:      logger,
+		EpochReader: dir.GetSettingsEpoch,
+		TLS:         provider,
+		OnRefresh: []func(){
+			func() { authlimit.Apply("hermex-sieve", logger, srv.Limiter, dir.GetLoginLockoutSettings) },
+			func() { connlimit.Apply("hermex-sieve", logger, conns, dir.GetConnLimitSettings) },
+			func() {
+				if err := provider.Refresh(); err != nil {
+					logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.TLS, Name: "certificate.reload", Err: err.Error()})
+				}
+			},
+			func() {
+				if err := router.RefreshHASettings(); err != nil {
+					logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.System, Name: "cluster.ha.reload", Err: err.Error()})
+				}
+			},
+		},
+	})
+	health.SetReloadInfoProvider(reloader.HealthInfo)
+	runUntilSignal(cfg, db, dir, logger, provider, reloader, srv, router, logClose)
 }
 
 func openDirectory(cfgPath string) (*config.Config, *sql.DB, *directory.SQLDirectory, *logging.Logger, func() error) {
@@ -131,7 +155,7 @@ func startTLS(cfg *config.Config, dir *directory.SQLDirectory, logger *logging.L
 	return provider
 }
 
-func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory, logger *logging.Logger, provider *tlscert.Provider, srv *managesieve.Server, router *cluster.Router, logClose func() error) {
+func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory, logger *logging.Logger, provider *tlscert.Provider, reloader *reload.Coordinator, srv *managesieve.Server, router *cluster.Router, logClose func() error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	obsClose := observability.StartDaemon(ctx, "sieve", dir, logger)
@@ -139,7 +163,7 @@ func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory,
 	if provider.TLSEnabled() {
 		checks = append(checks, tlscert.ExpiryCheck(provider))
 	}
-	comps := append([]lifecycle.Component{srv, lifecycle.Loop(router.RunMaintenance)},
+	comps := append([]lifecycle.Component{srv, lifecycle.Loop(router.RunMaintenance), lifecycle.Loop(reloader.Run)},
 		health.Components(cfg.HealthAddrFor("sieve"), "sieve", checks...)...)
 	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, logClose, db.Close, func() error { obsClose(); return nil }); err != nil {
 		log.Fatalf("hermex-sieve: %v", err)

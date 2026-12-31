@@ -37,6 +37,7 @@ import (
 	"hermex/internal/logging"
 	"hermex/internal/oauth2auth"
 	"hermex/internal/observability"
+	"hermex/internal/reload"
 	"hermex/internal/replication"
 	"hermex/internal/serve"
 	"hermex/internal/tlscert"
@@ -115,14 +116,47 @@ func main() {
 
 	logger.Info(logging.System, "daemon.startup", logging.Fields{"daemon": "gateway", "addr": addr})
 
+	reloader := setupGatewayReloader(*cfgPath, cfg, dir, logger, tlsSrc, httpLimiter, router)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	obsClose := observability.StartDaemon(ctx, "gateway", dir, logger)
 	log.Printf("hermex-gateway listening on %s", addr)
-	comps := buildGatewayComponents(cfg, logger, tlsSrc, hs, h3Mgr, tsCtrl, router, httpLimiter, ppOpt)
+	comps := buildGatewayComponents(cfg, logger, tlsSrc, hs, h3Mgr, tsCtrl, router, reloader, httpLimiter, ppOpt)
 	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, logClose, db.Close, func() error { obsClose(); return nil }); err != nil {
 		log.Fatalf("hermex-gateway: %v", err)
 	}
+}
+
+func setupGatewayReloader(cfgPath string, cfg *config.Config, dir *directory.SQLDirectory, logger *logging.Logger, tlsSrc serve.TLSSource, httpLimiter *httplimit.Limiter, router *cluster.Router) *reload.Coordinator {
+	var tlsProv *tlscert.Provider
+	if p, ok := tlsSrc.(*tlscert.Provider); ok {
+		tlsProv = p
+	}
+	reloader := reload.New(reload.Options{
+		Daemon:      "gateway",
+		ConfigPath:  cfgPath,
+		Initial:     cfg,
+		Logger:      logger,
+		EpochReader: dir.GetSettingsEpoch,
+		TLS:         tlsProv,
+		OnRefresh: []func(){
+			func() { httplimit.Apply("hermex-gateway", logger, httpLimiter, dir.GetHTTPRateLimitSettings) },
+			func() {
+				if tlsProv != nil {
+					if err := tlsProv.Refresh(); err != nil {
+						logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.TLS, Name: "certificate.reload", Err: err.Error()})
+					}
+				}
+			},
+			func() {
+				if err := router.RefreshHASettings(); err != nil {
+					logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.System, Name: "cluster.ha.reload", Err: err.Error()})
+				}
+			},
+		},
+	})
+	health.SetReloadInfoProvider(reloader.HealthInfo)
+	return reloader
 }
 
 func buildGatewayComponents(
@@ -133,6 +167,7 @@ func buildGatewayComponents(
 	h3Mgr *http3Manager,
 	tsCtrl *transportSecurityController,
 	router *cluster.Router,
+	reloader *reload.Coordinator,
 	httpLimiter *httplimit.Limiter,
 	ppOpt serve.Option,
 ) []lifecycle.Component {
@@ -140,7 +175,7 @@ func buildGatewayComponents(
 	if p, ok := tlsSrc.(*tlscert.Provider); ok && p.TLSEnabled() {
 		checks = append(checks, tlscert.ExpiryCheck(p))
 	}
-	comps := append([]lifecycle.Component{hs, h3Mgr, lifecycle.Loop(tsCtrl.Run), lifecycle.Loop(router.RunMaintenance)},
+	comps := append([]lifecycle.Component{hs, h3Mgr, lifecycle.Loop(tsCtrl.Run), lifecycle.Loop(router.RunMaintenance), lifecycle.Loop(reloader.Run)},
 		health.Components(cfg.HealthAddrFor("gateway"), "gateway", checks...)...)
 	if cfg.GatewayHTTPAddr != "" {
 		// Plain-HTTP listener that only redirects to https, so a bare name or an

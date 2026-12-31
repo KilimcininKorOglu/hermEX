@@ -50,6 +50,22 @@ func (l Level) String() string {
 	}
 }
 
+// ParseLevel parses a case-insensitive log level name ("debug", "info", "warn", "error").
+func ParseLevel(s string) (Level, bool) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "debug":
+		return LevelDebug, true
+	case "", "info":
+		return LevelInfo, true
+	case "warn", "warning":
+		return LevelWarn, true
+	case "error":
+		return LevelError, true
+	default:
+		return LevelInfo, false
+	}
+}
+
 // Subsystem identifies the part of the system an Event came from. The set is the
 // coverage checklist for "log everything": every transport, the cross-cutting
 // security/sync layers, and the operational surfaces.
@@ -119,17 +135,40 @@ type Sink interface {
 // a no-op, so a not-yet-configured daemon can hold one without nil checks at every
 // call site.
 type Logger struct {
-	sink Sink
+	sink     Sink
+	minLevel atomic.Uint32
 }
 
 // New returns a Logger writing to sink.
 func New(sink Sink) *Logger { return &Logger{sink: sink} }
+
+// SetLevel updates the minimum severity emitted by this logger at runtime.
+func (l *Logger) SetLevel(level Level) {
+	if l == nil {
+		return
+	}
+	if level > LevelError {
+		level = LevelInfo
+	}
+	l.minLevel.Store(uint32(level))
+}
+
+// Level returns the current minimum severity emitted by this logger.
+func (l *Logger) Level() Level {
+	if l == nil {
+		return LevelInfo
+	}
+	return Level(l.minLevel.Load())
+}
 
 // Emit stamps the event time (if unset), redacts sensitive fields, and writes the
 // event. It is the primitive the convenience methods build on; callers that need
 // the User/RemoteAddr/RequestID columns build the Event and Emit it directly.
 func (l *Logger) Emit(e Event) {
 	if l == nil || l.sink == nil {
+		return
+	}
+	if uint32(e.Level) < l.minLevel.Load() {
 		return
 	}
 	if e.Time.IsZero() {

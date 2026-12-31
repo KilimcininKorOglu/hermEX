@@ -5152,4 +5152,17 @@ func (e *contractEnv) runSecurityTxtToolContracts() {
 	e.callOK("delete_security_txt_override", map[string]any{"domain_id": e.dom1ID})
 	e.callOK("delete_security_txt_key", map[string]any{"domain_id": 0})
 	e.callOK("set_security_txt", map[string]any{"domain_id": 0, "enabled": false, "sign_mode": "unsigned"})
+
+	if raw := e.callOK("show_config_epoch", nil); !strings.Contains(raw, `"epoch"`) {
+		e.t.Fatalf("show_config_epoch unexpected: %s", raw)
+	}
+	if raw := e.callOK("bump_config_epoch", map[string]any{"reason": "mcp-test"}); !strings.Contains(raw, `"mcp-test"`) {
+		e.t.Fatalf("bump_config_epoch unexpected: %s", raw)
+	}
+	if raw := e.callOK("reload_config", map[string]any{"reason": "mcp-reload"}); !strings.Contains(raw, `"results":[`) {
+		e.t.Fatalf("reload_config unexpected: %s", raw)
+	}
+	if raw := e.callOK("show_read_replica", nil); !strings.Contains(raw, `"enabled":false`) {
+		e.t.Fatalf("show_read_replica unexpected: %s", raw)
+	}
 }

@@ -42,7 +42,7 @@ func TestCMDAdminClusterMaintenanceFanOutBackupAndMCPHooks(t *testing.T) {
 
 	pod1Router := cluster.NewRouter(1, false, env.dir, env.dir, nil)
 	pod1Router.SetDomainLookup(env.dir)
-	pod1Handler := buildPodHandler(env.dir, &pod1Cfg, pod1Router, nil)
+	pod1Handler := buildPodHandler(env.dir, &pod1Cfg, pod1Router, nil, nil)
 	ts1 := httptest.NewServer(pod1Handler)
 	t.Cleanup(ts1.Close)
 

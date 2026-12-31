@@ -49,7 +49,7 @@ type snapshot struct {
 type Provider struct {
 	store       CertStore
 	logger      *logging.Logger
-	fileCert    *tls.Certificate // config-file fallback, parsed once; nil if none
+	fileCert    atomic.Pointer[tls.Certificate] // config-file fallback, hot-swappable on SIGHUP; nil if none
 	snap        atomic.Pointer[snapshot]
 	pqcDisabled atomic.Bool // false = hybrid X25519MLKEM768 enabled (default)
 	echKeys     atomic.Pointer[[]tls.EncryptedClientHelloKey]
@@ -74,7 +74,8 @@ func New(cfg *config.Config, store CertStore, logger *logging.Logger) (*Provider
 			return nil, err
 		}
 		if len(tc.Certificates) > 0 {
-			p.fileCert = &tc.Certificates[0]
+			cert := tc.Certificates[0]
+			p.fileCert.Store(&cert)
 		}
 	}
 	p.snap.Store(&snapshot{byName: map[string]*tls.Certificate{}})
@@ -84,12 +85,31 @@ func New(cfg *config.Config, store CertStore, logger *logging.Logger) (*Provider
 	return p, nil
 }
 
+// SetFileCertificate reloads the fallback certificate pair from disk and swaps
+// it atomically. When both paths are empty the fallback is cleared; on parse or
+// read error the previous certificate stays active.
+func (p *Provider) SetFileCertificate(certPath, keyPath string) error {
+	if p == nil {
+		return nil
+	}
+	if strings.TrimSpace(certPath) == "" && strings.TrimSpace(keyPath) == "" {
+		p.fileCert.Store(nil)
+		return nil
+	}
+	cert, err := tls.LoadX509KeyPair(certPath, keyPath)
+	if err != nil {
+		return fmt.Errorf("tlscert: reload file keypair: %w", err)
+	}
+	p.fileCert.Store(&cert)
+	return nil
+}
+
 // TLSEnabled reports whether the provider can present any certificate, a stored
 // one or the configuration-file fallback. A listener consults it once at startup
 // to choose TLS over plaintext; switching a plaintext listener to TLS still needs
 // a restart.
 func (p *Provider) TLSEnabled() bool {
-	if p.fileCert != nil {
+	if p.fileCert.Load() != nil {
 		return true
 	}
 	return len(p.snap.Load().byName) > 0
@@ -168,8 +188,8 @@ func (p *Provider) getCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate,
 	if c, ok := byName[""]; ok {
 		return c, nil
 	}
-	if p.fileCert != nil {
-		return p.fileCert, nil
+	if fc := p.fileCert.Load(); fc != nil {
+		return fc, nil
 	}
 	return nil, fmt.Errorf("tlscert: no certificate for server name %q", hello.ServerName)
 }
@@ -204,8 +224,8 @@ func (p *Provider) Expiry() (time.Time, bool) {
 	for _, c := range p.snap.Load().byName {
 		consider(c)
 	}
-	if p.fileCert != nil {
-		consider(p.fileCert)
+	if fc := p.fileCert.Load(); fc != nil {
+		consider(fc)
 	}
 	return earliest, found
 }

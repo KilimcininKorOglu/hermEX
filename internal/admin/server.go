@@ -25,6 +25,7 @@ import (
 	"hermex/internal/podbridge"
 	"hermex/internal/publicfolder"
 	"hermex/internal/quarantine"
+	"hermex/internal/reload"
 	"hermex/internal/serve"
 	"hermex/internal/sso"
 )
@@ -406,6 +407,8 @@ type Directory interface {
 	SetSecurityTxtKey(domainID int64, pubArmor, privArmor, passphrase, fingerprint, keyID, algo string, expiresAt int64) error
 	GetSecurityTxtSigningSecrets(domainID int64) (directory.SecurityTxtSigningSecrets, bool, error)
 	DeleteSecurityTxtKey(domainID int64) (bool, error)
+	GetSettingsEpoch() (directory.SettingsEpoch, error)
+	BumpSettingsEpoch(reason, updatedBy string) (directory.SettingsEpoch, error)
 	GetLogRetentionDays() (int, bool, error)
 	SetLogRetentionDays(int) error
 	GetLogSpillLimitMB() (int, error)
@@ -1066,6 +1069,7 @@ type Server struct {
 	expGrantSender     expgrants.MailFunc
 	expGrantFrom       string
 	smimeWebmailSecret []byte
+	reloader           *reload.Coordinator
 }
 
 // ReplicationController manages DAG replication reconciliation, manual sync, switchover, failover, and reseed.
@@ -1321,8 +1325,14 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PUT /admin/domains/{domainID}/egress-pool", s.protect(s.requireSystem(s.handleSetDomainEgressPool)))
 	mux.Handle("PUT /admin/orgs/{orgID}/egress-pool", s.protect(s.requireSystem(s.handleSetOrgEgressPool)))
 	mux.Handle("GET /admin/status", s.protect(s.requireSystem(s.handleGetStatus)))
+	mux.Handle("GET /admin/config/epoch", s.protect(s.requireSystem(s.handleGetConfigEpoch)))
+	mux.Handle("POST /admin/config/epoch/bump", s.protect(s.requireSystem(s.handleBumpConfigEpoch)))
+	mux.Handle("POST /admin/config/reload", s.protect(s.requireSystem(s.handleReloadConfig)))
+	mux.Handle("GET /admin/config/read-replica", s.protect(s.requireSystem(s.handleGetReadReplica)))
 	mux.Handle("GET /admin/doctor", s.protect(s.requireSystem(s.handleGetDoctor)))
 	mux.HandleFunc("POST /admin/ui/status/doctor", s.handleUIRunDoctor)
+	mux.HandleFunc("POST /admin/ui/status/reload", s.handleUIReloadConfig)
+	mux.HandleFunc("POST /admin/ui/status/epoch/bump", s.handleUIBumpConfigEpoch)
 	mux.Handle("POST /admin/search-index/backfill", s.protect(s.requireSystem(s.handleBackfillSearch)))
 	mux.Handle("GET /admin/tasq/status", s.protect(s.requireMethodCap(s.canReadQueue, s.canOperateQueue, s.handleGetTaskqStatus)))
 	mux.Handle("GET /admin/mobile-devices", s.protect(s.requireSystem(s.handleGetMobileDevices)))

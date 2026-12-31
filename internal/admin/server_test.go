@@ -43,6 +43,7 @@ type fakeDir struct {
 	uid                      int64
 	uiPrefs                  map[string]directory.UserPrefs // interface preferences by login
 	healthTargets            []directory.HealthTarget       // the Live status page's stored targets
+	settingsEpoch            directory.SettingsEpoch
 	webhookMu                sync.Mutex
 	webhookNextSubID         int64
 	webhookNextDelivID       int64
@@ -5584,6 +5585,24 @@ func (f *fakeDir) GetSecurityTxtPolicy(domainID int64) (directory.SecurityTxtPol
 		return directory.DefaultSecurityTxtPolicy(domainID), false, nil
 	}
 	return p, true, nil
+}
+
+func (f *fakeDir) GetSettingsEpoch() (directory.SettingsEpoch, error) {
+	if f.settingsEpoch.Epoch == 0 {
+		return directory.SettingsEpoch{Epoch: 1, Reason: "initial", UpdatedBy: "system"}, nil
+	}
+	return f.settingsEpoch, nil
+}
+
+func (f *fakeDir) BumpSettingsEpoch(reason, updatedBy string) (directory.SettingsEpoch, error) {
+	if f.settingsEpoch.Epoch == 0 {
+		f.settingsEpoch.Epoch = 1
+	}
+	f.settingsEpoch.Epoch++
+	f.settingsEpoch.Reason = reason
+	f.settingsEpoch.UpdatedBy = updatedBy
+	f.settingsEpoch.UpdatedAt = time.Now().Unix()
+	return f.settingsEpoch, nil
 }
 
 func (f *fakeDir) ListSecurityTxtOverrides() ([]directory.SecurityTxtPolicy, error) {

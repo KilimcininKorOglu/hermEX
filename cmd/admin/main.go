@@ -42,6 +42,7 @@ import (
 	"hermex/internal/observability"
 	"hermex/internal/podbridge"
 	"hermex/internal/publicfolder"
+	"hermex/internal/reload"
 	"hermex/internal/replication"
 	"hermex/internal/serve"
 	"hermex/internal/tlscert"
@@ -652,27 +653,19 @@ func runServe(c *cmdContext) {
 	srv.SetSafetyNetReplayer(newSafetyNetReplayer(dir, cfg))
 	srv.SetExpiringGrantSender(newExpiringGrantMailSender(dir, cfg), expiringGrantFromAddr(cfg))
 	srv.SetPhishingSimDeliverer(newPhishingSimDeliverer(dir))
-	podHandler := buildPodHandler(dir, cfg, router, logger)
+	podHandler := buildPodHandler(dir, cfg, router, logger, nil)
 	srv.SetClusterHandler(podHandler)
 	srv.SetBridge(bridge)
 	importHealthTargets(dir, cfg)
 	logReader := attachLogReader(srv, cfg)
-	cleanups := []func() error{logClose}
+	attachReadReplica(dir, logReader, cfg, logger)
+	cleanups := []func() error{logClose, dir.CloseReadReplica}
 	if logReader != nil {
 		cleanups = append(cleanups, logReader.Close)
 	}
-	// Per-client HTTP request limiter: read the stored settings at startup and
-	// re-read them every minute, so an operator's change applies without a
-	// restart. It is off until an operator enables it, and any read failure
-	// leaves it as it is, so a settings problem never locks an operator out of
-	// the panel that turns it off.
 	httpLimiter := httplimit.NewLimiter()
 	httplimit.Apply("hermex-admin", logger, httpLimiter, dir.GetHTTPRateLimitSettings)
 	go httplimit.RunMaintenance("hermex-admin", logger, httpLimiter, dir.GetHTTPRateLimitSettings)
-	// TLS certificates come from the provider: the config-file cert as a
-	// fallback, overridden by an admin-uploaded cert the provider polls for, so
-	// a renewal applies without a restart. The panel where certificates are
-	// uploaded must not be the one place that needs a restart to serve them.
 	provider, err := tlscert.New(cfg, dir, logger)
 	if err != nil {
 		log.Fatalf("hermex-admin: tls: %v", err)
@@ -680,6 +673,9 @@ func runServe(c *cmdContext) {
 	if provider.TLSEnabled() {
 		go provider.RunMaintenance()
 	}
+	reloader := setupAdminReloader(c.cfgPath, cfg, dir, logReader, provider, srv, router, httpLimiter, logger)
+	podHandler = buildPodHandler(dir, cfg, router, logger, reloader)
+	srv.SetClusterHandler(podHandler)
 	hs, err := serve.New(addr, srv.Handler(), provider, logger, logging.Admin, httpLimiter)
 	if err != nil {
 		log.Fatalf("hermex-admin: %v", err)
@@ -689,23 +685,92 @@ func runServe(c *cmdContext) {
 	defer stop()
 	obsClose := observability.StartDaemon(ctx, "admin", dir, logger)
 	cleanups = append(cleanups, db.Close, func() error { obsClose(); return nil })
-	go srv.RunTaskWorker(ctx, 5*time.Second) // drains the async admin task queue
 	migMgr := startMigrationWorker(ctx, dir, cfg, cfg.NodeIDValue(), srv, bridge, logger)
 	startEDiscoveryWorker(ctx, dir, cfg, srv, bridge, logger)
 	startZAPWorker(ctx, dir, cfg, srv, bridge, logger)
+	startAdminWorkers(ctx, srv, dir, cfg, backupExec, logReader, logger)
+	log.Printf("hermex-admin serving the admin API on %s", addr)
+	comps := appendPodAndHealthComponents(hs, c, migMgr, db, provider, podHandler, logger, httpLimiter, reloader)
+	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, cleanups...); err != nil {
+		log.Fatalf("hermex-admin: %v", err)
+	}
+}
+
+func attachReadReplica(dir *directory.SQLDirectory, logReader *logging.Reader, cfg *config.Config, logger *logging.Logger) {
+	if strings.TrimSpace(cfg.ReadReplicaDSN) == "" {
+		return
+	}
+	if err := dir.SetReadReplicaDSN(cfg.ReadReplicaDSN); err != nil {
+		logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.Directory, Name: "read_replica.init.fail", Err: err.Error()})
+	}
+	if logReader != nil && strings.TrimSpace(cfg.LogDatabaseDSN) == "" {
+		if err := logReader.SetReadReplica(cfg.ReadReplicaDSN); err != nil {
+			logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.System, Name: "read_replica.log_init.fail", Err: err.Error()})
+		}
+	}
+}
+
+func setupAdminReloader(
+	cfgPath string,
+	cfg *config.Config,
+	dir *directory.SQLDirectory,
+	logReader *logging.Reader,
+	provider *tlscert.Provider,
+	srv *admin.Server,
+	router *cluster.Router,
+	httpLimiter *httplimit.Limiter,
+	logger *logging.Logger,
+) *reload.Coordinator {
+	var logRepFn func(string) error
 	if logReader != nil {
-		// Enforce the operator's log-retention window by pruning the store.
+		logRepFn = logReader.SetReadReplica
+	}
+	reloader := reload.New(reload.Options{
+		Daemon:           "admin",
+		ConfigPath:       cfgPath,
+		Initial:          cfg,
+		Logger:           logger,
+		EpochReader:      dir.GetSettingsEpoch,
+		TLS:              provider,
+		ReadReplica:      dir.SetReadReplicaDSN,
+		LogReaderReplica: logRepFn,
+		OnRefresh: []func(){
+			func() { authlimit.Apply("hermex-admin", logger, srv.Limiter(), dir.GetLoginLockoutSettings) },
+			func() { httplimit.Apply("hermex-admin", logger, httpLimiter, dir.GetHTTPRateLimitSettings) },
+			func() {
+				if err := provider.Refresh(); err != nil {
+					logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.TLS, Name: "certificate.reload", Err: err.Error()})
+				}
+			},
+			func() {
+				if err := router.RefreshHASettings(); err != nil {
+					logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.System, Name: "cluster.ha.reload", Err: err.Error()})
+				}
+			},
+		},
+	})
+	health.SetReloadInfoProvider(reloader.HealthInfo)
+	srv.SetReloadCoordinator(reloader)
+	return reloader
+}
+
+func startAdminWorkers(
+	ctx context.Context,
+	srv *admin.Server,
+	dir *directory.SQLDirectory,
+	cfg *config.Config,
+	backupExec admin.BackupExecutor,
+	logReader *logging.Reader,
+	logger *logging.Logger,
+) {
+	go srv.RunTaskWorker(ctx, 5*time.Second)
+	if logReader != nil {
 		go runLogRetention(ctx, dir, logReader, cfg.LogRetentionDays)
 	}
-	// Enforce the operator's Recoverable Items retention window across local-node mailboxes.
 	go runRecoverableRetention(ctx, dir, cfg.NodeIDValue())
-	// Enforce MRM retention/archive policies across local-node mailboxes.
 	go runMRMAssistant(ctx, dir, cfg.NodeIDValue(), logger)
-	// Run scheduled SQLite integrity_check, FTS5 verification, and WAL maintenance per node.
 	go runSQLiteMaintenanceWorker(ctx, srv, dir, cfg.NodeIDValue(), logger)
-	// Delete the stored DMARC and TLS reports older than their retention window.
 	go runMailReportRetention(ctx, dir)
-	// Enforce the audit trail retention window using hash-chain anchor pruning.
 	go runAuditRetention(ctx, dir)
 	go runAdminSessionPrune(ctx, dir)
 	go runAlertEvaluator(ctx, srv, dir, logger)
@@ -734,20 +799,6 @@ func runServe(c *cmdContext) {
 	go runDNSBLMonitorWorker(ctx, srv, dir, logger)
 	go runDeclarativeDriftWorker(ctx, srv, dir, logger)
 	go runSMIMELifecycleWorker(ctx, dir, cfg, logger)
-	log.Printf("hermex-admin serving the admin API on %s", addr)
-	// The same liveness and readiness contract every other daemon serves. This
-	// one is the consumer of all of theirs for the Live monitor, and had none of
-	// its own: nothing outside it could tell a running panel from one whose
-	// directory connection is failing, since that surfaced only as individual
-	// request errors.
-	//
-	// The log store is deliberately not probed. It self-heals by spilling to disk
-	// and reconnecting, and no daemon depends on it at startup, so reporting the
-	// panel degraded when it is down would contradict that.
-	comps := appendPodAndHealthComponents(hs, c, migMgr, db, provider, podHandler, logger, httpLimiter)
-	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, cleanups...); err != nil {
-		log.Fatalf("hermex-admin: %v", err)
-	}
 }
 
 func appendPodAndHealthComponents(
@@ -759,8 +810,9 @@ func appendPodAndHealthComponents(
 	podHandler http.Handler,
 	logger *logging.Logger,
 	limiter *httplimit.Limiter,
+	reloader *reload.Coordinator,
 ) []lifecycle.Component {
-	comps := []lifecycle.Component{hs, lifecycle.Loop(c.router.RunMaintenance)}
+	comps := []lifecycle.Component{hs, lifecycle.Loop(c.router.RunMaintenance), lifecycle.Loop(reloader.Run)}
 	if c.repl != nil {
 		comps = append(comps, lifecycle.Loop(c.repl.Run))
 	}

@@ -43,6 +43,9 @@ type PublicCalendarFunc func(st *objectstore.Store, req PublicCalendarReq) (Publ
 // HealthProbeFunc probes all local daemons running on a pod.
 type HealthProbeFunc func(ctx context.Context) ([]HealthProbeItem, error)
 
+// ReloadConfigFunc reloads safe config.json fields on the pod receiving the RPC.
+type ReloadConfigFunc func(ctx context.Context, reason string) (ReloadResp, error)
+
 // MetricsScrapeFunc scrapes all local daemon /metrics endpoints running on a pod.
 type MetricsScrapeFunc func(ctx context.Context) ([]NamedMetricStream, error)
 
@@ -79,6 +82,7 @@ type HandlerConfig struct {
 	PublicCalendar    PublicCalendarFunc
 	ModerationDeliver ModerationDeliverFunc
 	HealthProbe       HealthProbeFunc
+	ReloadConfig      ReloadConfigFunc
 	MetricsScrape     MetricsScrapeFunc
 	DrainStatus       DrainStatusFunc
 	DrainFlush        DrainFlushFunc
@@ -135,6 +139,7 @@ func (h *Handler) buildMux() *http.ServeMux {
 	mux.HandleFunc(PathAdminBackupStream, h.handleAdminBackupStream)
 	mux.HandleFunc(PathAdminBayesCollect, h.handleAdminBayesCollect)
 	mux.HandleFunc(PathAdminHealth, h.handleAdminHealth)
+	mux.HandleFunc(PathAdminReload, h.handleAdminReload)
 	mux.HandleFunc(PathAdminDrainStatus, h.handleAdminDrainStatus)
 	mux.HandleFunc(PathAdminDrainFlush, h.handleAdminDrainFlush)
 	mux.HandleFunc(PathAdminMetrics, h.handleAdminMetrics)

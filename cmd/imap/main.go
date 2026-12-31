@@ -35,6 +35,7 @@ import (
 	"hermex/internal/proxyproto"
 	"hermex/internal/publicfolder"
 	"hermex/internal/relay"
+	"hermex/internal/reload"
 	"hermex/internal/replication"
 	"hermex/internal/serve"
 	"hermex/internal/tlscert"
@@ -113,7 +114,31 @@ func main() {
 	addImplicitTLS(cfg, provider, srv)
 
 	logger.Info(logging.System, "daemon.startup", logging.Fields{"daemon": "imap", "addr": addr})
-	runUntilSignal(cfg, db, dir, logger, provider, srv, router, spool.Close, logClose)
+	reloader := reload.New(reload.Options{
+		Daemon:      "imap",
+		ConfigPath:  *cfgPath,
+		Initial:     cfg,
+		Logger:      logger,
+		EpochReader: dir.GetSettingsEpoch,
+		TLS:         provider,
+		OnRefresh: []func(){
+			func() { authlimit.Apply("hermex-imap", logger, srv.Limiter, dir.GetLoginLockoutSettings) },
+			func() { connlimit.Apply("hermex-imap", logger, conns, dir.GetConnLimitSettings) },
+			func() { applyIMAPSizeLimit(logger, dir.GetSizeLimits, applyIMAP) },
+			func() {
+				if err := provider.Refresh(); err != nil {
+					logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.TLS, Name: "certificate.reload", Err: err.Error()})
+				}
+			},
+			func() {
+				if err := router.RefreshHASettings(); err != nil {
+					logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.System, Name: "cluster.ha.reload", Err: err.Error()})
+				}
+			},
+		},
+	})
+	health.SetReloadInfoProvider(reloader.HealthInfo)
+	runUntilSignal(cfg, db, dir, logger, provider, reloader, srv, router, spool.Close, logClose)
 }
 
 // openDirectory loads the config, opens the directory database and builds the
@@ -214,7 +239,7 @@ func openSpool(cfg *config.Config, dir *directory.SQLDirectory, logger *logging.
 
 // runUntilSignal serves until a shutdown signal arrives, then drains the server and
 // closes the log sink and the directory database.
-func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory, logger *logging.Logger, provider *tlscert.Provider, srv *imap.Server, router *cluster.Router, cleanups ...func() error) {
+func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory, logger *logging.Logger, provider *tlscert.Provider, reloader *reload.Coordinator, srv *imap.Server, router *cluster.Router, cleanups ...func() error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	obsClose := observability.StartDaemon(ctx, "imap", dir, logger)
@@ -224,7 +249,7 @@ func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory,
 		// failed shows as degraded before clients start failing handshakes.
 		checks = append(checks, tlscert.ExpiryCheck(provider))
 	}
-	comps := append([]lifecycle.Component{srv, lifecycle.Loop(router.RunMaintenance)},
+	comps := append([]lifecycle.Component{srv, lifecycle.Loop(router.RunMaintenance), lifecycle.Loop(reloader.Run)},
 		health.Components(cfg.HealthAddrFor("imap"), "imap", checks...)...)
 	cleanups = append(cleanups, db.Close, func() error { obsClose(); return nil })
 	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, cleanups...); err != nil {

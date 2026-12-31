@@ -896,7 +896,22 @@
     "doctorRun": "Tanılamayı çalıştır",
     "doctorSummary": "Özet: {0} başarılı, {1} uyarı, {2} hata, {3} atlandı.",
     "doctorCategory": "Kategori",
-    "doctorFailed": "Sistem tanılaması çalıştırılamadı."
+    "doctorFailed": "Sistem tanılaması çalıştırılamadı.",
+    "reloadTitle": "Hot-Reload ve Ayar Epoch'u",
+    "reloadDesc": "Güvenli config.json alanlarını (log_level, tls_cert/tls_key, read_replica_dsn) kesintisiz yeniden yükleyin ve DB tabanlı ayar epoch'unu tüm pod ve daemon'lara yayın.",
+    "reloadSummary": "Küme epoch'u: {0} | Admin log seviyesi: {1} | Son neden: {2}",
+    "reloadRestartReq": "Restart gerektiren bir veya daha fazla config.json alanı değişti; daemon yeniden başlatılana kadar eski değerler korunur.",
+    "reloadColEpoch": "Epoch",
+    "reloadColLevel": "Log seviyesi",
+    "reloadColReplica": "Read-replica",
+    "reloadReplicaOff": "Yalnız birincil DB",
+    "reloadRun": "Config yenile ve epoch artır",
+    "reloadBump": "Yalnız epoch artır",
+    "reloadDone": "Yapılandırma yenileme ve epoch yayılımı tamamlandı.",
+    "reloadEpochDone": "Ayar epoch'u artırıldı; daemon'lar 5 saniye içinde yenilenir.",
+    "reloadReadFailed": "Ayar epoch durumu okunamadı.",
+    "reloadFailed": "Yapılandırma yenilenemedi.",
+    "reloadEpochFailed": "Ayar epoch'u artırılamadı."
   },
   "account": {
     "zoneTitle": "Saat dilimi",

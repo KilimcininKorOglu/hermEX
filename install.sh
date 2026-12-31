@@ -444,6 +444,7 @@ Wants=network-online.target mariadb.service $(clamd_unit)
 User=${SVC_USER}
 Group=${SVC_USER}
 ExecStart=${PREFIX}/current/bin/${binary} -config ${CONFIG} ${args}
+ExecReload=/bin/kill -HUP \$MAINPID
 Restart=on-failure
 RestartSec=5
 LimitNOFILE=65536

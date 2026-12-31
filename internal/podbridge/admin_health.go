@@ -23,6 +23,24 @@ func (h *Handler) handleAdminHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSONResp(w, resp)
 }
 
+func (h *Handler) handleAdminReload(w http.ResponseWriter, r *http.Request) {
+	var req ReloadReq
+	if r.ContentLength != 0 && !decodeJSONReq(w, r, &req) {
+		return
+	}
+	if h.cfg.ReloadConfig == nil {
+		http.Error(w, "config reload unavailable", http.StatusNotImplemented)
+		return
+	}
+	resp, err := h.cfg.ReloadConfig(r.Context(), req.Reason)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	resp.NodeID = h.cfg.NodeID
+	writeJSONResp(w, resp)
+}
+
 func (h *Handler) handleAdminMetrics(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength != 0 {
 		var discard struct{}

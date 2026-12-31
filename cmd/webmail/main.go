@@ -37,6 +37,7 @@ import (
 	"hermex/internal/podbridge"
 	"hermex/internal/publicfolder"
 	"hermex/internal/relay"
+	"hermex/internal/reload"
 	"hermex/internal/replication"
 	"hermex/internal/sendas"
 	"hermex/internal/serve"
@@ -151,7 +152,30 @@ func main() {
 
 	logger.Info(logging.System, "daemon.startup", logging.Fields{"daemon": "webmail", "addr": addr})
 	log.Printf("hermex-webmail listening on %s", addr)
-	runUntilSignal(cfg, db, dir, logger, provider, router, api, hs, spool.Close, logClose)
+	reloader := reload.New(reload.Options{
+		Daemon:      "webmail",
+		ConfigPath:  *cfgPath,
+		Initial:     cfg,
+		Logger:      logger,
+		EpochReader: dir.GetSettingsEpoch,
+		TLS:         provider,
+		OnRefresh: []func(){
+			func() { authlimit.Apply("hermex-webmail", logger, api.Limiter(), dir.GetLoginLockoutSettings) },
+			func() { httplimit.Apply("hermex-webmail", logger, httpLimiter, dir.GetHTTPRateLimitSettings) },
+			func() {
+				if err := provider.Refresh(); err != nil {
+					logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.TLS, Name: "certificate.reload", Err: err.Error()})
+				}
+			},
+			func() {
+				if err := router.RefreshHASettings(); err != nil {
+					logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.System, Name: "cluster.ha.reload", Err: err.Error()})
+				}
+			},
+		},
+	})
+	health.SetReloadInfoProvider(reloader.HealthInfo)
+	runUntilSignal(cfg, db, dir, logger, provider, router, reloader, api, hs, spool.Close, logClose)
 }
 
 // orDefault returns v, or fallback when v is empty.
@@ -225,7 +249,7 @@ func startTLS(cfg *config.Config, dir *directory.SQLDirectory, logger *logging.L
 
 // runUntilSignal starts the push poller and the session prune, then serves until a
 // shutdown signal arrives, drains the server and runs the cleanups in order.
-func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory, logger *logging.Logger, provider *tlscert.Provider, router *cluster.Router, api *webmailapi.Server, hs lifecycle.Component, cleanups ...func() error) {
+func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory, logger *logging.Logger, provider *tlscert.Provider, router *cluster.Router, reloader *reload.Coordinator, api *webmailapi.Server, hs lifecycle.Component, cleanups ...func() error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	obsClose := observability.StartDaemon(ctx, "webmail", dir, logger)
@@ -239,7 +263,7 @@ func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory,
 		// failed shows as degraded before clients start failing handshakes.
 		checks = append(checks, tlscert.ExpiryCheck(provider))
 	}
-	comps := append([]lifecycle.Component{hs, lifecycle.Loop(router.RunMaintenance), lifecycle.Loop(api.RunCalendarSubscriptionSync), lifecycle.Loop(api.RunRSSSync), lifecycle.Loop(api.StartUndoSendWorker), lifecycle.Loop(api.StartMailMergeWorker), lifecycle.Loop(api.StartRecurringMailWorker), lifecycle.Loop(api.StartRoomKioskWorker)},
+	comps := append([]lifecycle.Component{hs, lifecycle.Loop(router.RunMaintenance), lifecycle.Loop(reloader.Run), lifecycle.Loop(api.RunCalendarSubscriptionSync), lifecycle.Loop(api.RunRSSSync), lifecycle.Loop(api.StartUndoSendWorker), lifecycle.Loop(api.StartMailMergeWorker), lifecycle.Loop(api.StartRecurringMailWorker), lifecycle.Loop(api.StartRoomKioskWorker)},
 		health.Components(cfg.HealthAddrFor("webmail"), "webmail", checks...)...)
 	cleanups = append([]func() error{api.FlushPendingUndo}, cleanups...)
 	cleanups = append(cleanups, db.Close, func() error { obsClose(); return nil })

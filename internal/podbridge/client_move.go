@@ -15,6 +15,13 @@ func (c *Client) AdminHealth(ctx context.Context, nodeID int) (HealthResp, error
 	return resp, err
 }
 
+// AdminReload triggers safe config.json reload and DB settings refresh on remote nodeID.
+func (c *Client) AdminReload(ctx context.Context, nodeID int, reason string) (ReloadResp, error) {
+	var resp ReloadResp
+	err := c.postNodeJSON(ctx, nodeID, PathAdminReload, ReloadReq{Reason: reason}, &resp)
+	return resp, err
+}
+
 // AdminMetrics scrapes all local daemon /metrics endpoints on remote nodeID.
 func (c *Client) AdminMetrics(ctx context.Context, nodeID int) (MetricsResp, error) {
 	var resp MetricsResp

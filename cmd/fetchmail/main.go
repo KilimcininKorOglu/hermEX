@@ -28,6 +28,7 @@ import (
 	"hermex/internal/objectstore"
 	"hermex/internal/observability"
 	"hermex/internal/podbridge"
+	"hermex/internal/reload"
 	"hermex/internal/replication"
 )
 
@@ -118,10 +119,28 @@ func main() {
 
 	logger.Info(logging.System, "daemon.startup", logging.Fields{"daemon": "fetchmail", "node_id": nodeID})
 
+	reloader := reload.New(reload.Options{
+		Daemon:      "fetchmail",
+		ConfigPath:  *cfgPath,
+		Initial:     cfg,
+		Logger:      logger,
+		EpochReader: dir.GetSettingsEpoch,
+		OnRefresh: []func(){
+			func() { applyFetchSizeLimit(dir.GetMessageSizeSettings, fetchmail.SetMaxMessage, logger) },
+			func() { applyFetchPolicy(dir.GetFetchSettings, fetchmail.SetAllowInternalSources, logger) },
+			func() {
+				if err := router.RefreshHASettings(); err != nil {
+					logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.System, Name: "cluster.ha.reload", Err: err.Error()})
+				}
+			},
+		},
+	})
+	health.SetReloadInfoProvider(reloader.HealthInfo)
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	obsClose := observability.StartDaemon(ctx, "fetchmail", dir, logger)
-	comps := append([]lifecycle.Component{worker, lifecycle.Loop(router.RunMaintenance)},
+	comps := append([]lifecycle.Component{worker, lifecycle.Loop(router.RunMaintenance), lifecycle.Loop(reloader.Run)},
 		health.Components(cfg.HealthAddrFor("fetchmail"), "fetchmail", health.Check{Name: "directory", Probe: db.PingContext})...)
 	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, logClose, db.Close, func() error { obsClose(); return nil }); err != nil {
 		log.Fatalf("hermex-fetchmail: %v", err)

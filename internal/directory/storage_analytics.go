@@ -309,7 +309,7 @@ func (d *SQLDirectory) ListStorageUsageSnapshots(sinceDate, untilDate string, or
 		clauses = append(clauses, "domain_id = ?")
 		args = append(args, domainID)
 	}
-	rows, err := d.db.Query(
+	rows, err := d.readQuery(
 		// #nosec G202 -- static SQL clause assembly; values are parameterized
 		`SELECT snapshot_date, user_id, user_email, domain_id, org_id, account_kind, used_bytes, quota_bytes, message_count, attachment_bytes, attachment_count, last_message_at, last_login_at, created_at
 		   FROM storage_usage_snapshots
@@ -343,7 +343,7 @@ func (d *SQLDirectory) ListStorageAttachmentStats(snapshotDate string, orgID, do
 		clauses = append(clauses, "domain_id = ?")
 		args = append(args, domainID)
 	}
-	rows, err := d.db.Query(
+	rows, err := d.readQuery(
 		// #nosec G202 -- static SQL clause assembly; values are parameterized
 		`SELECT snapshot_date, user_id, domain_id, org_id, file_type, mime_type, total_bytes, item_count
 		   FROM storage_attachment_stats
@@ -386,7 +386,7 @@ func (d *SQLDirectory) PruneStorageAnalytics(cutoffDate string) (int64, error) {
 // ListStorageUserActivity returns all mailbox accounts with account classification
 // and latest authentication timestamp across last_login_at, webmail_sessions, and oauth_grants.
 func (d *SQLDirectory) ListStorageUserActivity() (out []StorageUserActivity, err error) {
-	rows, err := d.db.Query(
+	rows, err := d.readQuery(
 		`SELECT u.id, u.username, u.domain_id, dm.domainname, dm.org_id, u.maildir, u.homeserver, u.address_status, u.display_type,
 		        GREATEST(
 		            COALESCE(u.last_login_at, 0),
@@ -450,7 +450,7 @@ func (d *SQLDirectory) ListDomainMailVolume(startUnix, endUnix int64) ([]DomainM
 
 func (d *SQLDirectory) domainOrgMap() (out map[int64]int64, err error) {
 	out = map[int64]int64{}
-	rows, err := d.db.Query(`SELECT id, org_id FROM domains`)
+	rows, err := d.readQuery(`SELECT id, org_id FROM domains`)
 	if err != nil {
 		return nil, err
 	}
@@ -469,7 +469,7 @@ func (d *SQLDirectory) scanVolumeDirection(startUnix, endUnix int64, domCol stri
 	if domCol != "sender_domain_id" && domCol != "recipient_domain_id" {
 		return fmt.Errorf("directory: invalid volume column %q", domCol)
 	}
-	rows, err := d.db.Query(
+	rows, err := d.readQuery(
 		// #nosec G202 -- domCol is restricted to two static literals above
 		`SELECT `+domCol+`, COUNT(*), COALESCE(SUM(size_bytes), 0)
 		   FROM message_traces

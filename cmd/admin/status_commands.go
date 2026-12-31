@@ -15,6 +15,7 @@ import (
 
 	"hermex/internal/config"
 	"hermex/internal/directory"
+	"hermex/internal/health"
 	"hermex/internal/logging"
 	"hermex/internal/podbridge"
 )
@@ -47,11 +48,12 @@ func init() {
 }
 
 type daemonHealthStatus struct {
-	Version    string            `json:"version"`
-	Uptime     int64             `json:"uptime_seconds"`
-	OK         bool              `json:"ok"`
-	DrainState string            `json:"drain_state,omitempty"`
-	Checks     map[string]string `json:"checks"`
+	Version    string             `json:"version"`
+	Uptime     int64              `json:"uptime_seconds"`
+	OK         bool               `json:"ok"`
+	DrainState string             `json:"drain_state,omitempty"`
+	Reload     *health.ReloadInfo `json:"reload,omitempty"`
+	Checks     map[string]string  `json:"checks"`
 }
 
 func formatUptime(sec int64) string {
@@ -98,6 +100,7 @@ func probeTargetDetailed(ctx context.Context, client *http.Client, target direct
 	}
 	item.Status = classifyDaemonStatus(resp.StatusCode, hs.OK)
 	item.DrainState = hs.DrainState
+	item.Reload = hs.Reload
 	item.Version = hs.Version
 	item.Uptime = hs.Uptime
 	return item

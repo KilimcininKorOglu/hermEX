@@ -285,7 +285,7 @@ func (d *SQLDirectory) ListLoginHistory(f LoginHistoryFilter) ([]LoginEvent, err
 		limit = 50
 	}
 	args = append(args, limit)
-	rows, err := d.db.Query(
+	rows, err := d.readQuery(
 		`SELECT `+loginHistorySelectCols+` FROM login_history`+where+` ORDER BY created_at DESC, id DESC LIMIT ?`,
 		args...,
 	)

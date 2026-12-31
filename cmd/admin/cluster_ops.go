@@ -32,6 +32,7 @@ import (
 	"hermex/internal/podbridge"
 	"hermex/internal/publicfolder"
 	"hermex/internal/relay"
+	"hermex/internal/reload"
 	"hermex/internal/replication"
 	"hermex/internal/sendas"
 	"hermex/internal/serve"
@@ -130,10 +131,26 @@ func initClusterContext(c *cmdContext, logger *logging.Logger) {
 	mta.EnablePodBridge(c.bridge)
 }
 
-func buildPodHandler(dir *directory.SQLDirectory, cfg *config.Config, router *cluster.Router, logger *logging.Logger) http.Handler {
+func buildPodHandler(dir *directory.SQLDirectory, cfg *config.Config, router *cluster.Router, logger *logging.Logger, reloader *reload.Coordinator) http.Handler {
 	pub := publicfolder.New(cfg)
 	bridge := podbridge.NewClient(router, cfg.InternalPodSecretBytes(), logger)
 	repl := replication.NewEngine(dir, router, bridge, cfg, cfg.NodeIDValue(), logger)
+	var reloadHook podbridge.ReloadConfigFunc
+	if reloader != nil {
+		reloadHook = func(_ context.Context, reason string) (podbridge.ReloadResp, error) {
+			snap := reloader.ReloadConfig(reason)
+			return podbridge.ReloadResp{
+				NodeID:             cfg.NodeIDValue(),
+				Epoch:              snap.Epoch,
+				LogLevel:           snap.LogLevel,
+				ReadReplicaEnabled: snap.ReadReplicaEnabled,
+				ChangedSafe:        snap.ChangedSafe,
+				RestartRequired:    snap.RestartRequired,
+				LastReloadAt:       snap.LastReloadAt,
+				LastError:          snap.LastError,
+			}, nil
+		}
+	}
 	return podbridge.NewHandler(podbridge.HandlerConfig{
 		Accounts:          dir,
 		Dir:               dir,
@@ -147,6 +164,7 @@ func buildPodHandler(dir *directory.SQLDirectory, cfg *config.Config, router *cl
 		FreeBusy:          adminPodFreeBusy,
 		ModerationDeliver: adminPodModerationDeliver(dir),
 		HealthProbe:       adminPodHealthProbe(dir, cfg),
+		ReloadConfig:      reloadHook,
 		MetricsScrape:     adminPodMetricsScrape(dir, cfg),
 		DrainStatus:       adminPodDrainStatus(cfg),
 		DrainFlush:        adminPodDrainFlush(cfg),

@@ -7,6 +7,7 @@ import (
 
 	"hermex/internal/antispam"
 	"hermex/internal/easpolicy"
+	"hermex/internal/health"
 	"hermex/internal/objectstore"
 	"hermex/internal/oxcfg"
 	"hermex/internal/publicfolder"
@@ -67,6 +68,8 @@ const (
 	PathAdminBayesCollect = "/_internal/cluster/pod/admin/bayes-collect"
 	// PathAdminHealth queries a pod's local daemon /healthz endpoints.
 	PathAdminHealth = "/_internal/cluster/pod/admin/health"
+	// PathAdminReload triggers config.json reload and DB refresh on a target pod's admin daemon.
+	PathAdminReload = "/_internal/cluster/pod/admin/reload"
 	// PathAdminDrainStatus queries a pod's local relay spool and drain readiness counters.
 	PathAdminDrainStatus = "/_internal/cluster/pod/admin/drain-status"
 	// PathAdminDrainFlush asks a pod to trigger immediate retry of pending relay queue entries.
@@ -607,14 +610,32 @@ type BayesCollectResp struct {
 
 // HealthProbeItem carries one daemon /healthz result reported by a pod.
 type HealthProbeItem struct {
-	Name       string `json:"name"`
-	URL        string `json:"url"`
-	Status     string `json:"status"`
-	DrainState string `json:"drain_state,omitempty"`
-	LatencyMS  int64  `json:"latency_ms"`
-	Version    string `json:"version"`
-	Uptime     int64  `json:"uptime"`
-	Err        string `json:"err,omitempty"`
+	Name       string             `json:"name"`
+	URL        string             `json:"url"`
+	Status     string             `json:"status"`
+	DrainState string             `json:"drain_state,omitempty"`
+	Reload     *health.ReloadInfo `json:"reload,omitempty"`
+	LatencyMS  int64              `json:"latency_ms"`
+	Version    string             `json:"version"`
+	Uptime     int64              `json:"uptime"`
+	Err        string             `json:"err,omitempty"`
+}
+
+// ReloadReq asks a remote pod to reload its local config.json and refresh DB settings.
+type ReloadReq struct {
+	Reason string `json:"reason,omitempty"`
+}
+
+// ReloadResp reports the outcome of a pod-level config reload.
+type ReloadResp struct {
+	NodeID             int      `json:"node_id"`
+	Epoch              uint64   `json:"epoch"`
+	LogLevel           string   `json:"log_level,omitempty"`
+	ReadReplicaEnabled bool     `json:"read_replica_enabled"`
+	ChangedSafe        []string `json:"changed_safe,omitempty"`
+	RestartRequired    []string `json:"restart_required,omitempty"`
+	LastReloadAt       int64    `json:"last_reload_at,omitempty"`
+	LastError          string   `json:"last_error,omitempty"`
 }
 
 // HealthResp returns all local daemon health probes for one backend pod.

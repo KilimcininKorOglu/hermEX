@@ -31,6 +31,7 @@ import (
 	"hermex/internal/observability"
 	"hermex/internal/podbridge"
 	"hermex/internal/relay"
+	"hermex/internal/reload"
 	"hermex/internal/replication"
 	"hermex/internal/sendas"
 	"hermex/internal/serve"
@@ -103,7 +104,30 @@ func main() {
 
 	logger.Info(logging.System, "daemon.startup", logging.Fields{"daemon": "jmap", "addr": addr})
 	log.Printf("hermex-jmap listening on %s", addr)
-	runUntilSignal(cfg, db, dir, logger, provider, router, srv, hs, spool.Close, logClose)
+	reloader := reload.New(reload.Options{
+		Daemon:      "jmap",
+		ConfigPath:  *cfgPath,
+		Initial:     cfg,
+		Logger:      logger,
+		EpochReader: dir.GetSettingsEpoch,
+		TLS:         provider,
+		OnRefresh: []func(){
+			func() { authlimit.Apply("hermex-jmap", logger, srv.Limiter, dir.GetLoginLockoutSettings) },
+			func() { httplimit.Apply("hermex-jmap", logger, httpLimiter, dir.GetHTTPRateLimitSettings) },
+			func() {
+				if err := provider.Refresh(); err != nil {
+					logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.TLS, Name: "certificate.reload", Err: err.Error()})
+				}
+			},
+			func() {
+				if err := router.RefreshHASettings(); err != nil {
+					logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.System, Name: "cluster.ha.reload", Err: err.Error()})
+				}
+			},
+		},
+	})
+	health.SetReloadInfoProvider(reloader.HealthInfo)
+	runUntilSignal(cfg, db, dir, logger, provider, router, reloader, srv, hs, spool.Close, logClose)
 }
 
 func openDirectory(cfgPath string) (*config.Config, *sql.DB, *directory.SQLDirectory, *logging.Logger, func() error) {
@@ -153,7 +177,7 @@ func startTLS(cfg *config.Config, dir *directory.SQLDirectory, logger *logging.L
 	return provider
 }
 
-func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory, logger *logging.Logger, provider *tlscert.Provider, router *cluster.Router, srv *jmap.Server, hs lifecycle.Component, cleanups ...func() error) {
+func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory, logger *logging.Logger, provider *tlscert.Provider, router *cluster.Router, reloader *reload.Coordinator, srv *jmap.Server, hs lifecycle.Component, cleanups ...func() error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	obsClose := observability.StartDaemon(ctx, "jmap", dir, logger)
@@ -161,7 +185,7 @@ func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory,
 	if provider.TLSEnabled() {
 		checks = append(checks, tlscert.ExpiryCheck(provider))
 	}
-	comps := append([]lifecycle.Component{hs, lifecycle.Loop(router.RunMaintenance), lifecycle.Loop(srv.StartPushWorker)},
+	comps := append([]lifecycle.Component{hs, lifecycle.Loop(router.RunMaintenance), lifecycle.Loop(reloader.Run), lifecycle.Loop(srv.StartPushWorker)},
 		health.Components(cfg.HealthAddrFor("jmap"), "jmap", checks...)...)
 	cleanups = append(cleanups, db.Close, func() error { obsClose(); return nil })
 	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, cleanups...); err != nil {

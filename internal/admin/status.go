@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"hermex/internal/directory"
+	"hermex/internal/health"
 	"hermex/internal/podbridge"
 )
 
@@ -20,8 +21,9 @@ import (
 type healthResult struct {
 	Name       string
 	URL        string
-	Status     string // "Up", "Degraded", or "Down"
-	DrainState string `json:"drain_state,omitempty"`
+	Status     string             // "Up", "Degraded", or "Down"
+	DrainState string             `json:"drain_state,omitempty"`
+	Reload     *health.ReloadInfo `json:"reload,omitempty"`
 	LatencyMS  int64
 	Version    string
 	Uptime     int64
@@ -76,11 +78,12 @@ func (s *Server) probeHealth(ctx context.Context) ([]healthResult, error) {
 
 // healthStatus is the JSON a daemon's /healthz answers.
 type healthStatus struct {
-	Version    string            `json:"version"`
-	Uptime     int64             `json:"uptime_seconds"`
-	OK         bool              `json:"ok"`
-	DrainState string            `json:"drain_state,omitempty"`
-	Checks     map[string]string `json:"checks"`
+	Version    string             `json:"version"`
+	Uptime     int64              `json:"uptime_seconds"`
+	OK         bool               `json:"ok"`
+	DrainState string             `json:"drain_state,omitempty"`
+	Reload     *health.ReloadInfo `json:"reload,omitempty"`
+	Checks     map[string]string  `json:"checks"`
 }
 
 // probeOne performs a single /healthz GET and classifies the response. Its error
@@ -107,7 +110,7 @@ func probeOne(ctx context.Context, client *http.Client, t directory.HealthTarget
 	if cerr := resp.Body.Close(); cerr != nil && decodeErr == nil {
 		decodeErr = cerr
 	}
-	r.Version, r.Uptime, r.DrainState = st.Version, st.Uptime, st.DrainState
+	r.Version, r.Uptime, r.DrainState, r.Reload = st.Version, st.Uptime, st.DrainState, st.Reload
 	if resp.StatusCode == http.StatusOK && st.OK {
 		r.Status = "Up"
 		return r
@@ -233,6 +236,7 @@ func mapPodHealthItems(pod directory.Server, items []podbridge.HealthProbeItem) 
 			URL:        it.URL,
 			Status:     it.Status,
 			DrainState: it.DrainState,
+			Reload:     it.Reload,
 			LatencyMS:  it.LatencyMS,
 			Version:    it.Version,
 			Uptime:     it.Uptime,
@@ -268,6 +272,7 @@ func (s *Server) handleUIStatus(w http.ResponseWriter, r *http.Request) {
 	data := s.statusData(r)
 	data["Nav"], data["CSRF"] = "status", csrfCookieValue(r)
 	s.addHealthTargets(data)
+	s.addReloadStatusData(r, data)
 	s.render(w, r, "status.html", data)
 }
 

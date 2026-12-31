@@ -51,6 +51,7 @@ import (
 	"hermex/internal/podbridge"
 	"hermex/internal/proxyproto"
 	"hermex/internal/relay"
+	"hermex/internal/reload"
 	"hermex/internal/replication"
 	"hermex/internal/sendas"
 	"hermex/internal/serve"
@@ -117,7 +118,7 @@ func main() {
 		comps = append(comps, mComp)
 	}
 	comps = append(comps, d.reportEndpoint(provider)...)
-	d.run(provider, comps, addr)
+	d.run(*cfgPath, provider, lim.login, comps, addr)
 }
 
 // mtaDaemon carries the handles every setup step of main shares.
@@ -128,6 +129,7 @@ type mtaDaemon struct {
 	logger   *logging.Logger
 	logClose func() error
 	spool    *relay.Spool
+	conns    *connlimit.Limiter
 	dmarc    *dmarcSwitch
 	tlsrpt   *tlsrptSwitch
 	forward  *mta.Forwarding
@@ -495,6 +497,7 @@ func (d *mtaDaemon) startServer(scorer *antispam.Scorer, lim limiters, addr stri
 	// without a restart. It starts disabled until an operator turns it on, and a
 	// refused sender is answered 421 so the mail is retried rather than bounced.
 	conns := connlimit.New()
+	d.conns = conns
 	connlimit.Apply(daemonName, logger, conns, dir.GetConnLimitSettings)
 	go connlimit.RunMaintenance(daemonName, logger, conns, dir.GetConnLimitSettings)
 	srv.SetConnLimiter(conns)
@@ -1161,8 +1164,32 @@ func runVERPPruneOnce(d *mtaDaemon, now time.Time) {
 
 // run serves until a shutdown signal arrives, then drains every component and
 // closes the spool, the log sink and the directory database.
-func (d *mtaDaemon) run(provider *tlscert.Provider, comps []lifecycle.Component, addr string) {
+func (d *mtaDaemon) run(cfgPath string, provider *tlscert.Provider, loginLim *authlimit.Limiter, comps []lifecycle.Component, addr string) {
 	d.logger.Info(logging.System, "daemon.startup", logging.Fields{"daemon": "mta", "addr": addr})
+
+	reloader := reload.New(reload.Options{
+		Daemon:      "mta",
+		ConfigPath:  cfgPath,
+		Initial:     d.cfg,
+		Logger:      d.logger,
+		EpochReader: d.dir.GetSettingsEpoch,
+		TLS:         provider,
+		OnRefresh: []func(){
+			func() { authlimit.Apply(daemonName, d.logger, loginLim, d.dir.GetLoginLockoutSettings) },
+			func() { connlimit.Apply(daemonName, d.logger, d.conns, d.dir.GetConnLimitSettings) },
+			func() {
+				if err := provider.Refresh(); err != nil {
+					d.logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.TLS, Name: "certificate.reload", Err: err.Error()})
+				}
+			},
+			func() {
+				if err := d.router.RefreshHASettings(); err != nil {
+					d.logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.System, Name: "cluster.ha.reload", Err: err.Error()})
+				}
+			},
+		},
+	})
+	health.SetReloadInfoProvider(reloader.HealthInfo)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -1173,6 +1200,7 @@ func (d *mtaDaemon) run(provider *tlscert.Provider, comps []lifecycle.Component,
 		// failed shows as degraded before clients start failing handshakes.
 		checks = append(checks, tlscert.ExpiryCheck(provider))
 	}
+	comps = append(comps, lifecycle.Loop(reloader.Run))
 	comps = append(comps, health.Components(d.cfg.HealthAddrFor("mta"), "mta", checks...)...)
 	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, d.spool.Close, d.logClose, d.db.Close, func() error { obsClose(); return nil }); err != nil {
 		log.Fatalf("hermex-mta: %v", err)

@@ -896,7 +896,22 @@
     "doctorRun": "Run diagnostics",
     "doctorSummary": "Summary: {0} pass, {1} warn, {2} fail, {3} skip.",
     "doctorCategory": "Category",
-    "doctorFailed": "Could not run system diagnostics."
+    "doctorFailed": "Could not run system diagnostics.",
+    "reloadTitle": "Hot-Reload & Settings Epoch",
+    "reloadDesc": "Reload safe config.json fields (log_level, tls_cert/tls_key, read_replica_dsn) and propagate DB-backed settings epoch across all pods and daemons.",
+    "reloadSummary": "Cluster epoch: {0} | Admin log level: {1} | Last reason: {2}",
+    "reloadRestartReq": "One or more restart-required config.json fields changed; previous values stay active until daemon restart.",
+    "reloadColEpoch": "Epoch",
+    "reloadColLevel": "Log level",
+    "reloadColReplica": "Read replica",
+    "reloadReplicaOff": "Primary only",
+    "reloadRun": "Reload config & bump epoch",
+    "reloadBump": "Bump epoch only",
+    "reloadDone": "Configuration reload and epoch propagation completed.",
+    "reloadEpochDone": "Settings epoch incremented; daemons refresh within 5 seconds.",
+    "reloadReadFailed": "Could not read config epoch status.",
+    "reloadFailed": "Could not reload configuration.",
+    "reloadEpochFailed": "Could not increment settings epoch."
   },
   "account": {
     "zoneTitle": "Time zone",

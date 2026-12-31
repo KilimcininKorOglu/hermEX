@@ -26,6 +26,7 @@ import (
 	"hermex/internal/oauth2auth"
 	"hermex/internal/observability"
 	"hermex/internal/proxyproto"
+	"hermex/internal/reload"
 	"hermex/internal/tlscert"
 )
 
@@ -52,7 +53,25 @@ func main() {
 	provider := startTLS(cfg, dir, logger, srv)
 	listenLDAP(cfg, srv)
 	logger.Info(logging.System, "daemon.startup", logging.Fields{"daemon": "ldap", "ldap_addr": cfg.LDAPAddr, "ldaps_addr": cfg.LDAPSAddr})
-	runUntilSignal(cfg, db, dir, logger, provider, srv, logClose)
+	reloader := reload.New(reload.Options{
+		Daemon:      "ldap",
+		ConfigPath:  *cfgPath,
+		Initial:     cfg,
+		Logger:      logger,
+		EpochReader: dir.GetSettingsEpoch,
+		TLS:         provider,
+		OnRefresh: []func(){
+			func() { authlimit.Apply("hermex-ldap", logger, srv.Limiter, dir.GetLoginLockoutSettings) },
+			func() { connlimit.Apply("hermex-ldap", logger, conns, dir.GetConnLimitSettings) },
+			func() {
+				if err := provider.Refresh(); err != nil {
+					logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.TLS, Name: "certificate.reload", Err: err.Error()})
+				}
+			},
+		},
+	})
+	health.SetReloadInfoProvider(reloader.HealthInfo)
+	runUntilSignal(cfg, db, dir, logger, provider, reloader, srv, logClose)
 }
 
 func openDirectory(cfgPath string) (*config.Config, *sql.DB, *directory.SQLDirectory, *logging.Logger, func() error) {
@@ -125,7 +144,7 @@ func listenLDAP(cfg *config.Config, srv *ldapserver.Server) {
 	}
 }
 
-func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory, logger *logging.Logger, provider *tlscert.Provider, srv *ldapserver.Server, logClose func() error) {
+func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory, logger *logging.Logger, provider *tlscert.Provider, reloader *reload.Coordinator, srv *ldapserver.Server, logClose func() error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	obsClose := observability.StartDaemon(ctx, "ldap", dir, logger)
@@ -133,7 +152,7 @@ func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory,
 	if provider.TLSEnabled() {
 		checks = append(checks, tlscert.ExpiryCheck(provider))
 	}
-	comps := append([]lifecycle.Component{srv},
+	comps := append([]lifecycle.Component{srv, lifecycle.Loop(reloader.Run)},
 		health.Components(cfg.HealthAddrFor("ldap"), "ldap", checks...)...)
 	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, logClose, db.Close, func() error { obsClose(); return nil }); err != nil {
 		log.Fatalf("hermex-ldap: %v", err)

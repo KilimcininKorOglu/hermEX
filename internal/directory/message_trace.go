@@ -503,7 +503,9 @@ func (d *SQLDirectory) ListMessageTraces(f MessageTraceFilter) (out []MessageTra
 	limit, offset := boundTracePaging(f.Limit, f.Offset)
 	where, args := buildTraceWhere(f)
 	// #nosec G202 -- where is built from static predicates; values are parameterized
-	if err = d.db.QueryRow("SELECT COUNT(*) FROM message_traces"+where, args...).Scan(&total); err != nil {
+	if err = d.readQueryRowScan("SELECT COUNT(*) FROM message_traces"+where, args, func(row *sql.Row) error {
+		return row.Scan(&total)
+	}); err != nil {
 		return nil, 0, err
 	}
 	// #nosec G202 -- where is built from static predicates; values are parameterized
@@ -512,7 +514,7 @@ func (d *SQLDirectory) ListMessageTraces(f MessageTraceFilter) (out []MessageTra
 		spam_score, spam_verdict, av_verdict, status, status_detail, bounce_category, started_at, updated_at
 		FROM message_traces` + where + ` ORDER BY started_at DESC, id DESC LIMIT ? OFFSET ?`
 	queryArgs := append(append([]any(nil), args...), limit, offset)
-	rows, err := d.db.Query(query, queryArgs...)
+	rows, err := d.readQuery(query, queryArgs...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -544,14 +546,16 @@ func (d *SQLDirectory) GetMessageTrace(traceID string) (MessageTraceDetail, bool
 		return MessageTraceDetail{}, false, nil
 	}
 	var t MessageTrace
-	err := d.db.QueryRow(`SELECT id, trace_id, otel_trace_id, traceparent, tracestate, message_id, direction, source, sender, sender_domain_id,
+	err := d.readQueryRowScan(`SELECT id, trace_id, otel_trace_id, traceparent, tracestate, message_id, direction, source, sender, sender_domain_id,
 		recipient, recipient_domain_id, subject, size_bytes, remote_ip, tls_version, tls_cipher, tls_curve,
 		spam_score, spam_verdict, av_verdict, status, status_detail, bounce_category, started_at, updated_at
-		FROM message_traces WHERE trace_id = ?`, tid).Scan(
-		&t.ID, &t.TraceID, &t.OTelTraceID, &t.Traceparent, &t.Tracestate, &t.MessageID, &t.Direction, &t.Source, &t.Sender, &t.SenderDomainID,
-		&t.Recipient, &t.RecipientDomainID, &t.Subject, &t.SizeBytes, &t.RemoteIP, &t.TLSVersion, &t.TLSCipher, &t.TLSCurve,
-		&t.SpamScore, &t.SpamVerdict, &t.AVVerdict, &t.Status, &t.StatusDetail, &t.BounceCategory, &t.StartedAt, &t.UpdatedAt,
-	)
+		FROM message_traces WHERE trace_id = ?`, []any{tid}, func(row *sql.Row) error {
+		return row.Scan(
+			&t.ID, &t.TraceID, &t.OTelTraceID, &t.Traceparent, &t.Tracestate, &t.MessageID, &t.Direction, &t.Source, &t.Sender, &t.SenderDomainID,
+			&t.Recipient, &t.RecipientDomainID, &t.Subject, &t.SizeBytes, &t.RemoteIP, &t.TLSVersion, &t.TLSCipher, &t.TLSCurve,
+			&t.SpamScore, &t.SpamVerdict, &t.AVVerdict, &t.Status, &t.StatusDetail, &t.BounceCategory, &t.StartedAt, &t.UpdatedAt,
+		)
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return MessageTraceDetail{}, false, nil
 	}
@@ -566,7 +570,7 @@ func (d *SQLDirectory) GetMessageTrace(traceID string) (MessageTraceDetail, bool
 }
 
 func (d *SQLDirectory) listTraceEvents(traceID string) (out []MessageTraceEvent, err error) {
-	rows, err := d.db.Query(`SELECT id, trace_id, seq, span_id, parent_span_id, stage, status, node_id, remote_host, remote_ip, egress_ip,
+	rows, err := d.readQuery(`SELECT id, trace_id, seq, span_id, parent_span_id, stage, status, node_id, remote_host, remote_ip, egress_ip,
 		tls_version, tls_cipher, tls_curve, tls_policy, smtp_code, bounce_category, summary, details_json, occurred_at
 		FROM message_trace_events WHERE trace_id = ? ORDER BY occurred_at ASC, seq ASC, id ASC`, traceID)
 	if err != nil {
