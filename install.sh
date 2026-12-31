@@ -412,6 +412,9 @@ activate() {
 	ln -sfn "$PREFIX/releases/$version" "$PREFIX/.current.new"
 	mv -Tf "$PREFIX/.current.new" "$PREFIX/current"
 	ln -sfn "$PREFIX/current/bin/hermex-admin" /usr/local/bin/hermex-admin
+	if [[ -x "$PREFIX/current/bin/hermex-bench" ]]; then
+		ln -sfn "$PREFIX/current/bin/hermex-bench" /usr/local/bin/hermex-bench
+	fi
 }
 
 # prune_releases keeps the newest KEEP_RELEASES releases by install time (a

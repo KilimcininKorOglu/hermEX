@@ -83,6 +83,12 @@ func NewSQL(db *sql.DB) *SQLDirectory {
 	return d
 }
 
+// DB exposes the primary MariaDB handle for read-only operational telemetry
+// such as hermex-bench SHOW GLOBAL STATUS IOPS deltas.
+func (d *SQLDirectory) DB() *sql.DB {
+	return d.db
+}
+
 // SetLogger installs the structured logger for best-effort failures that do not
 // fail the caller's operation. Nil clears it.
 func (d *SQLDirectory) SetLogger(l *logging.Logger) {

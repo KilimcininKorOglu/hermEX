@@ -44,6 +44,8 @@ type fakeDir struct {
 	uiPrefs                  map[string]directory.UserPrefs // interface preferences by login
 	healthTargets            []directory.HealthTarget       // the Live status page's stored targets
 	settingsEpoch            directory.SettingsEpoch
+	benchRuns                []directory.BenchRun
+	benchNextID              int64
 	webhookMu                sync.Mutex
 	webhookNextSubID         int64
 	webhookNextDelivID       int64
@@ -5603,6 +5605,43 @@ func (f *fakeDir) BumpSettingsEpoch(reason, updatedBy string) (directory.Setting
 	f.settingsEpoch.UpdatedBy = updatedBy
 	f.settingsEpoch.UpdatedAt = time.Now().Unix()
 	return f.settingsEpoch, nil
+}
+
+func (f *fakeDir) CreateBenchRun(r directory.BenchRun) (int64, error) {
+	f.benchNextID++
+	r.ID = f.benchNextID
+	f.benchRuns = append(f.benchRuns, r)
+	return r.ID, nil
+}
+
+func (f *fakeDir) GetBenchRun(id int64) (directory.BenchRun, bool, error) {
+	for i := range f.benchRuns {
+		if f.benchRuns[i].ID == id {
+			return f.benchRuns[i], true, nil
+		}
+	}
+	return directory.BenchRun{}, false, nil
+}
+
+func (f *fakeDir) ListBenchRuns(limit int) ([]directory.BenchRun, error) {
+	out := make([]directory.BenchRun, 0, len(f.benchRuns))
+	for i := len(f.benchRuns) - 1; i >= 0; i-- {
+		out = append(out, f.benchRuns[i])
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeDir) DeleteBenchRun(id int64) (bool, error) {
+	for i := range f.benchRuns {
+		if f.benchRuns[i].ID == id {
+			f.benchRuns = append(f.benchRuns[:i], f.benchRuns[i+1:]...)
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (f *fakeDir) ListSecurityTxtOverrides() ([]directory.SecurityTxtPolicy, error) {

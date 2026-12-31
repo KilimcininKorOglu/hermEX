@@ -273,6 +273,7 @@ func withMailboxExclusive(dir string, fn func() error) (err error) {
 	defer closeInto(f, &err)
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		if errors.Is(err, syscall.EWOULDBLOCK) {
+			recordFlockContention(0, true)
 			return fmt.Errorf("%w: %s", ErrMailboxBusy, dir)
 		}
 		return err

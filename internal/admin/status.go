@@ -273,6 +273,7 @@ func (s *Server) handleUIStatus(w http.ResponseWriter, r *http.Request) {
 	data["Nav"], data["CSRF"] = "status", csrfCookieValue(r)
 	s.addHealthTargets(data)
 	s.addReloadStatusData(r, data)
+	s.addBenchStatusData(data)
 	s.render(w, r, "status.html", data)
 }
 

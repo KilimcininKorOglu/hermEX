@@ -44,23 +44,28 @@ func lockFileMode(dir string, how int, reportBusy bool) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	deadline := time.Now().Add(openTimeout)
+	start := time.Now()
+	deadline := start.Add(openTimeout)
 	for {
 		err = syscall.Flock(int(f.Fd()), how)
 		if err == nil {
 			return f, nil
 		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) || time.Now().After(deadline) {
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			timedOut := time.Now().After(deadline)
+			recordFlockContention(20*time.Millisecond, timedOut)
+			if !timedOut {
+				time.Sleep(20 * time.Millisecond)
+				continue
+			}
 			cerr := f.Close()
-			if reportBusy && errors.Is(err, syscall.EWOULDBLOCK) {
+			if reportBusy {
 				return nil, errors.Join(fmt.Errorf("%w: %s", ErrMailboxBusy, dir), cerr)
 			}
-			if errors.Is(err, syscall.EWOULDBLOCK) {
-				return nil, errors.Join(fmt.Errorf("objectstore: %s is being maintained: %w", dir, err), cerr)
-			}
-			return nil, errors.Join(err, cerr)
+			return nil, errors.Join(fmt.Errorf("objectstore: %s is being maintained: %w", dir, err), cerr)
 		}
-		time.Sleep(20 * time.Millisecond)
+		cerr := f.Close()
+		return nil, errors.Join(err, cerr)
 	}
 }
 
@@ -85,6 +90,7 @@ func (s *Store) withExclusiveLock(fn func() error) (err error) {
 	fd := int(s.lock.Fd())
 	if err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		if errors.Is(err, syscall.EWOULDBLOCK) {
+			recordFlockContention(0, true)
 			return fmt.Errorf("%w: %s", ErrMailboxBusy, s.dir)
 		}
 		return err

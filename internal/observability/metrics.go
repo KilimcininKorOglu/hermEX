@@ -15,6 +15,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	dto "github.com/prometheus/client_model/go"
+
+	"hermex/internal/objectstore"
 )
 
 var (
@@ -325,7 +327,63 @@ func newMetricSet(r *prometheus.Registry) *metricSet {
 		}),
 	}
 	registerMetricSet(r, ms)
+	r.MustRegister(newSQLiteLockCollector())
 	return ms
+}
+
+type sqliteLockCollector struct {
+	busyDesc       *prometheus.Desc
+	contentionDesc *prometheus.Desc
+	waitSecDesc    *prometheus.Desc
+	flockBusyDesc  *prometheus.Desc
+	flockContDesc  *prometheus.Desc
+}
+
+func newSQLiteLockCollector() *sqliteLockCollector {
+	return &sqliteLockCollector{
+		busyDesc: prometheus.NewDesc(
+			"hermex_sqlite_busy_total",
+			"Total SQLite SQLITE_BUSY or SQLITE_LOCKED errors observed in objectstore.",
+			nil, nil,
+		),
+		contentionDesc: prometheus.NewDesc(
+			"hermex_sqlite_contention_total",
+			"Total SQLite transactions waiting >=10ms or failing with busy/locked.",
+			nil, nil,
+		),
+		waitSecDesc: prometheus.NewDesc(
+			"hermex_sqlite_lock_wait_seconds_total",
+			"Cumulative seconds spent waiting on contended SQLite transactions or mailbox flocks.",
+			nil, nil,
+		),
+		flockBusyDesc: prometheus.NewDesc(
+			"hermex_sqlite_flock_busy_total",
+			"Total mailbox advisory flock acquisitions that timed out or failed busy.",
+			nil, nil,
+		),
+		flockContDesc: prometheus.NewDesc(
+			"hermex_sqlite_flock_contention_total",
+			"Total mailbox advisory flock EWOULDBLOCK contention events.",
+			nil, nil,
+		),
+	}
+}
+
+func (c *sqliteLockCollector) Describe(ch chan<- *prometheus.Desc) {
+	ch <- c.busyDesc
+	ch <- c.contentionDesc
+	ch <- c.waitSecDesc
+	ch <- c.flockBusyDesc
+	ch <- c.flockContDesc
+}
+
+func (c *sqliteLockCollector) Collect(ch chan<- prometheus.Metric) {
+	st := objectstore.LockMetrics()
+	ch <- prometheus.MustNewConstMetric(c.busyDesc, prometheus.CounterValue, float64(st.SQLiteBusyTotal))
+	ch <- prometheus.MustNewConstMetric(c.contentionDesc, prometheus.CounterValue, float64(st.SQLiteContentionTotal))
+	ch <- prometheus.MustNewConstMetric(c.waitSecDesc, prometheus.CounterValue, float64(st.SQLiteLockWaitNanos)/1e9)
+	ch <- prometheus.MustNewConstMetric(c.flockBusyDesc, prometheus.CounterValue, float64(st.FlockBusyTotal))
+	ch <- prometheus.MustNewConstMetric(c.flockContDesc, prometheus.CounterValue, float64(st.FlockContentionTotal))
 }
 
 func registerMetricSet(r *prometheus.Registry, ms *metricSet) {

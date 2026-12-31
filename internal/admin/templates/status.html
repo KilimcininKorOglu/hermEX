@@ -30,6 +30,10 @@
 {{template "card-head" (dict "Icon" "refresh-cw" "Title" "status.reloadTitle" "Desc" "status.reloadDesc")}}
 {{template "status-reload" .}}
 </section>
+<section class="card">
+{{template "card-head" (dict "Icon" "activity" "Title" "status.benchTitle" "Desc" "status.benchDesc")}}
+{{template "status-bench" .}}
+</section>
 </div>
 </main>
 </div>
@@ -142,4 +146,47 @@
 <button type="submit">{{t "status.reloadBump"}}</button>
 </form>
 </div>
+</div>{{end}}
+
+{{define "status-bench"}}<div id="status-bench">
+{{if .BenchErr}}<p class="error">{{.BenchErr}}</p>{{else if .BenchOK}}<p class="ok">{{t .BenchOK}}</p>{{end}}
+<form class="form-grid" hx-post="/admin/ui/status/bench" hx-target="#status-bench" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "status.benchProfile"}} <select name="profile"><option value="smoke">smoke</option><option value="small">small</option><option value="custom">custom</option></select></label>
+<label>{{t "status.benchProtocols"}} <input type="text" name="protocols" maxlength="128" placeholder="smtp,imap,jmap,eas,ews,webmail"></label>
+<label>{{t "status.benchWorkers"}} <input type="number" name="workers" min="1" max="16" value="2"></label>
+<label>{{t "status.benchDuration"}} <input type="number" name="duration_sec" min="1" max="60" value="5"></label>
+<label>{{t "status.benchHTTPURL"}} <input type="url" name="http_url" maxlength="256" placeholder="http://127.0.0.1:8149"></label>
+<label>{{t "status.benchSMTPAddr"}} <input type="text" name="smtp_addr" maxlength="128" placeholder="127.0.0.1:8140"></label>
+<label>{{t "status.benchIMAPAddr"}} <input type="text" name="imap_addr" maxlength="128" placeholder="127.0.0.1:8143"></label>
+<label>{{t "status.benchUser"}} <input type="text" name="user" maxlength="254"></label>
+<label>{{t "status.benchPassword"}} <input type="password" name="password" autocomplete="off"></label>
+<label class="check"><input type="checkbox" name="insecure" value="1"> {{t "status.benchInsecure"}}</label>
+<label class="check"><input type="checkbox" name="confirm_target" value="1"> {{t "status.benchConfirmTarget"}}</label>
+<button type="submit"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "activity"}}"/></svg>{{t "status.benchRun"}}</button>
+</form>
+{{if .BenchReport}}
+<p class="hint">{{t "status.benchSummary" .BenchReport.RunID .BenchReport.Verdict.Status .BenchReport.TotalRPS .BenchReport.TotalErrors .BenchReport.TotalRequests}}</p>
+<table class="grid">
+<thead><tr><th>{{t "status.benchColProtocol"}}</th><th>{{t "status.benchColReqs"}}</th><th>{{t "status.benchColRPS"}}</th><th>{{t "status.benchColP50"}}</th><th>{{t "status.benchColP95"}}</th><th>{{t "status.benchColErr"}}</th></tr></thead>
+<tbody>
+{{range .BenchReport.Results}}<tr>
+<td><code>{{.Protocol}}</code></td><td>{{.Requests}}</td><td>{{.RPS}}</td><td>{{.P50MS}}</td><td>{{.P95MS}}</td><td>{{.ErrorRatePct}}%</td>
+</tr>{{end}}
+</tbody>
+</table>
+{{end}}
+{{if .BenchRuns}}
+<table class="grid">
+<thead><tr><th>{{t "status.benchColRun"}}</th><th>{{t "status.benchProfile"}}</th><th>{{t "status.colStatus"}}</th><th>{{t "status.benchWorkers"}}</th><th>{{t "status.benchDuration"}}</th><th></th></tr></thead>
+<tbody>
+{{range .BenchRuns}}<tr>
+<td><code>{{.RunID}}</code></td><td>{{.Profile}}</td>
+<td>{{if eq .Verdict "ok"}}<span class="status status-ok">{{.Verdict}}</span>{{else if eq .Verdict "warn"}}<span class="status status-warn">{{.Verdict}}</span>{{else}}<span class="status status-off">{{or .Verdict .Status}}</span>{{end}}</td>
+<td>{{.Workers}}</td><td>{{.DurationMS}} ms</td>
+<td class="actions"><form hx-post="/admin/ui/status/bench/runs/{{.ID}}/delete" hx-target="#status-bench" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'><button type="submit" class="danger">{{t "status.benchDelete"}}</button></form></td>
+</tr>{{end}}
+</tbody>
+</table>
+{{end}}
 </div>{{end}}

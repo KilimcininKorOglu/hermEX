@@ -199,6 +199,7 @@ func (s *Store) SetDefaultZone(loc *time.Location) { s.defaultZone = loc }
 // failures and must not be passed here. The mailbox directory identifies which
 // store failed; no message content is logged.
 func (s *Store) logStoreError(op string, err error) {
+	recordSQLiteIfBusy(err)
 	s.logger.Emit(logging.Event{
 		Level:     logging.LevelError,
 		Subsystem: logging.Store,
@@ -341,17 +342,8 @@ func openKind(dir string, seedBuiltins bool, kind storeKind) (*Store, error) {
 // openDatabases opens both databases and brings their schemas current. It runs
 // under the mailbox's initialization lock and owns lock from here on.
 func openDatabases(dir string, lock *os.File, seedBuiltins bool, kind storeKind) (st *Store, err error) {
-	objdb, err := sql.Open("sqlite", dsn(filepath.Join(dir, "objects.sqlite3")))
-	if err != nil {
-		closeInto(lock, &err)
-		return nil, err
-	}
-	idxdb, err := sql.Open("sqlite", dsn(filepath.Join(dir, "imapindex.sqlite3")))
-	if err != nil {
-		closeInto(objdb, &err)
-		closeInto(lock, &err)
-		return nil, err
-	}
+	objdb := openMetricsDB(dsn(filepath.Join(dir, "objects.sqlite3")))
+	idxdb := openMetricsDB(dsn(filepath.Join(dir, "imapindex.sqlite3")))
 	s := &Store{dir: dir, objdb: objdb, idxdb: idxdb, lock: lock, seedBuiltins: seedBuiltins, kind: kind, logger: defaultLogger.Load()}
 	if err := s.ensureSchema(); err != nil {
 		closeInto(s, &err)

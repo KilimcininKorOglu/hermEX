@@ -82,6 +82,7 @@ func (s *Server) mcpServerForRequest(r *http.Request) *mcp.Server {
 	s.registerSQLiteMaintenanceMCPTools(srv, sess)
 	s.registerSecurityTxtMCPTools(srv, sess)
 	s.registerConfigReloadMCPTools(srv, sess)
+	s.registerBenchMCPTools(srv, sess)
 	return srv
 }
 

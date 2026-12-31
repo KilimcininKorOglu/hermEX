@@ -2052,7 +2052,37 @@ func (e *contractEnv) runOpsToolContracts() {
 	e.callOK("backup_db", map[string]any{"include_logs": false})
 	e.callOK("run_doctor", map[string]any{"skip_dns": true, "skip_ntp": true})
 	callMustFail(e.t, e.sess, "run_doctor", map[string]any{"timeout": 999})
+	e.callOK("list_bench_runs", map[string]any{})
+	callMustFail(e.t, e.sess, "run_bench", map[string]any{"workers": 99, "protocols": []string{"jmap"}, "http_url": "http://127.0.0.1:1", "user": "a", "password": "b"})
+	e.assertBenchMCPContracts()
 	e.assertAllOperatorHooksHit()
+}
+
+func (e *contractEnv) assertBenchMCPContracts() {
+	e.t.Helper()
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/jmap/session" {
+			writeMust(e.t, w, `{"primaryAccounts":{"urn:ietf:params:jmap:mail":"a1"}}`)
+			return
+		}
+		writeMust(e.t, w, `{"methodResponses":[]}`)
+	}))
+	defer mock.Close()
+	raw := e.callOK("run_bench", map[string]any{
+		"profile": "custom", "protocols": []string{"jmap"}, "workers": 1, "duration_sec": 1,
+		"http_url": mock.URL, "user": "alice@contract.test", "password": "mcp-bench-secret",
+	})
+	if strings.Contains(raw, "mcp-bench-secret") {
+		e.t.Fatalf("run_bench leaked password")
+	}
+	var resp struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(raw), &resp); err != nil || resp.ID <= 0 {
+		e.t.Fatalf("decode run_bench resp: %v body=%s", err, raw)
+	}
+	e.callOK("show_bench_run", map[string]any{"id": resp.ID})
+	e.callOK("delete_bench_run", map[string]any{"id": resp.ID})
 }
 
 func (e *contractEnv) runAuditToolContracts() {
