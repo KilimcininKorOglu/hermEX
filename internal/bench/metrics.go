@@ -6,7 +6,6 @@ import (
 	"crypto/tls"
 	"database/sql"
 	"errors"
-	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -122,39 +121,57 @@ func clipErr(msg string) string {
 	return s
 }
 
-var statusKeys = []string{
-	"Innodb_data_reads",
-	"Innodb_data_writes",
-	"Innodb_data_fsyncs",
-	"Innodb_rows_read",
-	"Innodb_rows_inserted",
-	"Innodb_rows_updated",
-	"Innodb_rows_deleted",
-	"Innodb_row_lock_waits",
-	"Innodb_row_lock_time",
-	"Questions",
-	"Slow_queries",
-	"Threads_running",
+var statusKeySet = map[string]bool{
+	"Innodb_data_reads":     true,
+	"Innodb_data_writes":    true,
+	"Innodb_data_fsyncs":    true,
+	"Innodb_rows_read":      true,
+	"Innodb_rows_inserted":  true,
+	"Innodb_rows_updated":   true,
+	"Innodb_rows_deleted":   true,
+	"Innodb_row_lock_waits": true,
+	"Innodb_row_lock_time":  true,
+	"Questions":             true,
+	"Slow_queries":          true,
+	"Threads_running":       true,
 }
 
-func sampleMariaDBStatus(ctx context.Context, db *sql.DB) (map[string]int64, error) {
+func sampleMariaDBStatus(ctx context.Context, db *sql.DB) (out map[string]int64, err error) {
 	if db == nil {
 		return nil, errors.New("database handle unavailable")
 	}
 	qctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	out := make(map[string]int64, len(statusKeys))
-	for _, key := range statusKeys {
-		var name string
-		var raw string
-		if err := db.QueryRowContext(qctx, `SHOW GLOBAL STATUS LIKE ?`, key).Scan(&name, &raw); err != nil {
-			return nil, err
+	rows, err := db.QueryContext(qctx, `SHOW GLOBAL STATUS`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if cErr := rows.Close(); cErr != nil && err == nil {
+			err = cErr
 		}
-		v, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil {
-			return nil, fmt.Errorf("parse status %s=%q: %w", key, raw, err)
+	}()
+	return scanMariaDBStatusRows(rows)
+}
+
+func scanMariaDBStatusRows(rows *sql.Rows) (map[string]int64, error) {
+	out := make(map[string]int64, len(statusKeySet))
+	for rows.Next() {
+		var name, raw string
+		if sErr := rows.Scan(&name, &raw); sErr != nil {
+			return nil, sErr
 		}
-		out[key] = v
+		if !statusKeySet[name] {
+			continue
+		}
+		v, pErr := strconv.ParseInt(raw, 10, 64)
+		if pErr != nil {
+			continue
+		}
+		out[name] = v
+	}
+	if rErr := rows.Err(); rErr != nil {
+		return nil, rErr
 	}
 	return out, nil
 }

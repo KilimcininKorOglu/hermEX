@@ -112,6 +112,12 @@ def main() -> int:
     if rep.get("total_requests", 0) <= 0:
         print(f"FAIL: zero benchmark requests: {body[:400]}", file=sys.stderr)
         return 1
+    if rep.get("total_errors", 0) != 0:
+        print(f"FAIL: unexpected benchmark errors: {body[:600]}", file=sys.stderr)
+        return 1
+    if not rep.get("mariadb", {}).get("available", False):
+        print(f"FAIL: mariadb metrics unavailable: {rep.get('mariadb')}", file=sys.stderr)
+        return 1
 
     st, list_body = req_raw(opener, "GET", f"{admin_url}/admin/bench/runs?limit=5")
     if st != 200 or str(rep["run_id"]) not in list_body or args.password in list_body:

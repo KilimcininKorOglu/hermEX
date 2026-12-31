@@ -3,15 +3,21 @@ package bench
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
+
+	_ "github.com/go-sql-driver/mysql"
+
+	"hermex/internal/wbxml"
 )
 
 func TestValidateConfigRejectsHostileInputs(t *testing.T) {
@@ -226,6 +232,23 @@ func writeIgnore(c net.Conn, s string) {
 	}
 }
 
+func handleMockEAS(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("Cmd") == "Provision" {
+		resp := wbxml.Marshal(wbxml.Elem(wbxml.PVProvision, wbxml.Elem(wbxml.PVPolicies, wbxml.Elem(wbxml.PVPolicy, wbxml.Str(wbxml.PVPolicyKey, "pk-1")))))
+		if _, err := w.Write(resp); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
+		return
+	}
+	if r.Header.Get("X-MS-PolicyKey") == "" {
+		w.WriteHeader(449)
+		return
+	}
+	if _, err := w.Write([]byte{0x03, 0x01, 0x6a, 0x00}); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+	}
+}
+
 func newMockHTTPServer() *httptest.Server {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/jmap/session", func(w http.ResponseWriter, _ *http.Request) {
@@ -240,11 +263,7 @@ func newMockHTTPServer() *httptest.Server {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 		}
 	})
-	mux.HandleFunc("/Microsoft-Server-ActiveSync", func(w http.ResponseWriter, _ *http.Request) {
-		if _, err := w.Write([]byte{0x03, 0x01, 0x6a, 0x00}); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-		}
-	})
+	mux.HandleFunc("/Microsoft-Server-ActiveSync", handleMockEAS)
 	mux.HandleFunc("/ews/exchange.asmx", func(w http.ResponseWriter, _ *http.Request) {
 		if _, err := w.Write([]byte(`<ResponseCode>NoError</ResponseCode>`)); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -312,5 +331,31 @@ func TestRunAllSixProtocolsAndLocalSQLiteProbe(t *testing.T) {
 	txt := FormatText(rep)
 	if !strings.Contains(txt, "PROTOCOL") || strings.Contains(txt, "pw") {
 		t.Fatalf("unexpected formatted text:\n%s", txt)
+	}
+}
+
+func TestSampleMariaDBStatusLive(t *testing.T) {
+	dsn := os.Getenv("HERMEX_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("HERMEX_TEST_MYSQL_DSN unset")
+	}
+	db, err := sql.Open("mysql", dsn)
+	if err != nil {
+		t.Fatalf("open mysql: %v", err)
+	}
+	defer func() {
+		if cErr := db.Close(); cErr != nil {
+			t.Errorf("close mysql: %v", cErr)
+		}
+	}()
+	st, err := sampleMariaDBStatus(context.Background(), db)
+	if err != nil {
+		t.Fatalf("sampleMariaDBStatus: %v", err)
+	}
+	if _, ok := st["Innodb_data_reads"]; !ok {
+		t.Fatalf("missing Innodb_data_reads in %+v", st)
+	}
+	if _, ok := st["Questions"]; !ok {
+		t.Fatalf("missing Questions in %+v", st)
 	}
 }

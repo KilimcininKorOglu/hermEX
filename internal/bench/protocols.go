@@ -348,8 +348,11 @@ func (w *imapWorker) step(ctx context.Context) opResult {
 func (w *imapWorker) imapGreetAndTLS(ctx context.Context, conn net.Conn, br *bufio.Reader, isTLS bool, wb *int64) (net.Conn, *bufio.Reader, int64, error) {
 	greet, gErr := br.ReadString('\n')
 	rb := int64(len(greet))
-	if gErr != nil || !strings.HasPrefix(greet, "* OK") {
-		return conn, br, rb, fmt.Errorf("imap greeting failed: %v", gErr)
+	if gErr != nil {
+		return conn, br, rb, fmt.Errorf("imap greeting failed: %w", gErr)
+	}
+	if !strings.HasPrefix(greet, "* OK") {
+		return conn, br, rb, fmt.Errorf("imap greeting rejected: %s", strings.TrimSpace(greet))
 	}
 	if !isTLS && strings.Contains(strings.ToUpper(greet), "STARTTLS") {
 		return w.upgradeIMAPSTARTTLS(ctx, conn, br, rb, wb)
@@ -503,9 +506,10 @@ func (w *jmapWorker) loadSession(ctx context.Context) (string, int64, error) {
 }
 
 type easWorker struct {
-	cfg      Config
-	client   *http.Client
-	workerID int
+	cfg       Config
+	client    *http.Client
+	workerID  int
+	policyKey string
 }
 
 func (w *easWorker) close() {
@@ -513,9 +517,35 @@ func (w *easWorker) close() {
 }
 
 func (w *easWorker) step(ctx context.Context) opResult {
+	st, rb, wb, err := w.postEASFolderSync(ctx)
+	if err == nil && st == 449 {
+		pr, pw, pErr := w.provisionPolicyKey(ctx)
+		rb += pr
+		wb += pw
+		if pErr != nil {
+			return opResult{bytesRead: rb, bytesWritten: wb, err: pErr}
+		}
+		st2, rb2, wb2, err2 := w.postEASFolderSync(ctx)
+		st = st2
+		rb += rb2
+		wb += wb2
+		err = err2
+	}
+	if err != nil || st != http.StatusOK {
+		return opResult{bytesRead: rb, bytesWritten: wb, err: httpErr("eas FolderSync", st, err)}
+	}
+	return opResult{bytesRead: rb, bytesWritten: wb}
+}
+
+func (w *easWorker) postEASFolderSync(ctx context.Context) (int, int64, int64, error) {
 	body := wbxml.Marshal(wbxml.Elem(wbxml.FHFolderSync, wbxml.Str(wbxml.FHSyncKey, "0")))
+	st, respBody, err := w.postEASCommand(ctx, "FolderSync", body)
+	return st, int64(len(respBody)), int64(len(body)), err
+}
+
+func (w *easWorker) postEASCommand(ctx context.Context, cmd string, body []byte) (int, []byte, error) {
 	q := url.Values{
-		"Cmd":        {"FolderSync"},
+		"Cmd":        {cmd},
 		"User":       {w.cfg.User},
 		"DeviceId":   {fmt.Sprintf("hermexbench%d", w.workerID)},
 		"DeviceType": {"Bench"},
@@ -523,16 +553,72 @@ func (w *easWorker) step(ctx context.Context) opResult {
 	endpoint := strings.TrimRight(w.cfg.HTTPURL, "/") + "/Microsoft-Server-ActiveSync?" + q.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return opResult{bytesWritten: int64(len(body)), err: err}
+		return 0, nil, err
 	}
 	req.SetBasicAuth(w.cfg.User, w.cfg.Password)
 	req.Header.Set("Content-Type", "application/vnd.ms-sync.wbxml")
 	req.Header.Set("MS-ASProtocolVersion", "16.1")
-	st, respBody, err := doReadBody(w.client, req)
-	if err != nil || st != http.StatusOK {
-		return opResult{bytesRead: int64(len(respBody)), bytesWritten: int64(len(body)), err: httpErr("eas FolderSync", st, err)}
+	if w.policyKey != "" {
+		req.Header.Set("X-MS-PolicyKey", w.policyKey)
 	}
-	return opResult{bytesRead: int64(len(respBody)), bytesWritten: int64(len(body))}
+	return doReadBody(w.client, req)
+}
+
+func (w *easWorker) provisionPolicyKey(ctx context.Context) (int64, int64, error) {
+	phase1 := wbxml.Marshal(wbxml.Elem(
+		wbxml.PVProvision,
+		wbxml.Elem(wbxml.PVPolicies, wbxml.Elem(wbxml.PVPolicy, wbxml.Str(wbxml.PVPolicyType, "MS-EAS-Provisioning-WBXML"))),
+	))
+	st, body, err := w.postEASCommand(ctx, "Provision", phase1)
+	rb, wb := int64(len(body)), int64(len(phase1))
+	if err != nil || st != http.StatusOK {
+		return rb, wb, httpErr("eas Provision phase1", st, err)
+	}
+	tempKey, err := extractEASPolicyKey(body)
+	if err != nil {
+		return rb, wb, err
+	}
+	phase2 := wbxml.Marshal(wbxml.Elem(
+		wbxml.PVProvision,
+		wbxml.Elem(wbxml.PVPolicies, wbxml.Elem(
+			wbxml.PVPolicy,
+			wbxml.Str(wbxml.PVPolicyType, "MS-EAS-Provisioning-WBXML"),
+			wbxml.Str(wbxml.PVPolicyKey, tempKey),
+			wbxml.Str(wbxml.PVStatus, "1"),
+		)),
+	))
+	st2, body2, err2 := w.postEASCommand(ctx, "Provision", phase2)
+	rb += int64(len(body2))
+	wb += int64(len(phase2))
+	if err2 != nil || st2 != http.StatusOK {
+		return rb, wb, httpErr("eas Provision phase2", st2, err2)
+	}
+	finalKey, err := extractEASPolicyKey(body2)
+	if err != nil {
+		return rb, wb, err
+	}
+	w.policyKey = finalKey
+	return rb, wb, nil
+}
+
+func extractEASPolicyKey(raw []byte) (string, error) {
+	root, err := wbxml.Unmarshal(raw)
+	if err != nil {
+		return "", fmt.Errorf("eas Provision decode: %w", err)
+	}
+	pols := root.Child(wbxml.PVPolicies)
+	if pols == nil {
+		return "", errors.New("eas Provision missing Policies")
+	}
+	pol := pols.Child(wbxml.PVPolicy)
+	if pol == nil {
+		return "", errors.New("eas Provision missing Policy")
+	}
+	key := pol.ChildText(wbxml.PVPolicyKey)
+	if key == "" {
+		return "", errors.New("eas Provision missing PolicyKey")
+	}
+	return key, nil
 }
 
 type ewsWorker struct {
