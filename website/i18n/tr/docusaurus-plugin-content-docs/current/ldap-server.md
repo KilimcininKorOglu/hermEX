@@ -47,3 +47,8 @@ Bir domain'de `ldap_srv_enabled` etkin olduğunda `PrescribeDomainDNS`, `check-d
 - `ldap_addr`: LDAPv3 + StartTLS TCP dinleme adresi (varsayılan `:389`).
 - `ldaps_addr`: Implicit-TLS LDAPS için isteğe bağlı TCP dinleme adresi (örneğin `:636`).
 - `health_addrs.ldap`: Bare-metal kurulumlarda sağlık `endpoint` adresi (varsayılan `127.0.0.1:8715`).
+
+## Firewall (`install.sh`)
+
+- `install.sh`, hem `install` hem `update` sırasında `firewalld` ve `ufw` üzerinde TCP `389` ve `636` portlarını varsayılan olarak kapalı bırakır.
+- Harici istemcilere dizin erişimi açmak için `install.sh install` veya `install.sh update` komutuna `--open-ldap` parametresi ekleyin.

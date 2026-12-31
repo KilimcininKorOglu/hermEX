@@ -3,8 +3,8 @@
 #
 #   install.sh install --hostname mail.example.com [--version X.Y.Z | --from FILE]
 #              [--domain example.com] [--acme-email you@example.com --agree-tos [--mtasts]]
-#              [--admin-hostname admin.example.com]
-#   install.sh update  [--version X.Y.Z | --from FILE] [--include-logs] [--drain] [--drain-timeout SEC]
+#              [--admin-hostname admin.example.com] [--open-ldap]
+#   install.sh update  [--version X.Y.Z | --from FILE] [--include-logs] [--drain] [--drain-timeout SEC] [--open-ldap]
 #   install.sh rollback [--restore-db]
 #
 # Use hermex-admin directly for day-to-day CLI operations (status, backup-db,
@@ -67,7 +67,7 @@ readonly DAEMONS=(
 )
 
 OS_FAMILY="" OS_ID="" OS_CODENAME="" ARCH="" WORK=""
-ARG_HOSTNAME="" ARG_VERSION="" ARG_FROM="" ARG_DOMAIN="" ARG_ACME_EMAIL="" ARG_AGREE_TOS="" ARG_MTASTS="" ARG_ADMIN_HOST="" ARG_INCLUDE_LOGS="" ARG_RESTORE_DB="" ARG_DRAIN="" ARG_DRAIN_TIMEOUT="300"
+ARG_HOSTNAME="" ARG_VERSION="" ARG_FROM="" ARG_DOMAIN="" ARG_ACME_EMAIL="" ARG_AGREE_TOS="" ARG_MTASTS="" ARG_ADMIN_HOST="" ARG_INCLUDE_LOGS="" ARG_RESTORE_DB="" ARG_DRAIN="" ARG_DRAIN_TIMEOUT="300" ARG_OPEN_LDAP=""
 MAIL_DOMAIN="" ADMIN_HOST=""
 
 log() { printf '==> %s\n' "$*"; }
@@ -132,6 +132,7 @@ parse_args() {
 		--restore-db) ARG_RESTORE_DB="yes" ;;
 		--drain) ARG_DRAIN="yes" ;;
 		--drain-timeout) ARG_DRAIN_TIMEOUT="${2:?--drain-timeout needs a value}" && shift ;;
+		--open-ldap) ARG_OPEN_LDAP="yes" ;;
 		*) die "unknown option: $1" ;;
 		esac
 		shift
@@ -558,9 +559,13 @@ ensure_ldap_firewall_ports() {
 		firewall-cmd -q --permanent --add-port=389/tcp
 		firewall-cmd -q --permanent --add-port=636/tcp
 		firewall-cmd -q --reload
+		log "firewalld: opened 389/tcp and 636/tcp"
 	elif command -v ufw >/dev/null && ufw status | grep -q '^Status: active'; then
 		ufw allow 389/tcp >/dev/null
 		ufw allow 636/tcp >/dev/null
+		log "ufw: opened 389/tcp and 636/tcp"
+	else
+		log "no active firewalld or ufw; open TCP 389 and 636 on your firewall"
 	fi
 }
 
@@ -625,6 +630,9 @@ cmd_install() {
 	wait_healthy
 	register_health_targets
 	open_firewall
+	if [[ "$ARG_OPEN_LDAP" == "yes" ]]; then
+		ensure_ldap_firewall_ports
+	fi
 	log "hermEX $version is running"
 	setup_mail "$host"
 	print_next_steps
@@ -846,7 +854,9 @@ if changed:
 	write_units
 	ensure_sieve_firewall_port
 	ensure_http3_firewall_port
-	ensure_ldap_firewall_ports
+	if [[ "$ARG_OPEN_LDAP" == "yes" ]]; then
+		ensure_ldap_firewall_ports
+	fi
 	# An install made before the journal was kept on disk gets it on its next update.
 	persistent_journal
 	if [[ "$ARG_DRAIN" == "yes" ]]; then

@@ -47,3 +47,8 @@ When `ldap_srv_enabled` is enabled on a domain, `PrescribeDomainDNS`, `check-dns
 - `ldap_addr`: TCP listen address for LDAPv3 + StartTLS (default `:389`).
 - `ldaps_addr`: Optional TCP listen address for implicit-TLS LDAPS (e.g. `:636`).
 - `health_addrs.ldap`: Health endpoint address on bare-metal deployments (default `127.0.0.1:8715`).
+
+## Firewall (`install.sh`)
+
+- `install.sh` leaves TCP `389` and `636` closed in `firewalld` and `ufw` by default during both `install` and `update`.
+- Pass `--open-ldap` to `install.sh install` or `install.sh update` to open TCP `389` and `636` when exposing the directory to external clients.
