@@ -148,9 +148,17 @@ func mustCreateAndVerifyIPDefBan(t *testing.T, srv *Server, cookie, csrf string)
 	if st, body := ipDefReq(t, srv, http.MethodPost, "/admin/ip-defense/bans", cookie, csrf, map[string]any{"target": "127.0.0.1"}); st != http.StatusBadRequest {
 		t.Fatalf("loopback ban = %d, want 400: %s", st, body)
 	}
-	st, body := ipDefReq(t, srv, http.MethodPost, "/admin/ip-defense/bans", cookie, csrf, map[string]any{"target": "203.0.113.0/24", "ttl_seconds": 300, "reason": "test"})
+	banRec := ipDefReqRec(t, srv, http.MethodPost, "/admin/ip-defense/bans", cookie, csrf, map[string]any{"target": "203.0.113.0/24", "ttl_seconds": 300, "reason": "test"})
+	st, body := banRec.Code, banRec.Body.String()
 	if st != http.StatusCreated {
 		t.Fatalf("POST ban = %d: %s", st, body)
+	}
+	banResp := banRec.Result()
+	if err := banResp.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if ct := banResp.Header.Get("Content-Type"); ct != "application/json" {
+		t.Errorf("POST ban Content-Type = %q, want application/json", ct)
 	}
 	var ban directory.IPDefenseBan
 	if err := json.Unmarshal([]byte(body), &ban); err != nil || ban.ID <= 0 {
@@ -165,9 +173,17 @@ func mustCreateAndVerifyIPDefBan(t *testing.T, srv *Server, cookie, csrf string)
 
 func mustCreateAndVerifyIPDefAllow(t *testing.T, srv *Server, cookie, csrf string) int64 {
 	t.Helper()
-	st, body := ipDefReq(t, srv, http.MethodPost, "/admin/ip-defense/allowlist", cookie, csrf, map[string]any{"target": "203.0.113.77", "note": "override"})
+	allowRec := ipDefReqRec(t, srv, http.MethodPost, "/admin/ip-defense/allowlist", cookie, csrf, map[string]any{"target": "203.0.113.77", "note": "override"})
+	st, body := allowRec.Code, allowRec.Body.String()
 	if st != http.StatusCreated {
 		t.Fatalf("POST allowlist = %d: %s", st, body)
+	}
+	allowResp := allowRec.Result()
+	if err := allowResp.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if ct := allowResp.Header.Get("Content-Type"); ct != "application/json" {
+		t.Errorf("POST allowlist Content-Type = %q, want application/json", ct)
 	}
 	var allow directory.IPDefenseAllowEntry
 	if err := json.Unmarshal([]byte(body), &allow); err != nil || allow.ID <= 0 {
@@ -181,6 +197,12 @@ func mustCreateAndVerifyIPDefAllow(t *testing.T, srv *Server, cookie, csrf strin
 }
 
 func ipDefReq(t *testing.T, srv *Server, method, path, cookie, csrf string, payload any) (int, string) {
+	t.Helper()
+	rec := ipDefReqRec(t, srv, method, path, cookie, csrf, payload)
+	return rec.Code, rec.Body.String()
+}
+
+func ipDefReqRec(t *testing.T, srv *Server, method, path, cookie, csrf string, payload any) *httptest.ResponseRecorder {
 	t.Helper()
 	var body io.Reader
 	if payload != nil {
@@ -203,5 +225,5 @@ func ipDefReq(t *testing.T, srv *Server, method, path, cookie, csrf string, payl
 	}
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
-	return rec.Code, rec.Body.String()
+	return rec
 }

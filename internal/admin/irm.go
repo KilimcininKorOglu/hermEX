@@ -133,8 +133,7 @@ func (s *Server) handleCreateIRMTemplate(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	s.auditIRMAction(r, "irm_template.create", "irm_template", strconv.FormatInt(id, 10), map[string]any{"name": created.Name})
-	w.WriteHeader(http.StatusCreated)
-	writeJSON(w, created)
+	writeJSONStatus(w, http.StatusCreated, created)
 }
 
 func (s *Server) handleUpdateIRMTemplate(w http.ResponseWriter, r *http.Request) {

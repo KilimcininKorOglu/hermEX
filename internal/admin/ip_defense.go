@@ -195,8 +195,7 @@ func (s *Server) handleCreateIPDefenseBan(w http.ResponseWriter, r *http.Request
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	w.WriteHeader(http.StatusCreated)
-	writeJSON(w, ban)
+	writeJSONStatus(w, http.StatusCreated, ban)
 }
 
 func (s *Server) createManualBan(r *http.Request, st IPDefenseStore, target string, ttl int64, permanent bool, reason string) (directory.IPDefenseBan, error) {
@@ -345,8 +344,7 @@ func (s *Server) handleCreateIPDefenseAllowEntry(w http.ResponseWriter, r *http.
 		Category: "security", Action: "ip_defense.allowlist_add", TargetType: "ip", Target: entry.Target,
 		DetailsJSON: encodeSanitizedDetails(map[string]any{"note": entry.Note}),
 	})
-	w.WriteHeader(http.StatusCreated)
-	writeJSON(w, entry)
+	writeJSONStatus(w, http.StatusCreated, entry)
 }
 
 func (s *Server) handleDeleteIPDefenseAllowEntry(w http.ResponseWriter, r *http.Request) {

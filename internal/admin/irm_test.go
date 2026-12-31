@@ -27,6 +27,9 @@ func TestAdminIRMRESTAndAuthorization(t *testing.T) {
 
 	cResp := authedPOST(t, ts, "/admin/irm-templates", session, csrf,
 		`{"name":"DoNotForward","description":"Internal","reply_allowed":true,"forward_allowed":false,"content_expiry_days":14,"enabled":true}`)
+	if ct := cResp.Header.Get("Content-Type"); ct != "application/json" {
+		t.Errorf("create IRM template Content-Type = %q, want application/json", ct)
+	}
 	cBody := wantBody(t, cResp, http.StatusCreated, "create IRM template")
 	var created directory.IRMTemplate
 	if err := json.Unmarshal([]byte(cBody), &created); err != nil {
