@@ -63,12 +63,11 @@ def req_json(
 
 
 def login_admin(opener: urllib.request.OpenerDirector, jar: CookieJar, admin_url: str, user: str, pw: str) -> str:
-    st, _ = req(opener, "GET", f"{admin_url}/admin/ui/login")
-    assert st == 200, f"login GET returned {st}"
-    csrf = cookie_val(jar, "hermex_csrf")
-    st, _ = req_json(opener, "POST", f"{admin_url}/admin/login", {"username": user, "password": pw}, csrf=csrf)
-    assert st == 200, f"login POST returned {st}"
-    return cookie_val(jar, "hermex_csrf")
+    st, body = req_json(opener, "POST", f"{admin_url}/admin/login", {"login": user, "password": pw})
+    assert st == 200, f"login POST returned {st}: {body}"
+    csrf = cookie_val(jar, "hermex_admin_csrf")
+    assert csrf, "missing hermex_admin_csrf cookie"
+    return csrf
 
 
 def verify_unauth_refused(admin_url: str) -> None:
