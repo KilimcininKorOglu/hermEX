@@ -84,6 +84,7 @@
 </section>
 {{end}}
 
+{{template "security-txt-panel" .}}
 <section class="card">
 {{template "card-head" (dict "Icon" "shield-alert" "Title" "secCenter.historyTitle" "Desc" "secCenter.historyDesc")}}
 {{if not .Events}}<p class="hint">{{t "secCenter.noEvents"}}</p>{{else}}
@@ -105,3 +106,76 @@
 {{end}}
 </section>
 </div>{{end}}
+
+{{define "security-txt-panel"}}
+<section class="card" id="security-txt-panel">
+{{template "card-head" (dict "Icon" "shield-check" "Title" "secTxt.title" "Desc" "secTxt.desc")}}
+{{template "notice" .SecTxtNotice}}
+<form class="form-grid" hx-get="/admin/ui/security-center/security-txt/panel" hx-target="#security-txt-panel" hx-swap="outerHTML">
+<label>{{t "secTxt.scope"}}
+<select name="domain_id" hx-get="/admin/ui/security-center/security-txt/panel" hx-target="#security-txt-panel" hx-swap="outerHTML" hx-include="this">
+<option value="0"{{if eq .SecTxtDomainID 0}} selected{{end}}>{{t "secTxt.scopeGlobal"}}</option>
+{{range .SecTxtDomains}}<option value="{{.ID}}"{{if eq $.SecTxtDomainID .ID}} selected{{end}}>{{.Name}}</option>{{end}}
+</select></label>
+</form>
+{{if .IsSysAdmin}}
+<form class="form-grid" hx-post="/admin/ui/security-center/security-txt" hx-target="#security-txt-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<input type="hidden" name="domain_id" value="{{.SecTxtDomainID}}">
+<div class="checks full">
+<label class="check"><input type="checkbox" name="enabled" value="1"{{if .SecTxtPolicy.Enabled}} checked{{end}}> {{t "secTxt.enabled"}}</label>
+<label class="check"><input type="checkbox" name="auto_canonical" value="1"{{if .SecTxtPolicy.AutoCanonical}} checked{{end}}> {{t "secTxt.autoCanonical"}}</label>
+<label class="check"><input type="checkbox" name="publish_encryption_url" value="1"{{if .SecTxtPolicy.PublishEncryptionURL}} checked{{end}}> {{t "secTxt.publishEncURL"}}</label>
+</div>
+<label>{{t "secTxt.signMode"}}
+<select name="sign_mode">
+<option value="unsigned"{{if eq .SecTxtPolicy.SignMode "unsigned"}} selected{{end}}>{{t "secTxt.modeUnsigned"}}</option>
+<option value="managed"{{if eq .SecTxtPolicy.SignMode "managed"}} selected{{end}}>{{t "secTxt.modeManaged"}}</option>
+<option value="presigned"{{if eq .SecTxtPolicy.SignMode "presigned"}} selected{{end}}>{{t "secTxt.modePresigned"}}</option>
+</select></label>
+<label>{{t "secTxt.expires"}} <input type="text" name="expires" value="{{.SecTxtExpires}}" placeholder="2027-06-30T23:59:59Z"></label>
+<label>{{t "secTxt.languages"}} <input type="text" name="preferred_languages" value="{{.SecTxtPolicy.PreferredLanguages}}" placeholder="en, tr"></label>
+<label class="full">{{t "secTxt.contacts"}} <textarea name="contacts" rows="2" placeholder="mailto:security@example.com">{{.SecTxtContacts}}</textarea></label>
+<label class="full">{{t "secTxt.canonicalURLs"}} <textarea name="canonical_urls" rows="2">{{.SecTxtCanonical}}</textarea></label>
+<label class="full">{{t "secTxt.encryptionURLs"}} <textarea name="encryption_urls" rows="2">{{.SecTxtEncryption}}</textarea></label>
+<label class="full">{{t "secTxt.policyURLs"}} <textarea name="policy_urls" rows="2">{{.SecTxtPolicyURLs}}</textarea></label>
+<label class="full">{{t "secTxt.acknowledgmentsURLs"}} <textarea name="acknowledgments_urls" rows="2">{{.SecTxtAcks}}</textarea></label>
+<label class="full">{{t "secTxt.hiringURLs"}} <textarea name="hiring_urls" rows="2">{{.SecTxtHiring}}</textarea></label>
+<label class="full">{{t "secTxt.comments"}} <textarea name="comments" rows="2">{{.SecTxtComments}}</textarea></label>
+<label class="full">{{t "secTxt.extFields"}} <textarea name="ext_fields" rows="2">{{.SecTxtExtFields}}</textarea></label>
+<label class="full">{{t "secTxt.presignedBody"}} <textarea name="presigned_body" rows="4">{{.SecTxtPolicy.PresignedBody}}</textarea></label>
+<label class="full">{{t "secTxt.publicKeyArmor"}} <textarea name="public_key_armor" rows="3">{{.SecTxtPolicy.PGPPublicKey}}</textarea></label>
+<div class="full">
+<button type="submit">{{t "secTxt.save"}}</button>
+{{if and (gt .SecTxtDomainID 0) .SecTxtConfigured}}<button type="button" class="secondary" hx-post="/admin/ui/security-center/security-txt/delete" hx-vals='{"domain_id":"{{.SecTxtDomainID}}"}' hx-target="#security-txt-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>{{t "secTxt.deleteOverride"}}</button>{{end}}
+</div>
+</form>
+<hr class="sep">
+<p class="hint">{{t "secTxt.keyStatus"}}: {{if .SecTxtPolicy.HasSigningKey}}<code>{{.SecTxtPolicy.PGPFingerprint}}</code> ({{.SecTxtPolicy.PGPAlgorithm}}){{else}}{{t "secTxt.keyNone"}}{{end}}</p>
+<div class="inline">
+<button type="button" class="secondary" hx-post="/admin/ui/security-center/security-txt/key/generate" hx-vals='{"domain_id":"{{.SecTxtDomainID}}","algorithm":"curve25519"}' hx-target="#security-txt-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>{{t "secTxt.genCurve"}}</button>
+<button type="button" class="secondary" hx-post="/admin/ui/security-center/security-txt/key/generate" hx-vals='{"domain_id":"{{.SecTxtDomainID}}","algorithm":"rsa4096"}' hx-target="#security-txt-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>{{t "secTxt.genRSA"}}</button>
+{{if .SecTxtPolicy.HasSigningKey}}<button type="button" class="secondary" hx-post="/admin/ui/security-center/security-txt/key/delete" hx-vals='{"domain_id":"{{.SecTxtDomainID}}"}' hx-target="#security-txt-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>{{t "secTxt.deleteKey"}}</button>{{end}}
+</div>
+<form class="form-grid" hx-post="/admin/ui/security-center/security-txt/key/import" hx-target="#security-txt-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<input type="hidden" name="domain_id" value="{{.SecTxtDomainID}}">
+<label class="full">{{t "secTxt.privateKeyArmor"}} <textarea name="private_key_armor" rows="3" autocomplete="off"></textarea></label>
+<label>{{t "secTxt.keyPassphrase"}} <input type="password" name="passphrase" autocomplete="new-password"></label>
+<label class="full">{{t "secTxt.publicKeyArmor"}} <textarea name="public_key_armor" rows="2"></textarea></label>
+<div class="full"><button type="submit" class="secondary">{{t "secTxt.importKey"}}</button></div>
+</form>
+{{end}}
+<hr class="sep">
+<p class="hint">{{t "secTxt.previewTitle"}}</p>
+<pre class="code-block"><code>{{.SecTxtPreview}}</code></pre>
+{{if .SecTxtOverrides}}
+<hr class="sep">
+<p class="hint">{{t "secTxt.overridesTitle"}}</p>
+<table class="grid">
+<thead><tr><th>Domain</th><th>{{t "secTxt.signMode"}}</th><th>{{t "secTxt.enabled"}}</th></tr></thead>
+<tbody>
+{{range .SecTxtOverrides}}<tr><td>{{.DomainName}}</td><td>{{.SignMode}}</td><td>{{if .Enabled}}on{{else}}off{{end}}</td></tr>{{end}}
+</tbody>
+</table>
+{{end}}
+</section>
+{{end}}

@@ -26,18 +26,8 @@ func (s *Server) securityCenterPageData(r *http.Request, cl claims, notice panel
 		}
 		data["Settings"] = cfg
 	}
-	if st, ok := s.geoipStore(); ok {
-		gCfg, gFound, gErr := st.GetGeoIPUpdateSettings()
-		if gErr == nil {
-			if !gFound {
-				gCfg = directory.DefaultGeoIPUpdateSettings()
-			}
-			data["GeoIPSettings"] = gCfg
-		}
-		if gList, lErr := st.ListGeoIPUpdateStatuses(); lErr == nil {
-			data["GeoIPStatuses"] = gList
-		}
-	}
+	s.attachGeoIPPanelData(data)
+	s.attachSecurityTxtPanelData(r, cl, data)
 	st, ok := s.secCenterStore()
 	if !ok {
 		return data
@@ -54,6 +44,31 @@ func (s *Server) securityCenterPageData(r *http.Request, cl claims, notice panel
 		data["Events"] = events
 	}
 	return data
+}
+
+func (s *Server) attachGeoIPPanelData(data map[string]any) {
+	st, ok := s.geoipStore()
+	if !ok {
+		return
+	}
+	gCfg, gFound, gErr := st.GetGeoIPUpdateSettings()
+	if gErr == nil {
+		if !gFound {
+			gCfg = directory.DefaultGeoIPUpdateSettings()
+		}
+		data["GeoIPSettings"] = gCfg
+	}
+	if gList, lErr := st.ListGeoIPUpdateStatuses(); lErr == nil {
+		data["GeoIPStatuses"] = gList
+	}
+}
+
+func (s *Server) attachSecurityTxtPanelData(r *http.Request, cl claims, data map[string]any) {
+	for k, v := range s.securityTxtPanelData(r, cl, 0, panelNotice{}) {
+		if k != "CSRF" && k != "IsSysAdmin" {
+			data[k] = v
+		}
+	}
 }
 
 func (s *Server) handleUISecurityCenter(w http.ResponseWriter, r *http.Request) {

@@ -80,6 +80,7 @@ func (s *Server) mcpServerForRequest(r *http.Request) *mcp.Server {
 	s.registerABPHABMCPTools(srv, sess)
 	s.registerOutlookSyncMCPTools(srv, sess)
 	s.registerSQLiteMaintenanceMCPTools(srv, sess)
+	s.registerSecurityTxtMCPTools(srv, sess)
 	return srv
 }
 

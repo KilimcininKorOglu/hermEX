@@ -75,6 +75,7 @@ func main() {
 	h = withMTASTS(cfg, dir, logger, h)
 	h = withAutoconfig(cfg.Hostname, dir, logger, h)
 	h = withMobileConfig(cfg.Hostname, cfg.TLSCert, cfg.TLSKey, dir, logger, h)
+	h = withSecurityTxt(cfg, dir, logger, h)
 	tlsSrc, maintain, err := gatewayTLS(cfg, dir, logger)
 	if err != nil {
 		log.Fatalf("hermex-gateway: tls: %v", err)

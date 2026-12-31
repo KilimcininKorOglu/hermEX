@@ -30,6 +30,7 @@ import (
 	"hermex/internal/objectstore"
 	"hermex/internal/oxcfg"
 	"hermex/internal/ruleconv"
+	"hermex/internal/securitytxt"
 )
 
 // fakeDir is a scripted Directory for the admin server tests.
@@ -463,6 +464,8 @@ type fakeDir struct {
 	sqliteMaintSettingsSet bool
 	sqliteMaintRuns        map[int64]directory.SQLiteMaintenanceRun
 	nextSQLiteMaintRunID   int64
+	securityTxtPolicies    map[int64]directory.SecurityTxtPolicy
+	securityTxtSecrets     map[int64]directory.SecurityTxtSigningSecrets
 	webauthnCreds          map[string][]directory.WebAuthnCredential
 	webauthnCleared        []string
 	workspaces             map[string]directory.TeamWorkspace
@@ -5573,6 +5576,122 @@ func (f *fakeDir) PruneSQLiteMaintenanceRuns(cutoffMs int64) (int64, error) {
 		}
 	}
 	return n, nil
+}
+
+func (f *fakeDir) GetSecurityTxtPolicy(domainID int64) (directory.SecurityTxtPolicy, bool, error) {
+	p, ok := f.securityTxtPolicies[domainID]
+	if !ok {
+		return directory.DefaultSecurityTxtPolicy(domainID), false, nil
+	}
+	return p, true, nil
+}
+
+func (f *fakeDir) ListSecurityTxtOverrides() ([]directory.SecurityTxtPolicy, error) {
+	out := []directory.SecurityTxtPolicy{}
+	for id, p := range f.securityTxtPolicies {
+		if id > 0 {
+			out = append(out, p)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].DomainID < out[j].DomainID })
+	return out, nil
+}
+
+func (f *fakeDir) SetSecurityTxtPolicy(p directory.SecurityTxtPolicy) error {
+	if f.securityTxtPolicies == nil {
+		f.securityTxtPolicies = map[int64]directory.SecurityTxtPolicy{}
+	}
+	existing := f.securityTxtPolicies[p.DomainID]
+	doc := p.ToDocument()
+	if doc.PublicKeyArmor == "" {
+		doc.PublicKeyArmor = existing.PGPPublicKey
+	}
+	norm, err := securitytxt.NormalizeAndValidate(doc, time.Now().UTC())
+	if err != nil {
+		return fmt.Errorf("%w: %v", directory.ErrInvalidSecurityTxtPolicy, err)
+	}
+	if norm.Enabled && norm.SignMode == securitytxt.SignModeManaged && !existing.HasSigningKey {
+		return fmt.Errorf("%w: signing key required", directory.ErrInvalidSecurityTxtPolicy)
+	}
+	saved := directory.SecurityTxtPolicy{
+		DomainID: p.DomainID, Enabled: norm.Enabled, SignMode: norm.SignMode,
+		Contacts: norm.Contacts, ExpiresAt: norm.ExpiresAt, AutoCanonical: norm.AutoCanonical,
+		CanonicalURLs: norm.CanonicalURLs, PublishEncryptionURL: norm.PublishEncryptionURL,
+		EncryptionURLs: norm.EncryptionURLs, AcknowledgmentsURLs: norm.AcknowledgmentsURLs,
+		HiringURLs: norm.HiringURLs, PolicyURLs: norm.PolicyURLs,
+		PreferredLanguages: norm.PreferredLanguages, Comments: norm.Comments, ExtFields: norm.ExtFields,
+		PresignedBody: norm.PresignedBody, PGPPublicKey: existing.PGPPublicKey,
+		PGPFingerprint: existing.PGPFingerprint, PGPKeyID: existing.PGPKeyID,
+		PGPAlgorithm: existing.PGPAlgorithm, PGPExpiresAt: existing.PGPExpiresAt,
+		HasSigningKey: existing.HasSigningKey, UpdatedAt: time.Now().UnixMilli(),
+	}
+	if norm.PublicKeyArmor != "" {
+		saved.PGPPublicKey = norm.PublicKeyArmor
+	}
+	f.securityTxtPolicies[p.DomainID] = saved
+	return nil
+}
+
+func (f *fakeDir) DeleteSecurityTxtPolicy(domainID int64) (bool, error) {
+	if domainID <= 0 {
+		return false, directory.ErrInvalidSecurityTxtPolicy
+	}
+	if _, ok := f.securityTxtPolicies[domainID]; !ok {
+		return false, nil
+	}
+	delete(f.securityTxtPolicies, domainID)
+	delete(f.securityTxtSecrets, domainID)
+	return true, nil
+}
+
+func (f *fakeDir) SetSecurityTxtKey(domainID int64, pubArmor, privArmor, passphrase, fingerprint, keyID, algo string, expiresAt int64) error {
+	if f.securityTxtPolicies == nil {
+		f.securityTxtPolicies = map[int64]directory.SecurityTxtPolicy{}
+	}
+	if f.securityTxtSecrets == nil {
+		f.securityTxtSecrets = map[int64]directory.SecurityTxtSigningSecrets{}
+	}
+	p, ok := f.securityTxtPolicies[domainID]
+	if !ok {
+		p = directory.DefaultSecurityTxtPolicy(domainID)
+		p.SignMode = securitytxt.SignModeManaged
+	}
+	p.PGPPublicKey = pubArmor
+	p.PGPFingerprint = fingerprint
+	p.PGPKeyID = keyID
+	p.PGPAlgorithm = algo
+	p.PGPExpiresAt = expiresAt
+	p.HasSigningKey = true
+	p.UpdatedAt = time.Now().UnixMilli()
+	f.securityTxtPolicies[domainID] = p
+	f.securityTxtSecrets[domainID] = directory.SecurityTxtSigningSecrets{
+		PublicKeyArmor: pubArmor, PrivateKeyArmor: privArmor, Passphrase: passphrase, Fingerprint: fingerprint,
+	}
+	return nil
+}
+
+func (f *fakeDir) GetSecurityTxtSigningSecrets(domainID int64) (directory.SecurityTxtSigningSecrets, bool, error) {
+	s, ok := f.securityTxtSecrets[domainID]
+	return s, ok, nil
+}
+
+func (f *fakeDir) DeleteSecurityTxtKey(domainID int64) (bool, error) {
+	p, ok := f.securityTxtPolicies[domainID]
+	if !ok {
+		return false, nil
+	}
+	p.PGPPublicKey = ""
+	p.PGPFingerprint = ""
+	p.PGPKeyID = ""
+	p.PGPAlgorithm = ""
+	p.PGPExpiresAt = 0
+	p.HasSigningKey = false
+	if p.SignMode == securitytxt.SignModeManaged {
+		p.SignMode = securitytxt.SignModeUnsigned
+	}
+	f.securityTxtPolicies[domainID] = p
+	delete(f.securityTxtSecrets, domainID)
+	return true, nil
 }
 
 func (f *fakeDir) ListDomainCannedResponses(domainID int64) ([]directory.CannedResponse, error) {

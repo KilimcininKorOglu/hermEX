@@ -71,6 +71,7 @@ func (s *Server) registerSecurityCenterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/ui/security-center/geoip", s.handleUISaveGeoIPUpdate)
 	mux.HandleFunc("POST /admin/ui/security-center/geoip/update", s.handleUIRunGeoIPUpdate)
 	mux.HandleFunc("POST /admin/ui/security-center/sweep", s.handleUISweepSecurityCenter)
+	s.registerSecurityTxtRoutes(mux)
 }
 
 type secCenterSettingsPatch struct {

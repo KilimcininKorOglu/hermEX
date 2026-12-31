@@ -41,6 +41,7 @@ import (
 	"hermex/internal/mapi"
 	"hermex/internal/mta"
 	"hermex/internal/objectstore"
+	pgplib "hermex/internal/openpgp"
 	"hermex/internal/oxcmail"
 	"hermex/internal/quarantine"
 	"hermex/internal/relay"
@@ -641,6 +642,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runMilterToolContracts()
 	env.runSMTPConnectorToolContracts()
 	env.runSQLiteMaintenanceToolContracts()
+	env.runSecurityTxtToolContracts()
 
 	for i := range listRes.Tools {
 		tl := listRes.Tools[i]
@@ -5112,4 +5114,42 @@ func (e *contractEnv) runSQLiteMaintenanceToolContracts() {
 	rid := runResp.Runs[0].ID
 	e.callOK("show_sqlite_maintenance_run", map[string]any{"id": rid})
 	e.callOK("delete_sqlite_maintenance_run", map[string]any{"id": rid})
+}
+
+func (e *contractEnv) runSecurityTxtToolContracts() {
+	e.t.Helper()
+	if raw := e.callOK("show_security_txt", map[string]any{"domain_id": 0}); !strings.Contains(raw, `"sign_mode":"unsigned"`) {
+		e.t.Fatalf("show_security_txt unexpected: %s", raw)
+	}
+	if raw := e.callOK("list_security_txt_overrides", map[string]any{}); !strings.Contains(raw, `"overrides":[]`) {
+		e.t.Fatalf("list_security_txt_overrides empty unexpected: %s", raw)
+	}
+	callMustFail(e.t, e.sess, "set_security_txt", map[string]any{
+		"domain_id": 0, "enabled": true, "contacts": []string{"http://insecure.example.com"},
+		"expires": time.Now().UTC().Add(30 * 24 * time.Hour).Format(time.RFC3339),
+	})
+	exp := time.Now().UTC().Add(60 * 24 * time.Hour).Truncate(time.Second).Format(time.RFC3339)
+	e.callOK("generate_security_txt_key", map[string]any{"domain_id": 0, "algorithm": "curve25519", "expiry_days": 365})
+	pub, priv, _, info, err := pgplib.GenerateKey("Sec", "sec@hermex.test", pgplib.AlgoCurve25519, "import-pass", 365)
+	if err != nil || info.Fingerprint == "" {
+		e.t.Fatalf("GenerateKey: %v", err)
+	}
+	e.callOK("import_security_txt_key", map[string]any{
+		"domain_id": 0, "private_key_armor": priv, "passphrase": "import-pass", "public_key_armor": pub,
+	})
+	e.callOK("set_security_txt", map[string]any{
+		"domain_id": 0, "enabled": true, "sign_mode": "managed",
+		"contacts": []string{"mailto:security@hermex.test"}, "expires": exp,
+		"preferred_languages": "en, tr",
+	})
+	if raw := e.callOK("preview_security_txt", map[string]any{"domain_id": 0, "host": "mail.hermex.test"}); !strings.Contains(raw, "BEGIN PGP SIGNED MESSAGE") {
+		e.t.Fatalf("preview_security_txt missing signature: %s", raw)
+	}
+	e.callOK("set_security_txt", map[string]any{
+		"domain_id": e.dom1ID, "enabled": true, "sign_mode": "unsigned",
+		"contacts": []string{"mailto:sec@alpha.test"}, "expires": exp,
+	})
+	e.callOK("delete_security_txt_override", map[string]any{"domain_id": e.dom1ID})
+	e.callOK("delete_security_txt_key", map[string]any{"domain_id": 0})
+	e.callOK("set_security_txt", map[string]any{"domain_id": 0, "enabled": false, "sign_mode": "unsigned"})
 }

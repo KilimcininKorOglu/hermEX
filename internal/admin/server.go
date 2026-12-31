@@ -399,6 +399,13 @@ type Directory interface {
 	ListSQLiteMaintenanceRuns(directory.SQLiteMaintenanceRunFilter) ([]directory.SQLiteMaintenanceRun, error)
 	DeleteSQLiteMaintenanceRun(id int64) (bool, error)
 	PruneSQLiteMaintenanceRuns(cutoffMs int64) (int64, error)
+	GetSecurityTxtPolicy(domainID int64) (directory.SecurityTxtPolicy, bool, error)
+	ListSecurityTxtOverrides() ([]directory.SecurityTxtPolicy, error)
+	SetSecurityTxtPolicy(directory.SecurityTxtPolicy) error
+	DeleteSecurityTxtPolicy(domainID int64) (bool, error)
+	SetSecurityTxtKey(domainID int64, pubArmor, privArmor, passphrase, fingerprint, keyID, algo string, expiresAt int64) error
+	GetSecurityTxtSigningSecrets(domainID int64) (directory.SecurityTxtSigningSecrets, bool, error)
+	DeleteSecurityTxtKey(domainID int64) (bool, error)
 	GetLogRetentionDays() (int, bool, error)
 	SetLogRetentionDays(int) error
 	GetLogSpillLimitMB() (int, error)

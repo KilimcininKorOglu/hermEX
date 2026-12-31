@@ -167,6 +167,26 @@ func Sign(inner []byte, signer *openpgp.Entity) ([]byte, error) {
 	return append(out, tail...), nil
 }
 
+// Clearsign wraps body in an RFC 4880 Section 7 OpenPGP cleartext signature
+// using SHA-256 and returns the armored document with CRLF line endings.
+func Clearsign(body []byte, signer *openpgp.Entity) ([]byte, error) {
+	if signer == nil || signer.PrivateKey == nil || signer.PrivateKey.Encrypted {
+		return nil, errors.New("openpgp: decrypted signing entity required")
+	}
+	var buf bytes.Buffer
+	w, err := clearsign.Encode(&buf, signer.PrivateKey, cryptoConfig())
+	if err != nil {
+		return nil, fmt.Errorf("openpgp: clearsign encode: %w", err)
+	}
+	if _, err := w.Write(canonicalizeCRLF(body)); err != nil {
+		return nil, fmt.Errorf("openpgp: clearsign write: %w", err)
+	}
+	if err := w.Close(); err != nil {
+		return nil, fmt.Errorf("openpgp: clearsign close: %w", err)
+	}
+	return canonicalizeCRLF(buf.Bytes()), nil
+}
+
 // Encrypt enciphers inner into an RFC 3156 section 4 multipart/encrypted entity.
 func Encrypt(inner []byte, recipients []*openpgp.Entity) ([]byte, error) {
 	if len(recipients) == 0 {
@@ -484,6 +504,9 @@ func extractInlineCandidate(raw []byte) []byte {
 	norm := canonicalizeCRLF(raw)
 	if !bytes.Contains(norm, []byte("-----BEGIN PGP ")) {
 		return nil
+	}
+	if bytes.HasPrefix(norm, []byte("-----BEGIN PGP ")) {
+		return norm
 	}
 	mt, _, err := topMediaType(norm)
 	if err == nil && strings.HasPrefix(mt, "text/") {

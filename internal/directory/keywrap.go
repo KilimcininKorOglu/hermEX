@@ -83,6 +83,8 @@ const (
 	wrapAntispamVirusTotalKey   = "antispam-virustotal-api-key"
 	wrapGeoIPLicenseKey         = "geoip-license-key"
 	wrapECHPrivateKey           = "tls-ech-private-key"
+	wrapSecurityTxtPrivKey      = "security-txt-pgp-private-key"
+	wrapSecurityTxtKeyPass      = "security-txt-pgp-passphrase"
 )
 
 // SetKeySecret installs the at-rest wrapping secret for the private keys this
