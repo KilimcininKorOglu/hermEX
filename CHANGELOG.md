@@ -4,6 +4,27 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-31
+
+### Added
+- **RFC 9116 `/.well-known/security.txt` publishing and management:** Added global (`domain_id=0`) and optional per-domain overrides served at `hermex-gateway` (`/.well-known/security.txt`, legacy `/security.txt` `301` redirect, and `/.well-known/security-pgp-key.asc`), with `unsigned`, AES-GCM-wrapped server-managed OpenPGP clearsigning (`curve25519` or `rsa4096`), and offline pre-signed modes, plus Security Center UI, REST, CLI, MCP, live E2E, and EN/TR docs.
+- **Scheduled `objectstore` SQLite integrity and WAL maintenance:** Added non-destructive `PRAGMA integrity_check`, FTS5 inverted-index corruption detection and safe virtual-table recreation, and `PASSIVE`/`TRUNCATE` WAL checkpointing with per-node scheduling, multi-pod Pod-Bridge manual runs, Admin Panel UI (outside the central-log guard), REST, CLI, MCP, live E2E, and EN/TR docs.
+- **LDAP server `pagedResults` and `memberOf`:** Added RFC 2696 Simple Paged Results control (`1.2.840.113556.1.4.319`) and scoped `memberOf` attribute resolution and filtering in `hermex-ldap`.
+- **Shadow Parity migration verifier (`hermex-admin migrate verify`):** Added folder, message count, byte size, and deep body hash parity checks across IMAP, Microsoft Graph, Google Workspace, and PST sources with cross-pod snapshot support.
+- **HTTP/3 (QUIC), TLS ECH, and CSP/NEL reporting:** Added HTTP/3 listener, dynamic TLS Encrypted Client Hello key rotation, `Reporting-Endpoints` violation collection, and managed DNS `HTTPS` (type 65) record synchronization.
+- **White-label CSS theme editor:** Added side-by-side live preview editing for domain and organization branding colors, logos, and custom CSS tokens in the Admin Panel.
+
+### Changed
+- **Security hardening:** Upgraded `node-forge`, `isomorphic-dompurify`, and `jsdom`; added `X-Content-Type-Options: nosniff` headers and documented `#nosec` annotations; clamped archive sizes before `int64` conversion; replaced CLI fallback secrets with random bytes; enforced the `Secure` flag on the public onboarding CSRF cookie; failed closed on empty `podbridge` allowed roots; switched `FixStoreOwnership` to `os.Root` and `Lchown`; and capped backup tar verification and IRM license decompression sizes.
+- **Tooling, dependencies, and refactors:** Bumped Go to `1.26.12` and `golang.org/x/net` to `v0.64.0`; added Makefile Go security/quality scan targets and `gosec` exclusions; applied Go modernize updates; and upgraded webmail and website ESLint to v10 with `react-x`, `sw.js` linting, `import.meta.dirname` configs, dependency overrides, and complexity cleanup.
+
+### Fixed
+- **Admin `201 Created` double `WriteHeader`:** Switched IP defense ban/allowlist and IRM template creation handlers to `writeJSONStatus(w, http.StatusCreated, ...)` so `Content-Type: application/json` is set before locking headers and `auditStatusWriter` emits no superfluous header warnings.
+- **Org-scoped LDAP cross-domain groups:** Resolved cross-domain group members in organization LDAP exports with two-pass principal DN resolution.
+- **PST export and Shadow Parity accuracy:** Computed real `PrMessageSize` values including header and MIME framing bytes, compared MS-PST parity in native MAPI mode, decoded RFC 2045 transfer encodings during deep parity body hashing, and raised multipart body limits for PST verification uploads.
+- **Gateway and TLS ECH:** Served dynamic ECH keys via `GetEncryptedClientHelloKeys` and prevented duplicate proxied `X-Request-Id` headers.
+- **Admin query encoding and E2E scripts:** Replaced unchecked `strings.Builder` writes in `makeQuery` and updated SQLite maintenance and theme editor live E2E scripts to use `login` and `hermex_admin_csrf`.
+
 ## [0.4.6] - 2026-12-29
 
 ### Added
