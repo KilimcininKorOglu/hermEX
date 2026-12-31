@@ -139,7 +139,9 @@ parse_args() {
 	done
 	[[ -z "$ARG_VERSION" || "$ARG_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "--version takes X.Y.Z"
 	[[ -z "$ARG_VERSION" || -z "$ARG_FROM" ]] || die "--version and --from exclude each other"
-	[[ "$ARG_DRAIN_TIMEOUT" =~ ^[0-9]+$ ]] && (( ARG_DRAIN_TIMEOUT >= 5 && ARG_DRAIN_TIMEOUT <= 3600 )) || die "--drain-timeout must be 5..3600"
+	if ! [[ "$ARG_DRAIN_TIMEOUT" =~ ^[0-9]+$ ]] || ((10#$ARG_DRAIN_TIMEOUT < 5 || 10#$ARG_DRAIN_TIMEOUT > 3600)); then
+		die "--drain-timeout must be 5..3600"
+	fi
 }
 
 # ---------------------------------------------------------------- packages ---
@@ -891,25 +893,27 @@ if changed:
 	log "updated hermEX $old -> $new"
 }
 
-# read_schema_compat SCHEMA_FILE DB VAR_VER VAR_MIN: reads "<db> <ver> [min]"
-# from SCHEMA_FILE, failing closed to curr_min = ver for legacy 2-column files.
+# read_schema_compat SCHEMA_FILE DB VAR_VER [VAR_MIN]: reads "<db> <ver> [min]"
+# from SCHEMA_FILE, failing closed to min = ver for legacy 2-column files.
 read_schema_compat() {
-	local file="$1" db="$2" ver="" min="" extra=""
-	read -r _ ver min extra <<<"$(grep "^${db} " "$file" || true)"
+	local file="$1" db="$2" ver="" min=""
+	read -r _ ver min _ <<<"$(grep "^${db} " "$file" || true)"
 	[[ -n "$ver" ]] || die "missing $db entry in $file"
 	[[ -n "$min" ]] || min="$ver"
 	printf -v "$3" '%s' "$ver"
-	printf -v "$4" '%s' "$min"
+	if [[ -n "${4:-}" ]]; then
+		printf -v "$4" '%s' "$min"
+	fi
 }
 
 # check_rollback_schema refuses a rollback across a Contract migration of the
 # per-mailbox stores, while allowing rollback across Expand steps whose
 # min_compatible floor is <= the previous release version.
 check_rollback_schema() {
-	local previous="$PREFIX/releases/$1/SCHEMA" current="$PREFIX/releases/$2/SCHEMA" db prev_ver prev_min curr_ver curr_min
+	local previous="$PREFIX/releases/$1/SCHEMA" current="$PREFIX/releases/$2/SCHEMA" db prev_ver curr_ver curr_min
 	[[ -s "$previous" && -s "$current" ]] || die "a release lacks its SCHEMA list; cannot tell whether a rollback is safe"
 	for db in objects index; do
-		read_schema_compat "$previous" "$db" prev_ver prev_min
+		read_schema_compat "$previous" "$db" prev_ver
 		read_schema_compat "$current" "$db" curr_ver curr_min
 		((prev_ver >= curr_min)) ||
 			die "$2 contracted the $db schema (version $curr_ver, min_compatible $curr_min) past $1 (version $prev_ver); the mailboxes cannot be rolled back with the database dump"
@@ -920,10 +924,10 @@ check_rollback_schema() {
 # migration of the MariaDB schemas (directory or relay), or when --restore-db is
 # requested, and 1 when the older binary is compatible with the live Expand schema.
 directory_needs_db_restore() {
-	local previous="$PREFIX/releases/$1/SCHEMA" current="$PREFIX/releases/$2/SCHEMA" db prev_ver prev_min curr_ver curr_min
+	local previous="$PREFIX/releases/$1/SCHEMA" current="$PREFIX/releases/$2/SCHEMA" db prev_ver curr_ver curr_min
 	[[ "$ARG_RESTORE_DB" == "yes" ]] && return 0
 	for db in directory relay; do
-		read_schema_compat "$previous" "$db" prev_ver prev_min
+		read_schema_compat "$previous" "$db" prev_ver
 		read_schema_compat "$current" "$db" curr_ver curr_min
 		((prev_ver < curr_min)) && return 0
 	done
