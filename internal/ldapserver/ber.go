@@ -255,9 +255,16 @@ func encodeBEROctet(s string) []byte {
 }
 
 func encodeLDAPMessage(msgID int64, body []byte) []byte {
+	return encodeLDAPMessageWithControls(msgID, body, nil)
+}
+
+func encodeLDAPMessageWithControls(msgID int64, body, controls []byte) []byte {
 	var inner []byte
 	inner = append(inner, encodeBERInt(msgID)...)
 	inner = append(inner, body...)
+	if len(controls) > 0 {
+		inner = append(inner, encodeBER(0xA0, controls)...)
+	}
 	return encodeBER(tagSequence, inner)
 }
 

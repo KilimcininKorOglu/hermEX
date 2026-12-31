@@ -18,9 +18,15 @@ hermEX, PBX santralleri, IP telefonlar, çok fonksiyonlu yazıcılar ve dahili d
 
 ## Dışa Aktarılan Şema
 
-- Kullanıcılar ve kaynaklar (`inetOrgPerson`, `organizationalPerson`, `person`, `top`): `uid`, `cn`, `sn`, `givenName`, `displayName`, `mail`, `title`, `departmentNumber`, `ou`, `o`, `physicalDeliveryOfficeName`, `telephoneNumber`, `mobile`, `roomNumber`.
-- Harici kişiler (`inetOrgPerson`): `include_contacts` açıksa döner.
+- Kullanıcılar ve kaynaklar (`inetOrgPerson`, `organizationalPerson`, `person`, `top`): `uid`, `cn`, `sn`, `givenName`, `displayName`, `mail`, `title`, `departmentNumber`, `ou`, `o`, `physicalDeliveryOfficeName`, `telephoneNumber`, `mobile`, `roomNumber`, `memberOf` (bind kapsamındaki doğrudan dağıtım listesi DN'leri; filtrelenebilir ve açık istek, `*` veya `+` ile döner).
+- Harici kişiler (`inetOrgPerson`): `include_contacts` açıksa döner (kapsamdaki gruplara üyeyse `memberOf` dahil).
 - Dağıtım listeleri ve gruplar (`groupOfNames`, `top`): `include_groups` açıksa `cn`, `displayName`, `mail` ve `member` DN listesini döner.
+
+## Desteklenen Kontroller ve Sayfalama (RFC 2696)
+
+- **Simple Paged Results (`1.2.840.113556.1.4.319`)**: RootDSE `supportedControl` alanında duyurulur. Kimlik doğrulanmış bind'ler sayfa başına `max_results` sınırını koruyarak toplam `5000` kayda (`MaxLDAPResultsCap`) kadar sayfalama yapabilir. Anonim sayfalı aramalar (açıksa) `max_results` sınırında kalır.
+- **Cookie ve iptal kuralları**: Her sayfa tek kullanımlık opak bir cookie döndürür ve her istekte yeniler; tüketilmiş, süresi dolmuş (2 dakika bekleme TTL) veya sorgusu değiştirilmiş cookie ile devam etmek `unwillingToPerform (53)` döndürür. Etkin cookie ile `size=0` göndermek aramayı iptal eder. Bağlantı başına en fazla 8 eşzamanlı sayfalı arama tutulur.
+- **Bilinmeyen kontroller (RFC 4511 Bölüm 4.1.11)**: Bilinmeyen kritik kontroller `unavailableCriticalExtension (12)` döndürür; kritik olmayanlar yoksayılır.
 
 ## Yönetim (UI, REST, CLI, MCP)
 

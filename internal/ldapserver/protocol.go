@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"encoding/hex"
+	"fmt"
 	"strings"
 	"time"
 
@@ -18,6 +20,7 @@ const (
 	resTimeLimitExceeded       = 3
 	resSizeLimitExceeded       = 4
 	resAuthMethodNotSupported  = 7
+	resUnavailableCriticalExt  = 12
 	resConfidentialityRequired = 13
 	resInvalidDNSyntax         = 34
 	resInvalidCredentials      = 49
@@ -33,18 +36,21 @@ func (sess *session) dispatchMessage(msg berNode) bool {
 	if err != nil {
 		return true
 	}
-	op := msg.items[1]
-	return sess.routeOp(msgID, op)
+	ctrls, err := parseLDAPControls(msg)
+	if err != nil {
+		return sess.sendResult(msgID, appExtendedResponse, resProtocolError, "", "malformed LDAP control") != nil
+	}
+	return sess.routeOp(msgID, msg.items[1], ctrls)
 }
 
-func (sess *session) routeOp(msgID int64, op berNode) bool {
+func (sess *session) routeOp(msgID int64, op berNode, ctrls []ldapControl) bool {
 	switch op.tag {
 	case appBindRequest:
 		return sess.handleBind(msgID, op) != nil
 	case appUnbindRequest:
 		return true
 	case appSearchRequest:
-		return sess.handleSearch(msgID, op) != nil
+		return sess.handleSearch(msgID, op, ctrls) != nil
 	case appAbandonRequest:
 		return false
 	case appExtendedRequest:
@@ -236,6 +242,7 @@ type searchParams struct {
 	timeLimit int64
 	typesOnly bool
 	filter    ldapFilter
+	filterKey string
 	attrs     []string
 }
 
@@ -263,6 +270,7 @@ func parseSearchParams(op berNode) (searchParams, error) {
 	if p.filter, err = parseFilter(op.items[6], 0); err != nil {
 		return p, err
 	}
+	p.filterKey = fmt.Sprintf("%02x:%s", op.items[6].tag, hex.EncodeToString(op.items[6].value))
 	for _, a := range op.items[7].items {
 		name, aerr := a.asString()
 		if aerr != nil {
@@ -273,21 +281,44 @@ func parseSearchParams(op berNode) (searchParams, error) {
 	return p, nil
 }
 
-func (sess *session) handleSearch(msgID int64, op berNode) error {
+func (sess *session) handleSearch(msgID int64, op berNode, ctrls []ldapControl) error {
 	p, err := parseSearchParams(op)
 	if err != nil {
 		return sess.sendResult(msgID, appSearchResultDone, resProtocolError, "", "invalid search request")
 	}
-	if p.baseDN == "" && p.scope == 0 {
-		return sess.sendRootDSE(msgID, p)
+	paged, code, diag := resolveSearchControls(ctrls, p.sizeLimit)
+	if code != resSuccess {
+		return sess.sendResult(msgID, appSearchResultDone, code, "", diag)
 	}
-	if strings.EqualFold(p.baseDN, "cn=subschema") && p.scope == 0 {
-		return sess.sendSingleObject(msgID, buildSubschema(), p)
-	}
-	return sess.executeDirectorySearch(msgID, p)
+	return sess.routeSearchTarget(msgID, p, paged)
 }
 
-func (sess *session) sendRootDSE(msgID int64, p searchParams) error {
+func resolveSearchControls(ctrls []ldapControl, sizeLimit int64) (*pagedRequest, int, string) {
+	paged, unknownCritical, err := extractSearchControls(ctrls)
+	if err != nil {
+		return nil, resProtocolError, "invalid pagedResults control"
+	}
+	if unknownCritical {
+		return nil, resUnavailableCriticalExt, "unsupported critical extension"
+	}
+	// RFC 2696 §3: ignore pagedResults when requested pageSize >= explicit client sizeLimit.
+	if paged != nil && paged.pageSize > 0 && sizeLimit > 0 && paged.pageSize >= sizeLimit {
+		return nil, resSuccess, ""
+	}
+	return paged, resSuccess, ""
+}
+
+func (sess *session) routeSearchTarget(msgID int64, p searchParams, paged *pagedRequest) error {
+	if p.baseDN == "" && p.scope == 0 {
+		return sess.sendRootDSE(msgID, p, paged)
+	}
+	if strings.EqualFold(p.baseDN, "cn=subschema") && p.scope == 0 {
+		return sess.sendSingleObject(msgID, buildSubschema(), p, paged)
+	}
+	return sess.executeDirectorySearch(msgID, p, paged)
+}
+
+func (sess *session) sendRootDSE(msgID int64, p searchParams, paged *pagedRequest) error {
 	var contexts []string
 	if sess.bound && sess.srv.Dir != nil {
 		loaded, err := sess.srv.Dir.ListLDAPNamingContexts(sess.scope)
@@ -295,19 +326,27 @@ func (sess *session) sendRootDSE(msgID int64, p searchParams) error {
 			contexts = loaded
 		}
 	}
-	return sess.sendSingleObject(msgID, buildRootDSE(contexts), p)
+	return sess.sendSingleObject(msgID, buildRootDSE(contexts), p, paged)
 }
 
-func (sess *session) sendSingleObject(msgID int64, obj ldapObject, p searchParams) error {
+func (sess *session) sendSingleObject(msgID int64, obj ldapObject, p searchParams, paged *pagedRequest) error {
+	matched := 0
 	if p.filter.matches(obj.index) {
-		if err := sess.writeBytes(encodeSearchEntry(msgID, obj, p.attrs, p.typesOnly)); err != nil {
-			return err
+		matched = 1
+		if paged == nil || paged.pageSize > 0 {
+			if err := sess.writeBytes(encodeSearchEntry(msgID, obj, p.attrs, p.typesOnly)); err != nil {
+				return err
+			}
 		}
 	}
-	return sess.sendResult(msgID, appSearchResultDone, resSuccess, "", "")
+	var respCtrl []byte
+	if paged != nil {
+		respCtrl = encodePagedResponseControl(matched, "")
+	}
+	return sess.sendResultWithControls(msgID, appSearchResultDone, resSuccess, "", "", respCtrl)
 }
 
-func (sess *session) executeDirectorySearch(msgID int64, p searchParams) error {
+func (sess *session) executeDirectorySearch(msgID int64, p searchParams, paged *pagedRequest) error {
 	cfg, err := sess.srv.effectiveSettings()
 	if err != nil || !cfg.Enabled {
 		return sess.sendResult(msgID, appSearchResultDone, resUnwillingToPerform, "", "LDAP server is disabled")
@@ -319,12 +358,108 @@ func (sess *session) executeDirectorySearch(msgID int64, p searchParams) error {
 	if !allowed {
 		return sess.sendResult(msgID, appSearchResultDone, resInsufficientAccess, "", "authentication required")
 	}
+	if paged != nil {
+		return sess.executePagedSearch(msgID, p, cfg, scope, paged)
+	}
 	entries, err := sess.srv.Dir.ListLDAPExportEntries(scope, cfg.MaxResults+1)
 	if err != nil {
 		sess.srv.emit(logging.LevelError, "search.error", remoteAddrStr(sess.nc), sess.bindDN, err, "")
 		return sess.sendResult(msgID, appSearchResultDone, resOperationsError, "", "directory query failed")
 	}
 	return sess.streamSearchResults(msgID, p, cfg, entries)
+}
+
+func (sess *session) executePagedSearch(msgID int64, p searchParams, cfg directory.LDAPServerSettings, scope directory.LDAPServiceBind, paged *pagedRequest) error {
+	now := time.Now()
+	if paged.cookie != "" {
+		return sess.resumePagedSearch(msgID, p, cfg, paged, now)
+	}
+	fetchCap := cfg.MaxResults + 1
+	if sess.bound && directory.MaxLDAPResultsCap > cfg.MaxResults {
+		fetchCap = directory.MaxLDAPResultsCap + 1
+	}
+	entries, err := sess.srv.Dir.ListLDAPExportEntries(scope, fetchCap)
+	if err != nil {
+		sess.srv.emit(logging.LevelError, "search.error", remoteAddrStr(sess.nc), sess.bindDN, err, "")
+		return sess.sendResult(msgID, appSearchResultDone, resOperationsError, "", "directory query failed")
+	}
+	matched := collectMatchingObjects(entries, p, cfg, sess.bound)
+	if paged.pageSize == 0 {
+		ctrl := encodePagedResponseControl(len(matched), "")
+		return sess.sendResultWithControls(msgID, appSearchResultDone, resSuccess, "", "", ctrl)
+	}
+	st := &pagedSearchState{
+		baseDN: p.baseDN, scope: p.scope, typesOnly: p.typesOnly, filterKey: p.filterKey,
+		entries: matched, offset: 0, total: len(matched),
+	}
+	return sess.emitPagedSlice(msgID, p, cfg, st, int(paged.pageSize), now)
+}
+
+func (sess *session) resumePagedSearch(msgID int64, p searchParams, cfg directory.LDAPServerSettings, paged *pagedRequest, now time.Time) error {
+	if paged.pageSize == 0 {
+		if !sess.abandonPagedState(paged.cookie, now) {
+			return sess.sendResult(msgID, appSearchResultDone, resUnwillingToPerform, "", "unknown or expired paging cookie")
+		}
+		ctrl := encodePagedResponseControl(0, "")
+		return sess.sendResultWithControls(msgID, appSearchResultDone, resSuccess, "", "", ctrl)
+	}
+	st, ok := sess.takePagedState(paged.cookie, p, now)
+	if !ok {
+		return sess.sendResult(msgID, appSearchResultDone, resUnwillingToPerform, "", "unknown or expired paging cookie")
+	}
+	return sess.emitPagedSlice(msgID, p, cfg, st, int(paged.pageSize), now)
+}
+
+func (sess *session) emitPagedSlice(msgID int64, p searchParams, cfg directory.LDAPServerSettings, st *pagedSearchState, reqPageSize int, now time.Time) error {
+	pageSize := min(reqPageSize, cfg.MaxResults)
+	if pageSize < 1 {
+		pageSize = 1
+	}
+	end := min(st.offset+pageSize, len(st.entries))
+	for i := st.offset; i < end; i++ {
+		if err := sess.writeBytes(encodeSearchEntry(msgID, st.entries[i], p.attrs, p.typesOnly)); err != nil {
+			return err
+		}
+	}
+	st.offset = end
+	if st.offset >= len(st.entries) {
+		return sess.sendResultWithControls(msgID, appSearchResultDone, resSuccess, "", "", encodePagedResponseControl(st.total, ""))
+	}
+	nextCookie, err := sess.storePagedState(st, now)
+	if err != nil {
+		return sess.sendResult(msgID, appSearchResultDone, resUnwillingToPerform, "", "too many concurrent paged searches")
+	}
+	return sess.sendResultWithControls(msgID, appSearchResultDone, resSuccess, "", "", encodePagedResponseControl(st.total, nextCookie))
+}
+
+func collectMatchingObjects(entries []directory.LDAPDirectoryEntry, p searchParams, cfg directory.LDAPServerSettings, isBound bool) []ldapObject {
+	memberOf := buildMemberOfIndex(entries)
+	capLimit := cfg.MaxResults
+	if isBound && directory.MaxLDAPResultsCap > capLimit {
+		capLimit = directory.MaxLDAPResultsCap
+	}
+	if p.sizeLimit > 0 && p.sizeLimit < int64(capLimit) {
+		capLimit = int(p.sizeLimit)
+	}
+	out := make([]ldapObject, 0)
+	for _, entry := range entries {
+		if !scopeMatch(entry.DN, p.baseDN, p.scope) {
+			continue
+		}
+		obj := buildLDAPObject(entry, memberOf[strings.ToLower(strings.TrimSpace(entry.DN))])
+		if !p.filter.matches(obj.index) {
+			continue
+		}
+		out = append(out, obj)
+		if len(out) >= capLimit {
+			break
+		}
+	}
+	return out
+}
+
+func stringsEqualFoldTrim(a, b string) bool {
+	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
 }
 
 func (sess *session) searchScope(cfg directory.LDAPServerSettings) (directory.LDAPServiceBind, bool) {
@@ -344,6 +479,7 @@ func (sess *session) searchScope(cfg directory.LDAPServerSettings) (directory.LD
 func (sess *session) streamSearchResults(msgID int64, p searchParams, cfg directory.LDAPServerSettings, entries []directory.LDAPDirectoryEntry) error {
 	limit := effectiveSearchLimit(p.sizeLimit, cfg.MaxResults)
 	deadline := time.Now().Add(effectiveSearchDuration(p.timeLimit, cfg.MaxSearchSeconds))
+	memberOf := buildMemberOfIndex(entries)
 	sent := 0
 	for _, entry := range entries {
 		if time.Now().After(deadline) {
@@ -352,7 +488,7 @@ func (sess *session) streamSearchResults(msgID int64, p searchParams, cfg direct
 		if !scopeMatch(entry.DN, p.baseDN, p.scope) {
 			continue
 		}
-		obj := buildLDAPObject(entry)
+		obj := buildLDAPObject(entry, memberOf[strings.ToLower(strings.TrimSpace(entry.DN))])
 		if !p.filter.matches(obj.index) {
 			continue
 		}

@@ -144,19 +144,106 @@ def cookie_val(jar: http.cookiejar.CookieJar, name: str) -> str:
     return ""
 
 
-def search_req(msg_id: int, base_dn: str, scope: int) -> bytes:
-    present = ber_tlv(0x87, b"objectClass")
+def search_req(msg_id: int, base_dn: str, scope: int, flt: bytes | None = None, attrs: list[str] | None = None, controls: bytes = b"") -> bytes:
+    if flt is None:
+        flt = ber_tlv(0x87, b"objectClass")
+    attr_seq = b"".join(ber_str(a) for a in (attrs or []))
     inner = (
         ber_str(base_dn)
         + ber_enum(scope)
         + ber_enum(0)
-        + ber_int(50)
+        + ber_int(0)
         + ber_int(10)
         + ber_tlv(0x01, b"\x00")
-        + present
-        + ber_tlv(0x30, b"")
+        + flt
+        + ber_tlv(0x30, attr_seq)
     )
-    return ber_msg(msg_id, ber_tlv(0x63, inner))
+    body = ber_tlv(0x63, inner)
+    if controls:
+        return ber_tlv(0x30, ber_int(msg_id) + body + ber_tlv(0xA0, controls))
+    return ber_msg(msg_id, body)
+
+
+def paged_control(page_size: int, cookie: bytes) -> bytes:
+    val = ber_tlv(0x30, ber_int(page_size) + ber_tlv(0x04, cookie))
+    return ber_tlv(0x30, ber_str("1.2.840.113556.1.4.319") + ber_tlv(0x01, b"\xFF") + ber_tlv(0x04, val))
+
+
+def parse_paged_response_cookie(body: bytes) -> tuple[int, bytes]:
+    items = parse_tlv_seq(body)
+    if len(items) < 3 or items[2][0] != 0xA0:
+        return -1, b""
+    for tag, cbody in parse_tlv_seq(items[2][1]):
+        if tag != 0x30:
+            continue
+        citems = parse_tlv_seq(cbody)
+        if citems[0][1] == b"1.2.840.113556.1.4.319":
+            val_items = parse_tlv_seq(citems[-1][1])
+            seq_items = parse_tlv_seq(val_items[0][1])
+            sz = int.from_bytes(seq_items[0][1], "big", signed=True)
+            return sz, seq_items[1][1]
+    return -1, b""
+
+
+def test_paged_and_memberof(tls_sock: socket.socket) -> None:
+    cookie = b""
+    seen = 0
+    pages = 0
+    first_cookie = b""
+    msg_id = 10
+    while True:
+        tls_sock.sendall(search_req(msg_id, "dc=hermesdns,dc=com", 2, controls=paged_control(2, cookie)))
+        msg_id += 1
+        pages += 1
+        while True:
+            _, body = read_ber(tls_sock)
+            op_tag = parse_tlv_seq(body)[1][0]
+            if op_tag == 0x64:
+                seen += 1
+            elif op_tag == 0x65:
+                rc = ldap_result_code(body)
+                if rc != 0:
+                    record("paged_results_traversal", False, f"page={pages} rc={rc}")
+                    return
+                _, cookie = parse_paged_response_cookie(body)
+                if pages == 1:
+                    first_cookie = cookie
+                break
+        if not cookie or pages > 50:
+            break
+    record("paged_results_traversal", pages >= 2 and seen >= 3 and cookie == b"", f"pages={pages} seen={seen}")
+
+    if first_cookie:
+        tls_sock.sendall(search_req(msg_id, "dc=hermesdns,dc=com", 2, controls=paged_control(2, first_cookie)))
+        msg_id += 1
+        _, body = read_ber(tls_sock)
+        rc = ldap_result_code(body)
+        record("paged_cookie_replay_refused", rc == 53, f"rc={rc}")
+
+    unk_crit = ber_tlv(0x30, ber_str("1.2.3.4.5.6.7.8") + ber_tlv(0x01, b"\xFF") + ber_str("x"))
+    tls_sock.sendall(search_req(msg_id, "dc=hermesdns,dc=com", 2, controls=unk_crit))
+    msg_id += 1
+    _, body = read_ber(tls_sock)
+    rc = ldap_result_code(body)
+    record("unknown_critical_control_refused", rc == 12, f"rc={rc}")
+
+    eq_member = ber_tlv(0xA3, ber_str("memberOf") + ber_str("cn=all,ou=groups,dc=hermesdns,dc=com"))
+    tls_sock.sendall(search_req(msg_id, "dc=hermesdns,dc=com", 2, flt=eq_member, attrs=["mail", "memberOf"]))
+    found_alice = False
+    has_memberof = False
+    while True:
+        _, body = read_ber(tls_sock)
+        op_tag = parse_tlv_seq(body)[1][0]
+        if op_tag == 0x64:
+            text = body.decode("utf-8", "ignore").lower()
+            if "alice@hermesdns.com" in text:
+                found_alice = True
+            if "cn=all,ou=groups,dc=hermesdns,dc=com" in text:
+                has_memberof = True
+        elif op_tag == 0x65:
+            rc = ldap_result_code(body)
+            record("memberof_filter_and_attr", rc == 0 and found_alice and has_memberof, f"rc={rc} alice={found_alice} memberof={has_memberof}")
+            break
 
 
 def test_ldap_wire(host: str, bind_dn: str, password: str, insecure: bool) -> None:
@@ -164,14 +251,17 @@ def test_ldap_wire(host: str, bind_dn: str, password: str, insecure: bool) -> No
     with socket.create_connection((host, 389), timeout=10) as raw:
         raw.sendall(search_req(1, "", 0))
         entries = 0
+        supported_paged = False
         while True:
             _, body = read_ber(raw)
             op_tag = parse_tlv_seq(body)[1][0]
             if op_tag == 0x64:
                 entries += 1
+                if b"1.2.840.113556.1.4.319" in body:
+                    supported_paged = True
             elif op_tag == 0x65:
                 rc = ldap_result_code(body)
-                record("rootdse_anonymous", rc == 0 and entries == 1, f"rc={rc} entries={entries}")
+                record("rootdse_anonymous", rc == 0 and entries == 1 and supported_paged, f"rc={rc} entries={entries} paged_oid={supported_paged}")
                 break
 
         raw.sendall(ber_msg(2, ber_tlv(0x60, ber_int(3) + ber_str(bind_dn) + ber_tlv(0x80, password.encode()))))
@@ -205,6 +295,8 @@ def test_ldap_wire(host: str, bind_dn: str, password: str, insecure: bool) -> No
                     rc = ldap_result_code(body)
                     record("starttls_scoped_search", rc == 0 and seen_alice and not seen_other, f"rc={rc} alice={seen_alice} leak={seen_other}")
                     break
+
+            test_paged_and_memberof(tls_sock)
 
             add_body = ber_tlv(0x68, ber_str("uid=bad,dc=hermesdns,dc=com") + ber_tlv(0x30, b""))
             tls_sock.sendall(ber_msg(6, add_body))

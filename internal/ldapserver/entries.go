@@ -1,6 +1,7 @@
 package ldapserver
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -40,6 +41,7 @@ func buildRootDSE(namingContexts []string) ldapObject {
 	attrs := []ldapAttr{
 		{name: "objectClass", vals: []string{"top"}},
 		{name: "supportedLDAPVersion", vals: []string{"3"}},
+		{name: "supportedControl", vals: []string{oidPagedResults}},
 		{name: "supportedExtension", vals: []string{oidStartTLS, oidWhoAmI}},
 		{name: "subschemaSubentry", vals: []string{"cn=subschema"}},
 		{name: "vendorName", vals: []string{"hermEX"}},
@@ -56,15 +58,55 @@ func buildSubschema() ldapObject {
 			"( 2.16.840.1.113730.3.2.2 NAME 'inetOrgPerson' SUP organizationalPerson STRUCTURAL )",
 			"( 2.5.6.9 NAME 'groupOfNames' SUP top STRUCTURAL )",
 		}},
+		{name: "attributeTypes", vals: []string{
+			"( 1.2.840.113556.1.2.102 NAME 'memberOf' SYNTAX 1.3.6.1.4.1.1466.115.121.1.12 )",
+		}},
 	}
 	return newLDAPObject("cn=subschema", attrs)
 }
 
-func buildLDAPObject(e directory.LDAPDirectoryEntry) ldapObject {
-	if e.Kind == "group" {
-		return buildGroupObject(e)
+func buildMemberOfIndex(entries []directory.LDAPDirectoryEntry) map[string][]string {
+	seen := make(map[string]map[string]bool)
+	for _, e := range entries {
+		if e.Kind != "group" || len(e.Members) == 0 {
+			continue
+		}
+		groupDN := strings.TrimSpace(e.DN)
+		if groupDN == "" {
+			continue
+		}
+		for _, rawMember := range e.Members {
+			key := strings.ToLower(strings.TrimSpace(rawMember))
+			if key == "" {
+				continue
+			}
+			if seen[key] == nil {
+				seen[key] = make(map[string]bool)
+			}
+			seen[key][groupDN] = true
+		}
 	}
-	return buildPersonObject(e)
+	return finalizeMemberOfIndex(seen)
+}
+
+func finalizeMemberOfIndex(seen map[string]map[string]bool) map[string][]string {
+	out := make(map[string][]string, len(seen))
+	for memberKey, groups := range seen {
+		list := make([]string, 0, len(groups))
+		for g := range groups {
+			list = append(list, g)
+		}
+		slices.Sort(list)
+		out[memberKey] = list
+	}
+	return out
+}
+
+func buildLDAPObject(e directory.LDAPDirectoryEntry, memberOf []string) ldapObject {
+	if e.Kind == "group" {
+		return buildGroupObject(e, memberOf)
+	}
+	return buildPersonObject(e, memberOf)
 }
 
 func addNonEmpty(attrs []ldapAttr, name, val string) []ldapAttr {
@@ -74,7 +116,7 @@ func addNonEmpty(attrs []ldapAttr, name, val string) []ldapAttr {
 	return attrs
 }
 
-func buildPersonObject(e directory.LDAPDirectoryEntry) ldapObject {
+func buildPersonObject(e directory.LDAPDirectoryEntry, memberOf []string) ldapObject {
 	attrs := []ldapAttr{
 		{name: "objectClass", vals: []string{"top", "person", "organizationalPerson", "inetOrgPerson"}},
 	}
@@ -99,10 +141,13 @@ func buildPersonObject(e directory.LDAPDirectoryEntry) ldapObject {
 	if e.Kind == "room" && e.RoomCapacity > 0 {
 		attrs = append(attrs, ldapAttr{name: "roomNumber", vals: []string{strconv.Itoa(e.RoomCapacity)}})
 	}
+	if len(memberOf) > 0 {
+		attrs = append(attrs, ldapAttr{name: "memberOf", vals: memberOf})
+	}
 	return newLDAPObject(e.DN, attrs)
 }
 
-func buildGroupObject(e directory.LDAPDirectoryEntry) ldapObject {
+func buildGroupObject(e directory.LDAPDirectoryEntry, memberOf []string) ldapObject {
 	attrs := []ldapAttr{
 		{name: "objectClass", vals: []string{"top", "groupOfNames"}},
 	}
@@ -112,6 +157,9 @@ func buildGroupObject(e directory.LDAPDirectoryEntry) ldapObject {
 	attrs = addNonEmpty(attrs, "description", e.Description)
 	if len(e.Members) > 0 {
 		attrs = append(attrs, ldapAttr{name: "member", vals: e.Members})
+	}
+	if len(memberOf) > 0 {
+		attrs = append(attrs, ldapAttr{name: "memberOf", vals: memberOf})
 	}
 	return newLDAPObject(e.DN, attrs)
 }

@@ -133,6 +133,7 @@ type session struct {
 	bound  bool
 	bindDN string
 	scope  directory.LDAPServiceBind
+	paged  map[string]*pagedSearchState
 }
 
 func (s *Server) handle(nc net.Conn) {
@@ -192,8 +193,12 @@ func (sess *session) writeBytes(data []byte) error {
 }
 
 func (sess *session) sendResult(msgID int64, respTag byte, code int, matchedDN, diag string, extra ...[]byte) error {
+	return sess.sendResultWithControls(msgID, respTag, code, matchedDN, diag, nil, extra...)
+}
+
+func (sess *session) sendResultWithControls(msgID int64, respTag byte, code int, matchedDN, diag string, controls []byte, extra ...[]byte) error {
 	body := encodeLDAPResultBody(respTag, code, matchedDN, diag, extra...)
-	return sess.writeBytes(encodeLDAPMessage(msgID, body))
+	return sess.writeBytes(encodeLDAPMessageWithControls(msgID, body, controls))
 }
 
 func (sess *session) authAllowed(user string) bool {

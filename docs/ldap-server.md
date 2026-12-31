@@ -18,9 +18,15 @@ hermEX includes a dedicated read-only RFC 4511 LDAPv3 and LDAPS daemon (`hermex-
 
 ## Exported Schema
 
-- Users and resources (`inetOrgPerson`, `organizationalPerson`, `person`, `top`): `uid`, `cn`, `sn`, `givenName`, `displayName`, `mail`, `title`, `departmentNumber`, `ou`, `o`, `physicalDeliveryOfficeName`, `telephoneNumber`, `mobile`, `roomNumber`.
-- External contacts (`inetOrgPerson`): exported when `include_contacts` is enabled.
+- Users and resources (`inetOrgPerson`, `organizationalPerson`, `person`, `top`): `uid`, `cn`, `sn`, `givenName`, `displayName`, `mail`, `title`, `departmentNumber`, `ou`, `o`, `physicalDeliveryOfficeName`, `telephoneNumber`, `mobile`, `roomNumber`, `memberOf` (direct mailing list DNs visible inside the bind's scope; filterable and returned via explicit request, `*`, or `+`).
+- External contacts (`inetOrgPerson`): exported when `include_contacts` is enabled (also includes `memberOf` when listed in visible groups).
 - Mailing lists and groups (`groupOfNames`, `top`): `cn`, `displayName`, `mail`, `member` DNs when `include_groups` is enabled.
+
+## Supported Controls & Paging (RFC 2696)
+
+- **Simple Paged Results (`1.2.840.113556.1.4.319`)**: Advertised in RootDSE `supportedControl`. Authenticated binds may page up to `5000` total entries (`MaxLDAPResultsCap`), with each page capped at `max_results`. Anonymous paged searches (when enabled) remain capped at `max_results`.
+- **Cookie & abandonment semantics**: Each page returns an opaque single-use cookie rotated on every request; replaying a consumed, expired (2-minute idle TTL), or modified-query cookie returns `unwillingToPerform (53)`. Sending `size=0` with an active cookie abandons the cursor. Up to 8 concurrent paged searches are allowed per connection.
+- **Unknown controls (RFC 4511 Section 4.1.11)**: Unknown critical controls return `unavailableCriticalExtension (12)`; unknown non-critical controls are ignored.
 
 ## Management (UI, REST, CLI, MCP)
 
