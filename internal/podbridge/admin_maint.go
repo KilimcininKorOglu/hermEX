@@ -41,6 +41,7 @@ func (h *Handler) handleAdminOps(w http.ResponseWriter, r *http.Request) {
 		"backfill_search":    h.opBackfillSearch,
 		"move_mail":          h.opMoveMail,
 		"moderation_deliver": h.opModerationDeliver,
+		"sqlite_maintenance": h.opSQLiteMaintenance,
 	}
 	fn, ok := ops[req.Op]
 	if !ok {
@@ -370,6 +371,103 @@ func (h *Handler) opModerationDeliver(req AdminOpsReq) (AdminOpsResp, int, error
 		return AdminOpsResp{}, http.StatusInternalServerError, err
 	}
 	return AdminOpsResp{Updated: 1}, http.StatusOK, nil
+}
+
+func (h *Handler) opSQLiteMaintenance(req AdminOpsReq) (AdminOpsResp, int, error) {
+	dirs, status, err := h.resolveTargetMaildirs(req.Maildir)
+	if err != nil {
+		return AdminOpsResp{}, status, err
+	}
+	opts := objectstore.SQLiteMaintenanceOptions{
+		CheckFTS:          true,
+		CheckContent:      true,
+		WALCheckpointMode: objectstore.WALCheckpointPassive,
+	}
+	if req.SQLiteMaint != nil {
+		opts = objectstore.SQLiteMaintenanceOptions{
+			CheckFTS:          req.SQLiteMaint.CheckFTS,
+			CheckContent:      req.SQLiteMaint.CheckContent,
+			WALCheckpointMode: req.SQLiteMaint.WALCheckpointMode,
+			AutoRepair:        req.SQLiteMaint.AutoRepair,
+			AutoRebuildFTS:    req.SQLiteMaint.AutoRebuildFTS,
+			FTSOptimize:       req.SQLiteMaint.FTSOptimize,
+		}
+	}
+	sum := RunSQLiteMaintenanceDirs(context.Background(), h.cfg.NodeID, dirs, opts)
+	return AdminOpsResp{
+		Checked:       sum.MailboxesChecked,
+		Clean:         sum.MailboxesHealthy,
+		Issues:        sum.MailboxesWithIssues,
+		ErrorMessages: sum.Errors,
+		SQLiteMaint:   &sum,
+	}, http.StatusOK, nil
+}
+
+// RunSQLiteMaintenanceDirs executes MaintainMailbox across dirs and returns an aggregated summary.
+func RunSQLiteMaintenanceDirs(ctx context.Context, nodeID int, dirs []string, opts objectstore.SQLiteMaintenanceOptions) SQLiteMaintSummary {
+	sum := SQLiteMaintSummary{
+		NodeID:   nodeID,
+		Findings: []SQLiteMaintFinding{},
+		Errors:   []string{},
+	}
+	for _, md := range dirs {
+		rep, err := objectstore.MaintainMailbox(ctx, md, opts)
+		if errors.Is(err, objectstore.ErrNotProvisioned) {
+			continue
+		}
+		sum.MailboxesChecked++
+		if err != nil {
+			sum.Errors = append(sum.Errors, fmt.Sprintf("%s: %v", md, err))
+			sum.MailboxesWithIssues++
+			continue
+		}
+		accumulateSQLiteMaintReport(&sum, rep)
+	}
+	return sum
+}
+
+func accumulateSQLiteMaintReport(sum *SQLiteMaintSummary, rep objectstore.MailboxMaintenanceReport) {
+	accumulateSQLiteMaintCounters(sum, rep)
+	if len(rep.Findings) == 0 && rep.Error == "" {
+		sum.MailboxesHealthy++
+		return
+	}
+	sum.MailboxesWithIssues++
+	for _, f := range rep.Findings {
+		sum.Findings = append(sum.Findings, SQLiteMaintFinding{
+			Maildir: rep.Maildir,
+			Kind:    string(f.Kind),
+			File:    f.File,
+			Count:   f.Count,
+			Detail:  f.Detail,
+		})
+	}
+	if rep.Error != "" {
+		sum.Errors = append(sum.Errors, rep.Error)
+	}
+}
+
+func accumulateSQLiteMaintCounters(sum *SQLiteMaintSummary, rep objectstore.MailboxMaintenanceReport) {
+	if rep.Busy {
+		sum.MailboxesBusy++
+	}
+	if rep.Repaired || rep.FTSRebuilt {
+		sum.MailboxesRepaired++
+	}
+	if rep.FTSChecked {
+		sum.FTSChecked++
+	}
+	if rep.FTSCorrupt {
+		sum.FTSCorrupt++
+	}
+	if rep.FTSRebuilt {
+		sum.FTSRebuilt++
+	}
+	if rep.WALChecked {
+		sum.WALCheckpoints++
+		sum.WALBytesBefore += rep.WALBytesBefore
+		sum.WALBytesAfter += rep.WALBytesAfter
+	}
 }
 
 func (h *Handler) handleAdminBackupStream(w http.ResponseWriter, r *http.Request) {

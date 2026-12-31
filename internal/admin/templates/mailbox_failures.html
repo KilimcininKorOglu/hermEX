@@ -3,10 +3,14 @@
 {{template "sidebar" .}}
 <main>
 <header class="page-head"><div><h1>{{t "mailboxFailures.title"}}</h1><p class="page-desc">{{t "mailboxFailures.desc"}}</p></div></header>
+<div class="stack">
+<section class="card">
+{{template "card-head" (dict "Icon" "database" "Title" "sqliteMaint.title" "Desc" "sqliteMaint.desc")}}
+<div id="sqlite-maint-panel">{{template "sqlite-maint-panel" .}}</div>
+</section>
 {{if .Disabled}}
 <section class="card"><p class="empty-note">{{t "mailboxFailures.notConfigured"}}</p></section>
 {{else}}
-<div class="stack">
 <section class="card">
 {{template "card-head" (dict "Icon" "info" "Title" "mailboxFailures.whatTitle" "Desc" "mailboxFailures.whatDesc")}}
 <p class="hint">{{t "mailboxFailures.hintA"}} <code>hermex-admin check-mailbox &lt;address&gt;</code>{{t "mailboxFailures.hintB"}} <code>hermex-admin check-mailbox &lt;address&gt; --recover</code>{{t "mailboxFailures.hintC"}}</p>
@@ -20,8 +24,54 @@
 {{end}}
 </tbody>
 </table>
-</div>
 {{end}}
+</div>
 </main>
 </div>
 {{template "foot" .}}{{end}}
+
+{{define "sqlite-maint-panel"}}
+{{template "notice" .Notice}}
+{{if .IsSystemAdmin}}
+<form class="form-grid" hx-post="/admin/ui/sqlite-maintenance/settings" hx-target="#sqlite-maint-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "sqliteMaint.intervalMinutes"}} <input type="number" name="interval_minutes" min="15" max="10080" value="{{.MaintSettings.IntervalMinutes}}" required></label>
+<label>{{t "sqliteMaint.walMode"}}
+<select name="wal_checkpoint_mode">
+<option value="passive"{{if eq .MaintSettings.WALCheckpointMode "passive"}} selected{{end}}>{{t "sqliteMaint.walPassive"}}</option>
+<option value="truncate"{{if eq .MaintSettings.WALCheckpointMode "truncate"}} selected{{end}}>{{t "sqliteMaint.walTruncate"}}</option>
+<option value="off"{{if eq .MaintSettings.WALCheckpointMode "off"}} selected{{end}}>{{t "sqliteMaint.walOff"}}</option>
+</select></label>
+<label>{{t "sqliteMaint.retentionDays"}} <input type="number" name="retention_days" min="1" max="365" value="{{.MaintSettings.RetentionDays}}" required></label>
+<div class="checks full">
+<label class="check"><input type="checkbox" name="enabled" value="1"{{if .MaintSettings.Enabled}} checked{{end}}> {{t "sqliteMaint.enabled"}}</label>
+<label class="check"><input type="checkbox" name="check_content_files" value="1"{{if .MaintSettings.CheckContentFiles}} checked{{end}}> {{t "sqliteMaint.checkContent"}}</label>
+<label class="check"><input type="checkbox" name="auto_repair" value="1"{{if .MaintSettings.AutoRepair}} checked{{end}}> {{t "sqliteMaint.autoRepair"}}</label>
+<label class="check"><input type="checkbox" name="auto_rebuild_fts" value="1"{{if .MaintSettings.AutoRebuildFTS}} checked{{end}}> {{t "sqliteMaint.autoRebuildFTS"}}</label>
+<label class="check"><input type="checkbox" name="fts_optimize" value="1"{{if .MaintSettings.FTSOptimize}} checked{{end}}> {{t "sqliteMaint.ftsOptimize"}}</label>
+</div>
+<button type="submit" class="secondary">{{t "sqliteMaint.saveSettings"}}</button>
+</form>
+<hr>
+<form class="form-grid" hx-post="/admin/ui/sqlite-maintenance/run" hx-target="#sqlite-maint-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "sqliteMaint.targetEmail"}} <input type="email" name="target_email" placeholder="{{t "sqliteMaint.targetPlaceholder"}}"></label>
+<button type="submit">{{t "sqliteMaint.runNow"}}</button>
+</form>
+{{end}}
+<table class="grid">
+<thead><tr><th>ID</th><th>{{t "sqliteMaint.colNode"}}</th><th>{{t "sqliteMaint.colTrigger"}}</th><th>{{t "sqliteMaint.colStatus"}}</th><th>{{t "sqliteMaint.colMailboxes"}}</th><th>{{t "sqliteMaint.colFTS"}}</th><th>{{t "sqliteMaint.colWAL"}}</th><th>{{t "sqliteMaint.colFinished"}}</th>{{if .IsSystemAdmin}}<th>{{t "sqliteMaint.colActions"}}</th>{{end}}</tr></thead>
+<tbody>
+{{range .MaintRuns}}<tr>
+<td>#{{.ID}}</td>
+<td>#{{.NodeID}}</td>
+<td>{{.TriggerKind}}</td>
+<td>{{if eq .Status "ok"}}ok{{else}}<span class="badge">{{.Status}}</span>{{end}}{{if .ErrorMessage}} <small class="error">{{.ErrorMessage}}</small>{{end}}</td>
+<td>{{.MailboxesHealthy}} ok, {{.MailboxesWithIssues}} issue, {{.MailboxesBusy}} busy, {{.MailboxesRepaired}} fixed</td>
+<td>{{.FTSChecked}} checked, {{.FTSCorrupt}} corrupt, {{.FTSRebuilt}} rebuilt</td>
+<td class="nowrap">{{.WALBytesBefore}} -> {{.WALBytesAfter}}</td>
+<td class="nowrap">{{.FinishedLabel}}</td>
+{{if $.IsSystemAdmin}}<td class="nowrap"><button type="button" class="secondary" hx-post="/admin/ui/sqlite-maintenance/runs/{{.ID}}/delete" hx-target="#sqlite-maint-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>{{t "sqliteMaint.deleteRun"}}</button></td>{{end}}
+</tr>
+{{else}}<tr><td colspan="{{if .IsSystemAdmin}}9{{else}}8{{end}}" class="empty{{if .MaintErr}} failed{{end}}">{{t (or .MaintErr "sqliteMaint.none")}}</td></tr>{{end}}
+</tbody>
+</table>
+{{end}}

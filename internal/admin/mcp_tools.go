@@ -79,6 +79,7 @@ func (s *Server) mcpServerForRequest(r *http.Request) *mcp.Server {
 	s.registerFederationMCPTools(srv, sess)
 	s.registerABPHABMCPTools(srv, sess)
 	s.registerOutlookSyncMCPTools(srv, sess)
+	s.registerSQLiteMaintenanceMCPTools(srv, sess)
 	return srv
 }
 

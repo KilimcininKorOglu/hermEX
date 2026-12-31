@@ -505,22 +505,60 @@ type ArchiveImportStats struct {
 
 // AdminOpsReq dispatches remote maintenance operations on the hosting pod.
 type AdminOpsReq struct {
-	Op          string   `json:"op"` // "provision_all"|"check"|"sweep"|"prune_eml"|"backfill"|"backfill_search"|"move_mail"|"moderation_deliver"
-	Email       string   `json:"email,omitempty"`
-	Maildir     string   `json:"maildir,omitempty"`
-	Repair      bool     `json:"repair,omitempty"`
-	Rebuild     bool     `json:"rebuild,omitempty"`
-	AgeDays     int      `json:"age_days,omitempty"`
-	SrcFolder   int64    `json:"src_folder,omitempty"`
-	DstFolder   int64    `json:"dst_folder,omitempty"`
-	UID         uint32   `json:"uid,omitempty"`
-	UIDs        []uint32 `json:"uids,omitempty"`
-	CopyOnly    bool     `json:"copy_only,omitempty"`
-	UnreadOnly  bool     `json:"unread_only,omitempty"`
-	FlaggedOnly bool     `json:"flagged_only,omitempty"`
-	RawB64      string   `json:"raw_b64,omitempty"`
-	From        string   `json:"from,omitempty"`
-	ModID       int64    `json:"mod_id,omitempty"`
+	Op          string             `json:"op"` // "provision_all"|"check"|"sweep"|"prune_eml"|"backfill"|"backfill_search"|"move_mail"|"moderation_deliver"|"sqlite_maintenance"
+	Email       string             `json:"email,omitempty"`
+	Maildir     string             `json:"maildir,omitempty"`
+	Repair      bool               `json:"repair,omitempty"`
+	Rebuild     bool               `json:"rebuild,omitempty"`
+	AgeDays     int                `json:"age_days,omitempty"`
+	SrcFolder   int64              `json:"src_folder,omitempty"`
+	DstFolder   int64              `json:"dst_folder,omitempty"`
+	UID         uint32             `json:"uid,omitempty"`
+	UIDs        []uint32           `json:"uids,omitempty"`
+	CopyOnly    bool               `json:"copy_only,omitempty"`
+	UnreadOnly  bool               `json:"unread_only,omitempty"`
+	FlaggedOnly bool               `json:"flagged_only,omitempty"`
+	RawB64      string             `json:"raw_b64,omitempty"`
+	From        string             `json:"from,omitempty"`
+	ModID       int64              `json:"mod_id,omitempty"`
+	SQLiteMaint *SQLiteMaintParams `json:"sqlite_maint,omitempty"`
+}
+
+// SQLiteMaintParams configures a remote pod SQLite integrity and WAL maintenance pass.
+type SQLiteMaintParams struct {
+	CheckFTS          bool   `json:"check_fts"`
+	CheckContent      bool   `json:"check_content"`
+	WALCheckpointMode string `json:"wal_checkpoint_mode"`
+	AutoRepair        bool   `json:"auto_repair"`
+	AutoRebuildFTS    bool   `json:"auto_rebuild_fts"`
+	FTSOptimize       bool   `json:"fts_optimize"`
+}
+
+// SQLiteMaintFinding describes one problem recorded during a remote SQLite maintenance run.
+type SQLiteMaintFinding struct {
+	Maildir string `json:"maildir"`
+	Kind    string `json:"kind"`
+	File    string `json:"file"`
+	Count   int    `json:"count"`
+	Detail  string `json:"detail"`
+}
+
+// SQLiteMaintSummary aggregates a pod's SQLite maintenance pass across its targeted mailboxes.
+type SQLiteMaintSummary struct {
+	NodeID              int                  `json:"node_id"`
+	MailboxesChecked    int                  `json:"mailboxes_checked"`
+	MailboxesHealthy    int                  `json:"mailboxes_healthy"`
+	MailboxesWithIssues int                  `json:"mailboxes_with_issues"`
+	MailboxesBusy       int                  `json:"mailboxes_busy"`
+	MailboxesRepaired   int                  `json:"mailboxes_repaired"`
+	FTSChecked          int                  `json:"fts_checked"`
+	FTSCorrupt          int                  `json:"fts_corrupt"`
+	FTSRebuilt          int                  `json:"fts_rebuilt"`
+	WALCheckpoints      int                  `json:"wal_checkpoints"`
+	WALBytesBefore      int64                `json:"wal_bytes_before"`
+	WALBytesAfter       int64                `json:"wal_bytes_after"`
+	Findings            []SQLiteMaintFinding `json:"findings"`
+	Errors              []string             `json:"errors"`
 }
 
 // CheckMailboxResult mirrors per-mailbox check/repair findings on a remote pod.
@@ -545,6 +583,7 @@ type AdminOpsResp struct {
 	Issues        int                  `json:"issues,omitempty"`
 	Results       []CheckMailboxResult `json:"results,omitempty"`
 	ErrorMessages []string             `json:"error_messages,omitempty"`
+	SQLiteMaint   *SQLiteMaintSummary  `json:"sqlite_maint,omitempty"`
 }
 
 // BackupStreamReq asks a pod to stream a tar.gz snapshot of local mailbox/public stores.

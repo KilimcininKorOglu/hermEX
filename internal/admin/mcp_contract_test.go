@@ -640,6 +640,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runLMTPToolContracts()
 	env.runMilterToolContracts()
 	env.runSMTPConnectorToolContracts()
+	env.runSQLiteMaintenanceToolContracts()
 
 	for i := range listRes.Tools {
 		tl := listRes.Tools[i]
@@ -5081,4 +5082,34 @@ func (e *contractEnv) runSMTPConnectorToolContracts() {
 		"cert_fingerprints": []string{"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
 	})
 	e.callOK("delete_smtp_connector", map[string]any{"id": created.ID})
+}
+
+func (e *contractEnv) runSQLiteMaintenanceToolContracts() {
+	e.t.Helper()
+	if raw := e.callOK("show_sqlite_maintenance_settings", nil); !strings.Contains(raw, `"wal_checkpoint_mode":"passive"`) {
+		e.t.Fatalf("show_sqlite_maintenance_settings unexpected: %s", raw)
+	}
+	callMustFail(e.t, e.sess, "set_sqlite_maintenance_settings", map[string]any{
+		"enabled": true, "interval_minutes": 1, "wal_checkpoint_mode": "invalid", "retention_days": 30,
+	})
+	e.callOK("set_sqlite_maintenance_settings", map[string]any{
+		"enabled": false, "interval_minutes": 120, "wal_checkpoint_mode": "passive",
+		"auto_repair": false, "auto_rebuild_fts": false, "fts_optimize": false,
+		"check_content_files": true, "retention_days": 14,
+	})
+	if raw := e.callOK("list_sqlite_maintenance_runs", map[string]any{}); !strings.Contains(raw, `"runs":[]`) {
+		e.t.Fatalf("list_sqlite_maintenance_runs empty unexpected: %s", raw)
+	}
+	runRaw := e.callOK("run_sqlite_maintenance", map[string]any{"wal_checkpoint_mode": "passive"})
+	var runResp struct {
+		Runs []struct {
+			ID int64 `json:"id"`
+		} `json:"runs"`
+	}
+	if err := json.Unmarshal([]byte(runRaw), &runResp); err != nil || len(runResp.Runs) != 1 || runResp.Runs[0].ID <= 0 {
+		e.t.Fatalf("run_sqlite_maintenance decode: raw=%s err=%v", runRaw, err)
+	}
+	rid := runResp.Runs[0].ID
+	e.callOK("show_sqlite_maintenance_run", map[string]any{"id": rid})
+	e.callOK("delete_sqlite_maintenance_run", map[string]any{"id": rid})
 }

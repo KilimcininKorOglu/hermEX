@@ -701,6 +701,8 @@ func runServe(c *cmdContext) {
 	go runRecoverableRetention(ctx, dir, cfg.NodeIDValue())
 	// Enforce MRM retention/archive policies across local-node mailboxes.
 	go runMRMAssistant(ctx, dir, cfg.NodeIDValue(), logger)
+	// Run scheduled SQLite integrity_check, FTS5 verification, and WAL maintenance per node.
+	go runSQLiteMaintenanceWorker(ctx, srv, dir, cfg.NodeIDValue(), logger)
 	// Delete the stored DMARC and TLS reports older than their retention window.
 	go runMailReportRetention(ctx, dir)
 	// Enforce the audit trail retention window using hash-chain anchor pruning.

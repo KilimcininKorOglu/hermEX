@@ -33,6 +33,8 @@ const (
 	// FindingMissingContent is a property that names a content file the cid
 	// directory does not hold, so the property reads as an error.
 	FindingMissingContent FindingKind = "missing-content-file"
+	// FindingCorruptFTS reports a damaged or inconsistent SQLite FTS5 search index.
+	FindingCorruptFTS FindingKind = "corrupt-fts-index"
 )
 
 // Finding is one problem CheckMailbox found.

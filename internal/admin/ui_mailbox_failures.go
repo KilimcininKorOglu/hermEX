@@ -18,7 +18,14 @@ func (s *Server) handleUIMailboxFailures(w http.ResponseWriter, r *http.Request)
 	if !s.uiRequireSystemPage(w, r) {
 		return
 	}
-	data := map[string]any{"Nav": "mailboxfailures", "CSRF": csrfCookieValue(r), "Clock": requestClock(r)}
+	cl, ok := s.uiClaims(r)
+	if !ok {
+		return
+	}
+	data := s.sqliteMaintenancePanelData(r, cl.UserID, panelNotice{})
+	data["Nav"] = "mailboxfailures"
+	data["CSRF"] = csrfCookieValue(r)
+	data["Clock"] = requestClock(r)
 	if s.logs == nil {
 		data["Disabled"] = true
 		s.render(w, r, "mailbox_failures.html", data)

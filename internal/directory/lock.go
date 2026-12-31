@@ -120,6 +120,8 @@ const (
 	LockStatusPage = "hermex_status_page"
 	// LockSafetyNetPurge serializes expired Safety Net recovery copy cleanup across MTA pods.
 	LockSafetyNetPurge = "hermex_safety_net_purge"
+	// LockSQLiteMaintenance serializes per-node objectstore SQLite integrity and WAL maintenance passes.
+	LockSQLiteMaintenance = "hermex_sqlite_maintenance"
 )
 
 // NodeLockName scopes an advisory lock base name by backend node ID while keeping

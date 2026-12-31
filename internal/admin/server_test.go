@@ -459,6 +459,10 @@ type fakeDir struct {
 	nextMigrationBatchID   int64
 	migrationVerifications map[int64]directory.MigrationVerification
 	nextMigrationVerifyID  int64
+	sqliteMaintSettings    directory.SQLiteMaintenanceSettings
+	sqliteMaintSettingsSet bool
+	sqliteMaintRuns        map[int64]directory.SQLiteMaintenanceRun
+	nextSQLiteMaintRunID   int64
 	webauthnCreds          map[string][]directory.WebAuthnCredential
 	webauthnCleared        []string
 	workspaces             map[string]directory.TeamWorkspace
@@ -5491,6 +5495,84 @@ func (f *fakeDir) DeleteMigrationVerification(id int64) (bool, error) {
 	}
 	delete(f.migrationVerifications, id)
 	return true, nil
+}
+
+func (f *fakeDir) GetSQLiteMaintenanceSettings() (directory.SQLiteMaintenanceSettings, bool, error) {
+	if !f.sqliteMaintSettingsSet {
+		return directory.DefaultSQLiteMaintenanceSettings(), false, nil
+	}
+	return f.sqliteMaintSettings, true, nil
+}
+
+func (f *fakeDir) SetSQLiteMaintenanceSettings(s directory.SQLiteMaintenanceSettings) error {
+	norm, err := directory.NormalizeAndValidateSQLiteMaintenanceSettings(s)
+	if err != nil {
+		return err
+	}
+	norm.UpdatedAt = time.Now().UnixMilli()
+	f.sqliteMaintSettings = norm
+	f.sqliteMaintSettingsSet = true
+	return nil
+}
+
+func (f *fakeDir) CreateSQLiteMaintenanceRun(r directory.SQLiteMaintenanceRun) (int64, error) {
+	if f.sqliteMaintRuns == nil {
+		f.sqliteMaintRuns = map[int64]directory.SQLiteMaintenanceRun{}
+	}
+	f.nextSQLiteMaintRunID++
+	r.ID = f.nextSQLiteMaintRunID
+	if r.FindingsJSON == "" {
+		r.FindingsJSON = "[]"
+	}
+	f.sqliteMaintRuns[r.ID] = r
+	return r.ID, nil
+}
+
+func (f *fakeDir) GetSQLiteMaintenanceRun(id int64) (directory.SQLiteMaintenanceRun, bool, error) {
+	r, ok := f.sqliteMaintRuns[id]
+	return r, ok, nil
+}
+
+func (f *fakeDir) ListSQLiteMaintenanceRuns(flt directory.SQLiteMaintenanceRunFilter) ([]directory.SQLiteMaintenanceRun, error) {
+	out := []directory.SQLiteMaintenanceRun{}
+	for _, r := range f.sqliteMaintRuns {
+		if flt.NodeID != nil && r.NodeID != *flt.NodeID {
+			continue
+		}
+		if flt.Status != "" && !strings.EqualFold(r.Status, flt.Status) {
+			continue
+		}
+		out = append(out, r)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].FinishedAt != out[j].FinishedAt {
+			return out[i].FinishedAt > out[j].FinishedAt
+		}
+		return out[i].ID > out[j].ID
+	})
+	if flt.Limit > 0 && len(out) > flt.Limit {
+		out = out[:flt.Limit]
+	}
+	return out, nil
+}
+
+func (f *fakeDir) DeleteSQLiteMaintenanceRun(id int64) (bool, error) {
+	if _, ok := f.sqliteMaintRuns[id]; !ok {
+		return false, nil
+	}
+	delete(f.sqliteMaintRuns, id)
+	return true, nil
+}
+
+func (f *fakeDir) PruneSQLiteMaintenanceRuns(cutoffMs int64) (int64, error) {
+	var n int64
+	for id, r := range f.sqliteMaintRuns {
+		if r.FinishedAt < cutoffMs {
+			delete(f.sqliteMaintRuns, id)
+			n++
+		}
+	}
+	return n, nil
 }
 
 func (f *fakeDir) ListDomainCannedResponses(domainID int64) ([]directory.CannedResponse, error) {
