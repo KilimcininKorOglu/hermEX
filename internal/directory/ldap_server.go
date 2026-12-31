@@ -511,11 +511,25 @@ func (d *SQLDirectory) ListLDAPExportEntries(scope LDAPServiceBind, maxEntries i
 	}
 	out := []LDAPDirectoryEntry{}
 	mailToDN := make(map[string]string)
+	// First pass populates mailToDN across all scoped domains so org-scoped
+	// group memberships resolve cross-domain DNs instead of ou=external.
 	for _, dom := range doms {
 		if len(out) >= maxEntries {
 			break
 		}
-		out, err = d.appendLDAPDomainEntries(dom, scope, maxEntries, out, mailToDN)
+		out, err = d.appendLDAPDomainPrincipals(dom, scope, maxEntries, out, mailToDN)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if !scope.IncludeGroups {
+		return out, nil
+	}
+	for _, dom := range doms {
+		if len(out) >= maxEntries {
+			break
+		}
+		out, err = d.appendLDAPDomainGroups(dom, maxEntries, out, mailToDN)
 		if err != nil {
 			return nil, err
 		}
@@ -523,19 +537,13 @@ func (d *SQLDirectory) ListLDAPExportEntries(scope LDAPServiceBind, maxEntries i
 	return out, nil
 }
 
-func (d *SQLDirectory) appendLDAPDomainEntries(dom DomainInfo, scope LDAPServiceBind, maxEntries int, out []LDAPDirectoryEntry, mailToDN map[string]string) ([]LDAPDirectoryEntry, error) {
+func (d *SQLDirectory) appendLDAPDomainPrincipals(dom DomainInfo, scope LDAPServiceBind, maxEntries int, out []LDAPDirectoryEntry, mailToDN map[string]string) ([]LDAPDirectoryEntry, error) {
 	out, err := d.appendLDAPDomainUsers(dom, scope, maxEntries, out, mailToDN)
 	if err != nil {
 		return nil, err
 	}
 	if scope.IncludeContacts && len(out) < maxEntries {
 		out, err = d.appendLDAPDomainContacts(dom, maxEntries, out, mailToDN)
-		if err != nil {
-			return nil, err
-		}
-	}
-	if scope.IncludeGroups && len(out) < maxEntries {
-		out, err = d.appendLDAPDomainGroups(dom, maxEntries, out, mailToDN)
 		if err != nil {
 			return nil, err
 		}

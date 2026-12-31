@@ -3,6 +3,7 @@ package directory
 import (
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -178,4 +179,77 @@ func TestLDAPServerSettingsBindsAndScopeIsolation(t *testing.T) {
 	created, secret := assertLDAPBindValidationAndAuth(t, d, domA)
 	assertLDAPExportIsolation(t, d, root, created)
 	assertLDAPBindLifecycle(t, d, created, secret)
+}
+
+func TestLDAPOrgScopeCrossDomainGroupMemberResolution(t *testing.T) {
+	// Source: org-scoped LDAP exports must resolve group members across all domains inside the org,
+	// without leaking unrelated orgs.
+	d, db := freshDirectory(t)
+	defer cleanTables(t, db)
+	root := t.TempDir()
+	orgID, domA, domB := seedMultiDomainOrg(t, d, root)
+	wantEq(t, "org domains assigned", domA > 0 && domB > 0, true)
+	seedCrossDomainGroupUsers(t, d, root)
+	bind, secret, err := d.CreateLDAPServiceBind(LDAPServiceBindInput{
+		Name: "org-pbx", OrgID: orgID, Enabled: true,
+		IncludeContacts: true, IncludeRooms: true, IncludeGroups: true,
+	})
+	mustNoErr(t, "create org bind", err)
+	wantEq(t, "generated org secret", secret != "", true)
+	entries, err := d.ListLDAPExportEntries(bind, 100)
+	mustNoErr(t, "export org entries", err)
+	assertCrossDomainGroupMembers(t, entries)
+}
+
+func seedMultiDomainOrg(t *testing.T, d *SQLDirectory, root string) (orgID, domA, domB int64) {
+	t.Helper()
+	var err error
+	orgID, err = d.CreateOrg("AcmeCorp", "Shared org")
+	mustNoErr(t, "create org", err)
+	domA = mustCreateDomain(t, d, root, "alpha.test")
+	domB = mustCreateDomain(t, d, root, "beta.test")
+	domC := mustCreateDomain(t, d, root, "gamma.test")
+	wantEq(t, "domC created", domC > 0, true)
+	okA, err := d.AssignDomainToOrg(domA, orgID)
+	mustNoErr(t, "assign domA", err)
+	okB, err := d.AssignDomainToOrg(domB, orgID)
+	mustNoErr(t, "assign domB", err)
+	wantEq(t, "org domains assigned", okA && okB, true)
+	return orgID, domA, domB
+}
+
+func seedCrossDomainGroupUsers(t *testing.T, d *SQLDirectory, root string) {
+	t.Helper()
+	aID, err := d.CreateUser("alice@alpha.test", "StrongPass!1", filepath.Join(root, "a"))
+	mustNoErr(t, "create alice", err)
+	bID, err := d.CreateUser("bob@beta.test", "StrongPass!1", filepath.Join(root, "b"))
+	mustNoErr(t, "create bob", err)
+	cID, err := d.CreateUser("carol@gamma.test", "StrongPass!1", filepath.Join(root, "c"))
+	mustNoErr(t, "create carol", err)
+	mlID, err := d.CreateMList("team@alpha.test", MListTypeNormal, 0)
+	mustNoErr(t, "create team", err)
+	existed, err := d.SetMembers("team@alpha.test", []string{"alice@alpha.test", "bob@beta.test", "carol@gamma.test"})
+	mustNoErr(t, "set cross-domain members", err)
+	wantEq(t, "seeded ids valid", aID > 0 && bID > 0 && cID > 0 && mlID > 0 && existed, true)
+}
+
+func assertCrossDomainGroupMembers(t *testing.T, entries []LDAPDirectoryEntry) {
+	t.Helper()
+	var members []string
+	for _, e := range entries {
+		if e.Email == "carol@gamma.test" {
+			t.Fatalf("unrelated org user leaked into org export: %+v", e)
+		}
+		if e.Kind == "group" && e.Email == "team@alpha.test" {
+			members = e.Members
+		}
+	}
+	wantBob := "uid=bob,ou=people,dc=beta,dc=test"
+	if !slices.Contains(members, wantBob) {
+		t.Fatalf("cross-domain member %q not resolved to real DN; got %v", wantBob, members)
+	}
+	wantCarolExt := "mail=carol@gamma.test,ou=external,dc=alpha,dc=test"
+	if !slices.Contains(members, wantCarolExt) {
+		t.Fatalf("out-of-org member %q expected as external DN; got %v", wantCarolExt, members)
+	}
 }
