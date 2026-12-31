@@ -7,7 +7,6 @@ import json
 import sys
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
 
 
@@ -17,9 +16,9 @@ def make_opener() -> urllib.request.OpenerDirector:
 
 
 def login(opener: urllib.request.OpenerDirector, base_url: str, user: str, password: str) -> str:
-    data = urllib.parse.urlencode({"login": user, "password": password}).encode()
+    data = json.dumps({"login": user, "password": password}).encode()
     req = urllib.request.Request(f"{base_url}/admin/login", data=data, method="POST")
-    req.add_header("Content-Type", "application/x-www-form-urlencoded")
+    req.add_header("Content-Type", "application/json")
     try:
         resp = opener.open(req, timeout=15)
         body = resp.read().decode("utf-8", errors="replace")
@@ -86,6 +85,10 @@ def main() -> int:
     st, rep = req_json(sys_op, "GET", f"{base}/admin/config/read-replica", sys_csrf)
     assert st == 200 and "enabled" in rep, f"GET read-replica failed: {st} {rep}"
     assert "root:" not in json.dumps(rep), f"replica leaked credentials: {rep}"
+
+    with sys_op.open(urllib.request.Request(f"{base}/admin/ui/status"), timeout=15) as ui_resp:
+        ui_html = ui_resp.read().decode("utf-8", errors="replace")
+        assert ui_resp.status == 200 and 'id="status-reload"' in ui_html, f"UI card missing: status={ui_resp.status}"
 
     st, bumped = req_json(sys_op, "POST", f"{base}/admin/config/epoch/bump", sys_csrf, {"reason": "e2e-test"})
     assert st == 200 and int(bumped["epoch"]) == start_epoch + 1, f"bump failed: {st} {bumped}"
